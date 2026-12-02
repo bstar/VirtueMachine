@@ -72,6 +72,10 @@ const {
 }: typeof import("../common/u6_equipment.ts") = require("../common/u6_equipment.ts");
 const { isU6DigToolTypeRuntime, u6DigUseRuntime, U6_OBJ_DUG_HOLE }: typeof import("./use_dig_runtime.ts") = require("./use_dig_runtime.ts");
 const { u6DropHowManyCountRuntime, u6SplitStackAmountsRuntime }: typeof import("../common/u6_drop_quantity.ts") = require("../common/u6_drop_quantity.ts");
+const { u6QuanTypeRuntime }: typeof import("../common/u6_object_constants.ts") = require("../common/u6_object_constants.ts");
+const {
+  u6CellHasSurfaceRuntime, u6DropLandingRuntime, u6DropsIntoContainerRuntime
+}: typeof import("./drop_landing_runtime.ts") = require("./drop_landing_runtime.ts");
 const {
   U6_OBJ_STATUS_LIT, U6_TORCH_LIT_FRAME, isU6TorchTypeRuntime, u6LitTorchAmountRuntime, u6TorchUsePlanRuntime
 }: typeof import("./use_torch_runtime.ts") = require("./use_torch_runtime.ts");
@@ -1125,6 +1129,27 @@ function unreadyHeldObject(target: WorldObject, character: ServerCharacterRuntim
   return {
     ok: true, message_text: plan.kind === "burned_out" ? plan.text : "", inventory_changed: true, changed: true, object_revision: revision,
     ...(halo ? { halo } : {})
+  };
+}
+
+/**
+ * The landing cell of a drop as C_27A1_14DA reads it: FindLoc's first object
+ * (the one on top) and C_27A1_1330's surface test, going down from the top.
+ */
+function dropCellAt(x: number, y: number, z: number): { top: WorldObject | null; surface: boolean } {
+  const flags2 = state.worldObjects.tileFlags2;
+  const terrain = state.worldObjects.terrainType;
+  const cell = activeObjectsAnchoredAt(state, x, y, z)
+    .filter((obj: WorldObject) => coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ)
+    .sort(compareLegacyWorldObjectOrder)
+    .reverse();
+  const tile = (obj: WorldObject) => Number(obj.tile_id) & 0x7ff;
+  return {
+    top: cell[0] || null,
+    surface: u6CellHasSurfaceRuntime(cell.map((obj: WorldObject) => ({
+      surface: ((flags2?.[tile(obj)] ?? 0) & 0x02) !== 0,
+      impassable: ((terrain?.[tile(obj)] ?? 0) & 0x02) !== 0
+    })))
   };
 }
 
@@ -2257,11 +2282,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       }
       if (quantity < count) splitQuantity = quantity;
     }
-    if (verb === "drop") {
+    // C_27A1_14DA: a cell takes a drop when it can be walked into, holds a surface, or an open container is on top.
+    const dropCell = verb === "drop" ? dropCellAt(dropPos.x | 0, dropPos.y | 0, dropPos.z | 0) : null;
+    if (verb === "drop" && dropCell) {
       const dropValidation = validateWorldObjectDropPositionRuntime({
         actorPos,
         dropPos,
         canStepInto: (step: { to_x: number; to_y: number; to_z: number }) => canNpcStepInto(state, step)
+          || dropCell.surface || u6DropsIntoContainerRuntime(dropCell.top, target.type)
       });
       if (!dropValidation.ok) {
         const error = dropValidation.error;
@@ -2335,6 +2363,38 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       return;
     }
     if (wornChange !== null) applyWornMagicEffect(target, character, wornChange);
+    const landing = verb === "drop" && dropCell ? u6DropLandingRuntime({
+      type: target.type, counted: u6QuanTypeRuntime(target.type) !== 0,
+      actor: { x: Number(actorPos.x) | 0, y: Number(actorPos.y) | 0 }, drop: { x: dropPos.x | 0, y: dropPos.y | 0 },
+      top: dropCell.top, surface: dropCell.surface
+    }) : null;
+    if (landing?.kind === "broke" && landing.action !== "frame") {
+      // TakeObj of the count thrown, or DeleteObj: nothing lands.
+      if (splitQuantity !== null) {
+        persistObjectAmountRuntime(state, target, u6SplitStackAmountsRuntime(target.type, target.amount, splitQuantity).remaining);
+      } else {
+        deleteWorldObjectRuntime(state, target);
+      }
+      refreshWorldObjectIndexes(state);
+      commitInteraction({
+        ok: true, verb, broke: true, message_text: "It broke!", lines: landing.lines,
+        target: { ...target }, removed: splitQuantity === null ? [String(target.object_key)] : [], inventory_changed: true
+      });
+      return;
+    }
+    if (landing?.kind === "broke" && landing.frame !== undefined) {
+      applied.patch = { ...(applied.patch || {}), frame: landing.frame } as typeof applied.patch;
+    }
+    if (landing?.kind === "container" && dropCell?.top) {
+      // InsertObj(obj, container, CONTAINED), or GiveObj of the count dropped.
+      const into = dropCell.top;
+      applied.patch = {
+        ...(applied.patch || {}),
+        status: ((Number(applied.patch?.status ?? target.status) & ~0x18) | OBJ_COORD_USE_CONTAINED) & 0xff,
+        holder_kind: "object", holder_id: String(into.object_key || ""), holder_key: String(into.object_key || ""),
+        x: Number(into.x) | 0, y: Number(into.y) | 0, z: Number(into.z) | 0
+      };
+    }
 
     let responseTarget = target;
     let sourceTarget = null;

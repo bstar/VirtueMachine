@@ -608,6 +608,8 @@ Errors:
 
 The older `equip` verb of `/api/world/objects/interact` keeps the same rules: an object Ready would refuse, or a torch, is `409 ready_refused` with the console text as the message. A readied amulet of submission cannot be dropped or put away (`409 object_stuck`). Dropping a readied lit torch deletes it instead (`C_155D_1666`): the response has `burned_out: true` and `message_text` "A torch burned out.".
 
+A drop lands as `C_27A1_14DA` does. A breakable object (`D_1C12`) dropped more than a step away breaks: the response has `broke: true`, `message_text` "It broke!" and `lines`, and nothing lands (OBJ_1A1 and OBJ_07B land in their broken frame instead). An object dropped on an open container (`D_1C00`, `C_27A1_00A9`) that does not stand on a surface goes into it: `target` comes back with coord use CONTAINED and the container as its holder. A cell that cannot be walked into still takes a drop when it holds a surface (a table) or such a container.
+
 A `drop` may carry `quantity`, the answer to "How many?" (`C_27A1_13BE`) for a counted stack in the bag: 1 to the stack's count, else `400 bad_quantity` (also for an object that is not counted). Less than the whole count splits the stack: `target` is a new object holding the part dropped, with the quality byte kept (QualQuan), and the rest stays held. Interaction responses carry the object's `amount`.
 
 ---

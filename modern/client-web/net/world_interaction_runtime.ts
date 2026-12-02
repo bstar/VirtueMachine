@@ -116,7 +116,8 @@ export async function performNetDropInventoryObjectRuntime(args: {
     toX: tx,
     toY: ty,
     z: Number(world.map_z) | 0,
-    landObject: out?.target || null
+    // Nothing lands when a thrown object breaks to pieces.
+    landObject: out?.broke === true ? null : out?.target || null
   });
   await args.syncInventoryProjection();
   args.applyDiag(legacyDropPlacedPresentationRuntime(tx, ty, Number(world.map_z) | 0));

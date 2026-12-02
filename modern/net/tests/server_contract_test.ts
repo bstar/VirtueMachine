@@ -9,12 +9,14 @@ import {
   OBJ_COORD_USE_EQUIP,
   OBJ_COORD_USE_INVEN,
   OBJ_COORD_USE_LOCXYZ,
-  OBJ_COORD_USE_MASK
+  OBJ_COORD_USE_MASK,
+  u6QuanTypeRuntime
 } from "../../common/u6_object_constants.ts";
 import { canTakeWorldObject } from "../world_object_policy.ts";
 import { u6EquipSlotForTileRuntime } from "../../common/u6_equipment.ts";
 import { u6DropHowManyCountRuntime, u6SplitStackAmountsRuntime } from "../../common/u6_drop_quantity.ts";
 import { loadTypeWeightMap } from "../world_map_runtime.ts";
+import { isU6BreakableTypeRuntime } from "../drop_landing_runtime.ts";
 
 const ROOT = path.resolve(new URL("../../..", import.meta.url).pathname);
 const SERVER_TS = path.join(ROOT, "modern/net/server.ts");
@@ -905,7 +907,9 @@ async function main() {
     const expected = u6SplitStackAmountsRuntime(stackRow.type, stackTaken.body?.target?.amount, 1);
     assert.notEqual(String(partDropped.body?.target?.object_key), stackKey, "the part dropped is a new object");
     assert.equal(Number(partDropped.body?.target?.amount), expected.dropped);
-    assert.equal(coordUseOfStatus(partDropped.body?.target?.status), OBJ_COORD_USE_LOCXYZ);
+    // The stack lies on an open container (OBJ_0BC), so the part dropped back on its cell goes inside it (C_27A1_00A9).
+    assert.deepEqual([coordUseOfStatus(partDropped.body?.target?.status), String(partDropped.body?.target?.holder_kind)],
+      [OBJ_COORD_USE_CONTAINED, "object"], JSON.stringify(partDropped.body?.target));
     const restDropped = await dropCounted(stackCount - 1);
     assert.equal(restDropped.status, 200, JSON.stringify(restDropped.body));
     assert.deepEqual([String(restDropped.body?.target?.object_key), Number(restDropped.body?.target?.amount)], [stackKey, expected.remaining], "all that is left moves whole");
@@ -934,6 +938,51 @@ async function main() {
     const burnedOut = await rawJsonFetch(baseUrl, "/api/world/objects/interact", jsonPost(authHeaders, { verb: "drop", target_key: String(litTorch?.object_key), ...torchAt }));
     assert.deepEqual([burnedOut.status, burnedOut.body?.burned_out, burnedOut.body?.message_text], [200, true, "A torch burned out."], JSON.stringify(burnedOut.body));
     assert.equal((await useObject(authHeaders, String(litTorch?.object_key), "torch-gone")).status, 404, "the torch is gone");
+
+    // Drop (C_27A1_14DA): a breakable thrown more than a step breaks; one set on an open container goes inside.
+    const surfaceRows = Array.isArray(surface.body?.objects) ? surface.body.objects as ContractWorldObjectRow[] : [];
+    const breakables = surfaceRows.filter((obj) => isU6BreakableTypeRuntime(obj.type) && Number(obj.z) === 0
+      && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && u6QuanTypeRuntime(obj.type) === 0
+      && canTakeWorldObject({ type: Number(obj.type) }, typeWeights));
+    assert.ok(breakables.length >= 2, "two breakables lie on the surface");
+    const takeAt = async (row: ContractWorldObjectRow) => {
+      await placeDoorTestActor(Number(row.x), Number(row.y));
+      const taken = await rawJsonFetch(baseUrl, "/api/world/objects/interact", jsonPost(authHeaders, {
+        verb: "take", target_key: String(row.object_key), actor_id: aliasCharacterId, actor_x: Number(row.x), actor_y: Number(row.y), actor_z: 0
+      }));
+      assert.equal(taken.status, 200, JSON.stringify(taken.body));
+      return String(taken.body?.target?.object_key || "");
+    };
+    const thrownKey = await takeAt(breakables[0]);
+    let thrown: Awaited<ReturnType<typeof rawJsonFetch>> | null = null;
+    for (const [dx, dy] of [[2, 0], [-2, 0], [0, 2], [0, -2], [2, 2], [-2, -2], [2, -2], [-2, 2]]) {
+      const attempt = await rawJsonFetch(baseUrl, "/api/world/objects/interact", jsonPost(authHeaders, {
+        verb: "drop", target_key: thrownKey, actor_id: aliasCharacterId,
+        drop_x: Number(breakables[0].x) + dx, drop_y: Number(breakables[0].y) + dy, drop_z: 0
+      }));
+      if (attempt.status === 200) { thrown = attempt; break; }
+    }
+    assert.ok(thrown, "somewhere two steps away takes the throw");
+    const brokeObject = Number(breakables[0].type) & 0x3ff;
+    assert.deepEqual([thrown.body?.broke, thrown.body?.message_text], [true, "It broke!"], JSON.stringify(thrown.body));
+    if (brokeObject !== 0x1a1 && brokeObject !== 0x07b) {
+      assert.equal((await useObject(authHeaders, thrownKey, "thrown-gone")).status, 404, "it is gone");
+    }
+    const container = surfaceRows.find((obj) => [0x063, 0x0bc, 0x0bf, 0x03e].includes(Number(obj.type) & 0x3ff)
+      && Number(obj.z) === 0 && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ);
+    assert.ok(container, "a container lies on the surface");
+    const keptKey = await takeAt(breakables[1]);
+    await placeDoorTestActor(Number(container.x), Number(container.y));
+    const intoContainer = await rawJsonFetch(baseUrl, "/api/world/objects/interact", jsonPost(authHeaders, {
+      verb: "drop", target_key: keptKey, actor_id: aliasCharacterId, drop_x: Number(container.x), drop_y: Number(container.y), drop_z: 0
+    }));
+    assert.equal(intoContainer.status, 200, JSON.stringify(intoContainer.body));
+    if (String(intoContainer.body?.target?.holder_kind) === "object") {
+      assert.deepEqual([coordUseOfStatus(intoContainer.body?.target?.status), intoContainer.body?.target?.holder_key],
+        [OBJ_COORD_USE_CONTAINED, String(container.object_key)], "dropped into the container");
+    } else {
+      assert.equal(coordUseOfStatus(intoContainer.body?.target?.status), OBJ_COORD_USE_LOCXYZ, "a container on a surface does not take it");
+    }
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");
 
     await placeDoorTestActor(310, 360);

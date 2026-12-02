@@ -5482,7 +5482,7 @@ async function netDropInventoryObject(sim: AppSimState, tx: number, ty: number) 
   const quantity = pendingDrop?.quantity;
   pendingDrop = null;
   const actorId = await netWorldObjectActorId();
-  return performNetDropInventoryObjectRuntime({
+  const out = await performNetDropInventoryObjectRuntime({
     actorId,
     applyDiag: applyDiagKind,
     legacyHudSelection: selection,
@@ -5494,6 +5494,12 @@ async function netDropInventoryObject(sim: AppSimState, tx: number, ty: number) 
     tx,
     ty
   });
+  if (out?.broke === true) {
+    pushLedgerMessage("");
+    pushLedgerMessage(String(out.message_text || "It broke!"));
+    showLegacyLedgerPrompt();
+  }
+  return out;
 }
 
 function tryGetAtCell(sim: AppSimState, tx: number, ty: number): boolean {

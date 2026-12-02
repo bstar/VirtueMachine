@@ -19,6 +19,8 @@ export type WorldRuntimeRequest = (
 export interface WorldRuntimeJson {
   /** Drop of a readied lit torch: C_155D_1666 deleted it instead. */
   burned_out?: unknown;
+  /** A thrown breakable broke ("It broke!"). */
+  broke?: unknown;
   events?: CriticalMaintenanceEvent[];
   inventory_item?: WorldRuntimeInventorySource | null;
   intro_state?: { phase?: unknown };
