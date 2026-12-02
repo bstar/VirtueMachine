@@ -88,6 +88,7 @@ export const WORLD_USE_PORTED_TYPES: ReadonlySet<number> = new Set([
   0x131, // ladder (C_101C_089E)
   0x057, // orb of the moons (C_27A1_5789)
   0x09a, // telescope (C_27A1_5A97)
+  0x09b, // crystal ball (C_27A1_5935)
   0x129, 0x12a, 0x12b, 0x12c, // doors
   0x14e // secret door
 ]);

@@ -64,7 +64,8 @@ const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }
 const osiRand = createOsiRandRuntime(serverRngSeedFromEnvRuntime(process.env));
 /** OSI_rand for the rolls the passing of time makes (see clockRngSeedRuntime). */
 const clockOsiRand = createOsiRandRuntime(clockRngSeedRuntime(serverRngSeedFromEnvRuntime(process.env)));
-const { u6ExplosionHitsRuntime, u6SpringTrapRuntime }: typeof import("./trap_runtime.ts") = require("./trap_runtime.ts");
+const { u6ExplosionHitsRuntime, u6LooseHpRuntime, u6SeverityLineRuntime, u6SpringTrapRuntime }: typeof import("./trap_runtime.ts") = require("./trap_runtime.ts");
+const { U6_CRYSTAL_BALL_INSTRUCTIONS, U6_CRYSTAL_BALL_LATITUDE_TEXT, U6_OBJ_CRYSTAL_BALL, u6CrystalBallHurtsRuntime }: typeof import("../common/u6_crystal_ball.ts") = require("../common/u6_crystal_ball.ts");
 const { u6WindAtLevelRuntime, u6WindFromObjlistRuntime, u6WindStepRuntime }: typeof import("./wind_runtime.ts") = require("./wind_runtime.ts");
 const {
   u6EquipmentLayoutRuntime, u6ReadyPlanRuntime, u6UnreadyPlanRuntime, u6WornMagicEffectRuntime, U6_OBJ_AMULET_OF_SUBMISSION, U6_OBJ_TORCH,
@@ -1080,6 +1081,28 @@ function useTelescope(target: WorldObject, character: ServerCharacterRuntime, on
   const result = { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, view: from, object_revision: (stateCheckpoint?.seq || 0) + 1 };
   if (dir === undefined) return { ...result, message_text: U6_TELESCOPE_PROMPT_TEXT, prompt: "direction" as const };
   return { ...result, message_text: U6_TELESCOPE_DONE_TEXT, telescope: { ...from, dir } };
+}
+
+/**
+ * The crystal ball (`common/u6_crystal_ball.ts`, C_27A1_5935). On the map it
+ * must be within a step. A user whose INTEL fails the roll loses 1 to 10 hit
+ * points, and the result is the severity line. Otherwise the result is the
+ * latitude prompt, `prompt: "latitude"`: the client asks for the place and
+ * shows it, which changes nothing in the world.
+ */
+function useCrystalBall(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const refused = useOutOfRange(target, progress.position, onMap);
+  if (refused) return refused;
+  const result = { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, object_revision: (stateCheckpoint?.seq || 0) + 1 };
+  if (!u6CrystalBallHurtsRuntime(progress.stats.int, osiRand)) {
+    return { ...result, message_text: "", lines: [U6_CRYSTAL_BALL_INSTRUCTIONS, "", U6_CRYSTAL_BALL_LATITUDE_TEXT], prompt: "latitude" as const };
+  }
+  u6LooseHpRuntime(progress.stats, osiRand(1, 10));
+  return {
+    ...result, message_text: u6SeverityLineRuntime(String(character.name || ""), progress.stats),
+    hp: progress.stats.hp, npc_status: progress.stats.npc_status, changed: true
+  };
 }
 
 /**
@@ -2239,6 +2262,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     if ((Number(target.type) & 0x3ff) === U6_OBJ_MOONSTONE || (onMap && (Number(target.type) & 0x3ff) === U6_OBJ_LADDER)) {
       const payload = (Number(target.type) & 0x3ff) === U6_OBJ_MOONSTONE ? useMoonstone(target, character, onMap) : useLadder(target, character);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_CRYSTAL_BALL) {
+      const payload = useCrystalBall(target, character, onMap);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
       sendJson(res, 200, payload); return;

@@ -1097,6 +1097,24 @@ async function main() {
     assert.deepEqual([scanned.body?.message_text, scanned.body?.telescope], ["Done", { x: 292, y: 355, z: 0, dir: 0 }], JSON.stringify(scanned.body));
     assert.equal((await useTelescope("telescope-bad", 9)).status, 400);
 
+    // A crystal ball (C_27A1_5935): out of reach "Out of range!"; beside it, the INT roll either hurts or asks for a latitude.
+    const crystalBall = surfaceRows.find((obj) => (Number(obj.type) & 0x3ff) === 0x09b && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
+    assert.ok(crystalBall, "a crystal ball stands on the surface");
+    const useCrystalBall = (requestId: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: String(crystalBall.object_key), request_id: requestId
+    }));
+    await placeDoorTestActor(Number(crystalBall.x) + 8, Number(crystalBall.y));
+    assert.equal((await useCrystalBall("crystal-ball-far")).body?.message_text, "Out of range!");
+    await placeDoorTestActor(Number(crystalBall.x) + 1, Number(crystalBall.y));
+    const gazed = await useCrystalBall("crystal-ball-gaze");
+    assert.equal(gazed.status, 200, JSON.stringify(gazed.body));
+    if (String(gazed.body?.prompt) === "latitude") {
+      assert.deepEqual(gazed.body?.lines, ["Enter degrees followed by N, S, E or W.", "", "At latitude="], JSON.stringify(gazed.body));
+    } else {
+      assert.equal(typeof gazed.body?.hp, "number", JSON.stringify(gazed.body));
+      assert.ok(String(gazed.body?.message_text).length > 0, JSON.stringify(gazed.body));
+    }
+
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");
 
     await placeDoorTestActor(310, 360);

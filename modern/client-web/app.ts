@@ -531,8 +531,14 @@ import {
   wrapBootIntroTextPixelsRuntime
 } from "./ui/boot_intro_runtime.ts";
 import { u6DateLineRuntime } from "../common/u6_date_line.ts";
-import { U6_DIRECTION_NAMES, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
+import { U6_DIRECTION_NAMES, U6_DIRECTION_STEPS, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
 import { u6TelescopePathRuntime } from "../common/u6_telescope.ts";
+import {
+  U6_CRYSTAL_BALL_DONE_TEXT, U6_CRYSTAL_BALL_LATITUDE_TEXT, U6_CRYSTAL_BALL_LONGITUDE_TEXT, U6_CRYSTAL_BALL_MAX_CHARS,
+  U6_CRYSTAL_BALL_REFUSED_ANSWER, U6_OBJ_WIZARD_EYE, U6_WIZARD_EYE_MOVES,
+  u6CrystalBallDegreesRuntime, u6CrystalBallInRangeRuntime, u6CrystalBallPlaceRuntime, u6WizardEyeWaitsRuntime,
+  type U6CrystalBallAxisRuntime
+} from "../common/u6_crystal_ball.ts";
 import { u6CarriesLitTorchRuntime, u6InventoryClickReadiesRuntime, u6ReadyLedgerLinesRuntime, u6UnreadyPlanRuntime } from "../common/u6_equipment.ts";
 import { isU6MoonUpRuntime, u6MoonsRuntime } from "../common/u6_moons.ts";
 import { U6_HOW_MANY_MAX_CHARS, U6_HOW_MANY_TEXT, u6DropHowManyCountRuntime, u6HowManyAnswerRuntime } from "../common/u6_drop_quantity.ts";
@@ -5876,6 +5882,15 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
       beginPotionWhom(targetKey, name, String(out.message_text || POTION_PROMPT_TEXT));
       return;
     }
+    if (out.prompt === "latitude") {
+      // C_27A1_5935: the instructions after a blank line, a blank line, then "At latitude=" waiting for the typed line.
+      pushLedgerMessage(`Use-${name.trim()}`);
+      pushLedgerMessage("");
+      for (const line of Array.isArray(out.lines) ? out.lines.map(String) : [U6_CRYSTAL_BALL_LATITUDE_TEXT]) pushLedgerMessage(line);
+      state.legacyLedgerPrompt = false;
+      pendingConsolePrompt = { kind: "degrees", axis: "latitude", latitude: 0, typed: "", lines: 1 };
+      return;
+    }
     if (out.prompt === "where") {
       beginPotionWhom(targetKey, name, String(out.message_text || "Where: "), "where");
       return;
@@ -5907,7 +5922,8 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
     const result = trap ? worldTrapLinesRuntime(trap) : out.message_text;
     for (const line of worldUseLedgerLinesRuntime(name, result, searchLine, out.message_directly === true)) pushLedgerMessage(line);
     // A ladder took the user to another level (C_101C_089E): follow the server's place.
-    if (out.position && typeof out.position === "object") await syncAuthoritativeAvatar();
+    // ...or the crystal ball hurt the user (LooseHP): follow the server's hit points.
+    if ((out.position && typeof out.position === "object") || typeof out.hp === "number") await syncAuthoritativeAvatar();
     // A moonstone was buried: it left the pack and lies on the map.
     if (Array.isArray(out.moved) && out.moved.length) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
     if (typeof out.speaks_gargish === "boolean") state.speaksGargish = out.speaks_gargish;
@@ -5941,7 +5957,11 @@ type PendingConsolePromptRuntime =
   | { kind: "wish"; objectKey: string; name: string; prompt: WishPromptRuntime; lines: number }
   | { kind: "direction"; objectKey: string; name: string; text: string; lines: number }
   | { kind: "mantra"; objectKey: string; name: string; text: string; typed: string; lines: number }
-  | { kind: "how_many"; objectKey: string; count: number; typed: string; lines: number };
+  | { kind: "how_many"; objectKey: string; count: number; typed: string; lines: number }
+  /** The crystal ball's "At latitude=" and "  longitude=" lines (C_27A1_5935). */
+  | { kind: "degrees"; axis: U6CrystalBallAxisRuntime; latitude: number; typed: string; lines: number }
+  /** Wizard Eye (C_1944_39A1): the view waits for direction keys or Esc. */
+  | { kind: "eye"; movesLeft: number; z: number; lines: number };
 let pendingConsolePrompt: PendingConsolePromptRuntime | null = null;
 
 function setPromptLedgerLine(pending: PendingConsolePromptRuntime, line: string): void {
@@ -5954,7 +5974,7 @@ function setPromptLedgerLine(pending: PendingConsolePromptRuntime, line: string)
 }
 
 /** The view's centre while the telescope (C_27A1_5A97) has moved it off the user; `seeAll` is D_05E8. */
-let lookoutView: { x: number; y: number; seeAll: boolean } | null = null;
+let lookoutView: { x: number; y: number; seeAll: boolean; eye?: boolean } | null = null;
 /** One step of the telescope's scan: a frame of OtherAnimations. */
 const TELESCOPE_STEP_MS = 90;
 
@@ -5976,10 +5996,72 @@ async function scanTelescopeView(from: { x: number; y: number; z: number }, dir:
   await new Promise((resolve) => setTimeout(resolve, TELESCOPE_STEP_MS));
 }
 
+/** The crystal ball's degrees: an answer out of range leaves "0" on its line and ends it; latitude asks for longitude, which opens the eye. */
+function handleDegreesKey(pending: Extract<PendingConsolePromptRuntime, { kind: "degrees" }>, key: string): void {
+  const label = pending.axis === "latitude" ? U6_CRYSTAL_BALL_LATITUDE_TEXT : U6_CRYSTAL_BALL_LONGITUDE_TEXT;
+  const step = consoleLineKeyRuntime(pending.typed, key, U6_CRYSTAL_BALL_MAX_CHARS);
+  if (step.kind === "ignore") return;
+  pending.typed = step.typed;
+  setPromptLedgerLine(pending, label + step.typed);
+  if (step.kind !== "submit") return;
+  const degrees = u6CrystalBallDegreesRuntime(step.typed, pending.axis);
+  if (!u6CrystalBallInRangeRuntime(degrees, pending.axis)) {
+    setPromptLedgerLine(pending, label + U6_CRYSTAL_BALL_REFUSED_ANSWER);
+    pendingConsolePrompt = null;
+    showLegacyLedgerPrompt();
+    return;
+  }
+  if (pending.axis === "latitude") {
+    pushLedgerMessage(U6_CRYSTAL_BALL_LONGITUDE_TEXT);
+    pendingConsolePrompt = { kind: "degrees", axis: "longitude", latitude: degrees, typed: "", lines: 1 };
+    return;
+  }
+  const z = state.sim.world.map_z | 0;
+  const place = u6CrystalBallPlaceRuntime(pending.latitude, degrees, z);
+  lookoutView = { x: place.x, y: place.y, seeAll: true, eye: true };
+  pendingConsolePrompt = { kind: "eye", movesLeft: U6_WIZARD_EYE_MOVES, z, lines: 0 };
+  if (!wizardEyeWaits(pendingConsolePrompt)) endWizardEye();
+}
+
+function wizardEyeWaits(pending: Extract<PendingConsolePromptRuntime, { kind: "eye" }>): boolean {
+  if (!lookoutView || !state.mapCtx) return false;
+  return u6WizardEyeWaitsRuntime(pending.movesLeft, state.mapCtx.tileAt(lookoutView.x, lookoutView.y, pending.z));
+}
+
+/** The view comes back to the user, and "Done" follows a blank line. */
+function endWizardEye(): void {
+  pendingConsolePrompt = null;
+  lookoutView = null;
+  pushLedgerMessage("");
+  pushLedgerMessage(U6_CRYSTAL_BALL_DONE_TEXT);
+  showLegacyLedgerPrompt();
+}
+
+function handleWizardEyeKey(pending: Extract<PendingConsolePromptRuntime, { kind: "eye" }>, key: string, code: string): void {
+  if (key === "Escape") {
+    endWizardEye();
+    return;
+  }
+  const dir = u6DirectionForKeyRuntime(key, code);
+  if (dir === null || !lookoutView) return;
+  const [dx, dy] = U6_DIRECTION_STEPS[dir];
+  lookoutView = { ...lookoutView, x: lookoutView.x + dx, y: lookoutView.y + dy };
+  pending.movesLeft -= 1;
+  if (!wizardEyeWaits(pending)) endWizardEye();
+}
+
 /** A key while a Use handler waits; every key goes to the prompt. */
 function handleConsolePromptKeydown(key: string, code: string): void {
   const pending = pendingConsolePrompt;
   if (!pending) return;
+  if (pending.kind === "degrees") {
+    handleDegreesKey(pending, key);
+    return;
+  }
+  if (pending.kind === "eye") {
+    handleWizardEyeKey(pending, key, code);
+    return;
+  }
   if (pending.kind === "how_many") {
     const step = consoleLineKeyRuntime(pending.typed, key, U6_HOW_MANY_MAX_CHARS);
     if (step.kind === "submit") {
@@ -7660,6 +7742,10 @@ function drawTileGrid(): void {
       drawEntityTile(avatarTile, (state.sim.world.map_x | 0) - startX, (state.sim.world.map_y | 0) - startY);
       entityCount += 1;
     }
+  }
+  // Wizard Eye's eye (OBJ_034) at the centre of the view it moves.
+  if (state.tileSet && lookoutView?.eye && state.objectLayer) {
+    drawEntityTile(Number(state.objectLayer.baseTiles[U6_OBJ_WIZARD_EYE]) | 0, lookoutView.x - startX, lookoutView.y - startY);
   }
   if (state.sessionStarted && isNetAuthenticated() && Array.isArray(state.net.remotePlayers)) {
     for (const p of state.net.remotePlayers) {
