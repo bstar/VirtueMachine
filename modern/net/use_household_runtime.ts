@@ -27,10 +27,11 @@ const HOUSEHOLD_HANDLERS: Readonly<Record<number, HouseholdHandler>> = {
   0x0e9: "well",
   0x108: "fish",
   0x0ea: "fountain",
-  0x0d4: "fan"
+  0x0d4: "fan",
+  0x05d: "sextant"
 };
 
-type HouseholdHandler = "drink" | "squeak" | "study" | "beehive" | "churn" | "well" | "fish" | "fountain" | "fan";
+type HouseholdHandler = "drink" | "squeak" | "study" | "beehive" | "churn" | "well" | "fish" | "fountain" | "fan" | "sextant";
 
 export function isU6HouseholdUseTypeRuntime(type: unknown): boolean {
   return Object.hasOwn(HOUSEHOLD_HANDLERS, Number(type) & 0x3ff);
@@ -85,9 +86,12 @@ export type HouseholdUseInputRuntime<O> = {
   rand?: (lo: number, hi: number) => number;
   /** What the fan needs: the world's WindDir and the user's level. */
   wind?: { dir: number; z: number };
+  /** The user's cell (MapX, MapY, MapZ): the sextant reads it. */
+  position?: { x: number; y: number; z: number };
 };
 
 const DONE = "Done"; // D_0DDC[7]
+const NOT_USABLE = "Not usable"; // D_0DDC[11]
 
 /** The plan for a household Use, or null for a type these handlers do not cover. */
 export function u6HouseholdUseRuntime<O>(input: HouseholdUseInputRuntime<O>): HouseholdUsePlanRuntime<O> | null {
@@ -124,9 +128,26 @@ export function u6HouseholdUseRuntime<O>(input: HouseholdUseInputRuntime<O>): Ho
       const dir = wind && input.rand ? u6FanWindRuntime(wind.dir, wind.z, input.rand) : null;
       return { text: "You feel a breeze.", effects: wind && dir !== null && dir !== wind.dir ? [{ kind: "wind", dir }] : [] };
     }
+    case "sextant": { // C_27A1_6179 case OBJ_05D
+      const at = input.position;
+      if (!at || (at.z !== 0 && at.z !== 5)) return { text: NOT_USABLE, effects: [] };
+      return { text: u6SextantReadingRuntime(at), effects: [] };
+    }
     default:
       return null;
   }
+}
+
+/**
+ * C_1944_42AC: latitude and longitude from Lord British's throne at 0x130,
+ * 0x168, one degree ("{" in the U6 font) per 8 tiles; a level's tiles count four
+ * times over. South and east are positive; zero reads north and west.
+ */
+export function u6SextantReadingRuntime(at: { x: number; y: number; z: number }): string {
+  const scale = at.z ? 4 : 1;
+  const lat = ((at.y * scale) - 0x168) >> 3;
+  const lon = ((at.x * scale) - 0x130) >> 3;
+  return `${Math.abs(lat)}{${lat > 0 ? "S" : "N"}, ${Math.abs(lon)}{${lon > 0 ? "E" : "W"}`;
 }
 
 /**

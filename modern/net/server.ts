@@ -818,7 +818,7 @@ function worldBaseTiles(): Uint16Array {
 /**
  * Use handlers that work on the user's own inventory (`use_household_runtime`):
  * drinks, the rubber duck, the Gargish scroll, the beehive, the churn, the well,
- * the fishing pole, the fountain and the fan.
+ * the fishing pole, the fountain, the fan and the sextant.
  * C_27A1_6179 has already printed the name; an on-map object must be within one tile.
  */
 function useHouseholdObject(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, wish?: string) {
@@ -849,7 +849,8 @@ function useHouseholdObject(target: WorldObject, character: ServerCharacterRunti
       rand: osiRand
     },
     wish, rand: osiRand,
-    wind: { dir: state.worldClock.wind_dir, z: actor.z }
+    wind: { dir: state.worldClock.wind_dir, z: actor.z },
+    position: actor
   });
   if (!plan) throw new Error("not a household Use type");
   let usedUp = false;

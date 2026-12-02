@@ -47,7 +47,8 @@ export const WORLD_USE_HOUSEHOLD_TYPES: ReadonlySet<number> = new Set([
   0x0e9, // well (C_27A1_3661)
   0x0ea, // fountain (C_27A1_4E9B): "Make a wish?"
   0x0d4, // fan (C_27A1_60D6): turns the wind
-  0x108 // fishing pole (C_27A1_4D46)
+  0x108, // fishing pole (C_27A1_4D46)
+  0x05d // sextant (C_1944_42AC)
 ]);
 
 /** Tools whose Use asks "Direction:" and digs (C_27A1_4FC6, `net/use_dig_runtime.ts`). */

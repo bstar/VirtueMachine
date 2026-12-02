@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { WORLD_USE_HOUSEHOLD_TYPES } from "../../common/world_use_contract.ts";
-import { isU6HouseholdUseTypeRuntime, u6HouseholdUseRuntime, type HouseholdUseInputRuntime } from "../use_household_runtime.ts";
+import { isU6HouseholdUseTypeRuntime, u6HouseholdUseRuntime, u6SextantReadingRuntime, type HouseholdUseInputRuntime } from "../use_household_runtime.ts";
 
 type Obj = { key: string; type: number };
 const target: Obj = { key: "target", type: 0 };
@@ -96,5 +96,15 @@ assert.deepEqual(fan(2, 0), { text: "You feel a breeze.", effects: [{ kind: "win
 assert.deepEqual(fan(-1, 0).effects, [{ kind: "wind", dir: 0 }], "calm turns to N");
 assert.deepEqual(fan(2, 2), { text: "You feel a breeze.", effects: [] });
 assert.deepEqual(plan(0x0d4), { text: "You feel a breeze.", effects: [] });
+
+// C_1944_42AC: the sextant reads degrees from Lord British's throne; in the dungeons it is not usable.
+const sextant = (x: number, y: number, z: number) => u6HouseholdUseRuntime<Obj>({
+  type: 0x05d, target: { ...target, type: 0x05d }, findInvType: () => null, strength: 20, carriedWeight: 0, position: { x, y, z }
+});
+assert.deepEqual(sextant(0x130, 0x168, 0), { text: "0{N, 0{W", effects: [] }, "zero reads north and west");
+assert.equal(sextant(0x130 + 16, 0x168 + 9, 0)?.text, "1{S, 2{E");
+assert.equal(sextant(0x130 - 1, 0x168 - 8, 0)?.text, "1{N, 1{W", "the shift rounds toward minus infinity");
+assert.equal(sextant(0x50, 0x60, 5)?.text, u6SextantReadingRuntime({ x: 0x140, y: 0x180, z: 0 }), "level tiles count four times");
+assert.equal(sextant(10, 10, 1)?.text, "Not usable");
 
 console.log("use_household_runtime_test: ok");
