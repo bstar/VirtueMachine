@@ -537,6 +537,10 @@ import { u6DateLineRuntime } from "../common/u6_date_line.ts";
 import { U6_DIRECTION_NAMES, U6_DIRECTION_STEPS, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
 import { u6TelescopePathRuntime } from "../common/u6_telescope.ts";
 import { U6_BELL_SWING_STEPS, U6_OBJ_BELL, u6BellSwingFrameRuntime } from "../common/u6_bell.ts";
+import {
+  U6_ABOARD_TARGET_KEY, U6_DIR_INCR_X, U6_DIR_INCR_Y, U6_NOT_ABOARD_SHIP, normalizeU6VehicleRuntime, u6DirOfStepRuntime,
+  u6VehicleFrameAfterStepRuntime, u6VehicleStepDirRuntime, u6VerbRefusedAboardRuntime, type U6VehicleRuntime
+} from "../common/u6_vehicle.ts";
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
 import { U6_PEER_PICTURE_PIXELS, U6_PEER_AREA_TILES, u6PeerAreaRuntime, u6PeerPictureRuntime } from "../common/u6_peer.ts";
 import { unseenWorldEffectsRuntime } from "../common/world_effects.ts";
@@ -1127,6 +1131,8 @@ type AppState = {
   consolePlural: boolean;
   /** D_2CA8, per character: set once the Gargish scroll is studied. */
   speaksGargish: boolean;
+  /** The skiff or raft the character rides (IN_VEHICLE), from the server; null on foot. */
+  vehicle: U6VehicleRuntime | null;
   loopHealth: AppLoopHealthState;
   mapCtx: U6MapRuntime | null;
   mouseInCanvas: boolean;
@@ -1549,6 +1555,7 @@ const state: AppState = {
   bookDat: null,
   consolePlural: true,
   speaksGargish: false,
+  vehicle: null,
   converseArchiveA: null,
   converseArchiveB: null,
   converseArchiveDiag: "",
@@ -4015,11 +4022,15 @@ async function syncAuthoritativeAvatar(): Promise<void> {
 
 function applyAuthoritativeAvatarProgress(raw: unknown): void {
   if (!raw || typeof raw !== "object") throw new Error("Missing authoritative avatar state");
-  const progress = raw as { movement_seq?: unknown; party_members?: unknown; speaks_gargish?: unknown; position?: { x?: unknown; y?: unknown; z?: unknown } };
+  const progress = raw as {
+    movement_seq?: unknown; party_members?: unknown; speaks_gargish?: unknown; vehicle?: unknown;
+    position?: { x?: unknown; y?: unknown; z?: unknown };
+  };
   const p = progress.position;
   if (!p || ![p.x, p.y, p.z, progress.movement_seq].every(v => typeof v === "number" && Number.isInteger(v))) throw new Error("Invalid authoritative avatar state");
   authoritativeMoveSeq = Number(progress.movement_seq);
   if (typeof progress.speaks_gargish === "boolean") state.speaksGargish = progress.speaks_gargish;
+  state.vehicle = normalizeU6VehicleRuntime(progress.vehicle);
   if (Array.isArray(progress.party_members) && progress.party_members.every(v => typeof v === "number" && Number.isInteger(v))) {
     state.sim.partyMembers = progress.party_members.slice();
     state.sim.partySize = progress.party_members.length;
@@ -4027,6 +4038,23 @@ function applyAuthoritativeAvatarProgress(raw: unknown): void {
   state.sim.world.map_x = Number(p.x);
   state.sim.world.map_y = Number(p.y);
   state.sim.world.map_z = Number(p.z);
+}
+
+/**
+ * The step the client shows for a move asked: as asked on foot or steered,
+ * or the raft's way with the wind and the flow. Null when the server must
+ * answer first (no wind for the balloon).
+ */
+function vehicleStepPrediction(sim: AppSimState, dx: number, dy: number): { dx: number; dy: number } | null {
+  const vehicle = state.vehicle;
+  const asked = u6DirOfStepRuntime(dx, dy);
+  if (!vehicle || asked < 0) return { dx, dy };
+  const { map_x: x, map_y: y, map_z: z } = sim.world;
+  const dir = u6VehicleStepDirRuntime({
+    type: vehicle.type, dir: asked, wind: Number(sim.world.wind_dir),
+    groundTile: (state as GameplayInteractionStateView).mapCtx?.tileAt(x, y, z) ?? 0
+  });
+  return dir === null ? null : { dx: U6_DIR_INCR_X[dir], dy: U6_DIR_INCR_Y[dir] };
 }
 
 function queueAuthoritativeMove(dx: number, dy: number): void {
@@ -5680,6 +5708,7 @@ function isBlockedAt(sim: AppSimState, wx: number, wy: number, wz: number): bool
   }
   return isBlockedAtRuntime<U6ObjectEntryRuntime>(wx, wy, wz, {
     avatarEntityId: AVATAR_ENTITY_ID,
+    mover: state.vehicle ? "boat" : "walker",
     entities: interactionState.entityLayer?.entries ?? null,
     mapTileAt: (x, y, z) => mapCtx.tileAt(x, y, z),
     objectFootprintTiles: (o, ox, oy) => objectFootprintTiles(sim, o, ox, oy),
@@ -6613,6 +6642,12 @@ function tryInteractAtCell(sim: AppSimState, tx: number, ty: number): boolean {
       void netUseKeyOnCell(sim, tx, ty, tz);
       return true;
     }
+    // Aboard, the party's own cell is the vehicle (Party[Active]): using it leaves it next to land.
+    const vehicleTile = vehicleTileId(state.vehicle);
+    if (vehicleTile !== null && tx === (sim.world.map_x | 0) && ty === (sim.world.map_y | 0)) {
+      void netUseObjectByKey(U6_ABOARD_TARGET_KEY, legacyLookupTileString(vehicleTile));
+      return true;
+    }
     // An actor stands above the objects on its cell (FindLoc finds it first).
     const cow = portedUseActorAtCell(tx, ty, tz);
     if (cow) {
@@ -6965,7 +7000,13 @@ function applyCommand(sim: AppSimState, cmd: SimCommandRuntime): void {
       lookAtCell: tryLookAtCell,
       moveAtCell: tryMoveVerbAtCell,
       moveAvatar: (_sim, dx, dy) => {
-        const moveResult = applyAvatarMoveCommandRuntime(_sim, dx, dy, {
+        // C_1E0F_1B0E: a raft goes with the wind and the flow; the server steps it the same way.
+        const step = vehicleStepPrediction(_sim, dx, dy);
+        if (!step) {
+          queueAuthoritativeMove(dx, dy);
+          return true;
+        }
+        const moveResult = applyAvatarMoveCommandRuntime(_sim, step.dx, step.dy, {
           isBlockedAt: (x, y, z) => isBlockedAt(_sim, x, y, z),
           movementMode: state.movementMode
         });
@@ -6984,7 +7025,10 @@ function applyCommand(sim: AppSimState, cmd: SimCommandRuntime): void {
         if (patch.avatarWalkAnimUntilMs != null) {
           state.avatarWalkAnimUntilMs = patch.avatarWalkAnimUntilMs;
         }
-        if (moveResult.kind === "avatar-move") {
+        if (moveResult.kind === "avatar-move" && state.vehicle) {
+          state.vehicle.frame = u6VehicleFrameAfterStepRuntime(state.vehicle.type, state.vehicle.frame, u6DirOfStepRuntime(step.dx, step.dy));
+          queueAuthoritativeMove(dx, dy);
+        } else if (moveResult.kind === "avatar-move") {
           queueAuthoritativeMove(dx, dy);
           /*
             Canonical-facing behavior: actor pose follows occupied furniture cell.
@@ -6996,7 +7040,7 @@ function applyCommand(sim: AppSimState, cmd: SimCommandRuntime): void {
           }
         } else if (moveResult.kind === "blocked") {
           // QoL: walking into a chair/bed acts like interaction and triggers sit/sleep.
-          if (!tryInteractFurnitureObject(_sim, furnitureAtCell(_sim, moveResult.targetX, moveResult.targetY))) {
+          if (state.vehicle || !tryInteractFurnitureObject(_sim, furnitureAtCell(_sim, moveResult.targetX, moveResult.targetY))) {
             playSfx(U6_SFX.BLOCKED);
           }
         }
@@ -7504,6 +7548,9 @@ function avatarRenderTileId(): number | null {
   if (!avatar || !avatar.baseTile) {
     return null;
   }
+  // Aboard, the party is drawn as the vehicle (Party[Active] is it).
+  const vehicleTile = vehicleTileId(state.vehicle);
+  if (vehicleTile !== null) return vehicleTile;
   if (state.sim.avatarPose === "sleep") {
     const sleepBase = sleepBaseTileForEntity(avatar);
     let bed: FurniturePoseObjectRuntime | null = findObjectByAnchor(state.sim.avatarPoseAnchor);
@@ -7633,7 +7680,15 @@ function avatarBaseTileId(): number | null {
   return avatar.baseTile & 0xffff;
 }
 
+/** The tile a vehicle is drawn with: its type's base tile and its frame. */
+function vehicleTileId(vehicle: U6VehicleRuntime | null): number | null {
+  const base = vehicle ? state.objectLayer?.baseTiles?.[vehicle.type] : undefined;
+  return vehicle && base !== undefined ? ((Number(base) | 0) + vehicle.frame) & 0xffff : null;
+}
+
 function remotePlayerTileId(player: RemotePresencePlayer): number | null {
+  const vehicleTile = Number(player.vehicle_tile) | 0;
+  if (vehicleTile > 0) return vehicleTile & 0xffff;
   const base = avatarBaseTileId();
   if (base == null) {
     return null;
@@ -9062,6 +9117,13 @@ function beginLegacyVerbTarget(verb: unknown): boolean {
     return false;
   }
   clearTransientReconnectMessageOnCommand();
+  // The game loop refuses these aboard before a target is asked for: "Get-Not while aboard ship!".
+  if (u6VerbRefusedAboardRuntime(String(verb), state.vehicle)) {
+    const name = String(verb);
+    pushLedgerMessage(`${name.charAt(0).toUpperCase()}${name.slice(1)}-${U6_NOT_ABOARD_SHIP}`);
+    showLegacyLedgerPrompt();
+    return false;
+  }
   const plan = legacyTargetStartPlanRuntime({
     dropStatusDisplay: LEGACY_STATUS_DISPLAY.CMD_92,
     hasDropItem: verb === LEGACY_TARGET_VERB_RUNTIME.DROP && dropHasCarriedObjects(),

@@ -10,6 +10,8 @@ export type RemotePresencePlayer = object & {
   user_id?: unknown;
   username?: unknown;
   updated_at_ms?: unknown;
+  /** The tile of the vehicle the player rides, or 0 on foot. */
+  vehicle_tile?: unknown;
 };
 
 export interface WorldClockPayload {

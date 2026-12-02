@@ -1169,6 +1169,38 @@ async function main() {
     const seenShot = (shotClock.body?.effects as Array<{ kind?: string; by?: string; seq?: number }> | undefined)?.find((e) => e.kind === "shot");
     assert.deepEqual([seenShot?.by, seenShot?.seq === shotClock.body?.effects_seq], [aliasCharacterId, true], JSON.stringify(shotClock.body?.effects));
 
+    // A skiff or raft (C_27A1_5289): beside it, Use boards it; aboard, Get is refused and the party moves as
+    // the boat by water; Use of the boat next to land sets it down, its hit points its amount and no quality.
+    const boat = surfaceRows.find((obj) => [0x19e, 0x19f].includes(Number(obj.type) & 0x3ff) && ((Number(obj.amount) >> 8) & 0xff) === 0
+      && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
+    assert.ok(boat, "a skiff or raft with no deed floats on the surface");
+    {
+      const useAt = (targetKey: string, requestId: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+        actor_id: aliasCharacterId, target_key: targetKey, request_id: requestId
+      }));
+      await placeDoorTestActor(Number(boat.x) + 5, Number(boat.y));
+      assert.equal((await useAt("aboard", "boat-not-aboard")).status, 404, "nothing is ridden yet");
+      assert.equal((await useAt(String(boat.object_key), "boat-far-away")).body?.message_text, "Out of range!");
+      await placeDoorTestActor(Number(boat.x), Number(boat.y) + 1);
+      const boarded = await useAt(String(boat.object_key), "boat-boarded");
+      assert.deepEqual([boarded.status, boarded.body?.changed, boarded.body?.vehicle?.type, boarded.body?.position?.x, boarded.body?.position?.y],
+        [200, true, Number(boat.type) & 0x3ff, Number(boat.x), Number(boat.y)], JSON.stringify(boarded.body));
+      assert.equal(boarded.body?.vehicle?.hp, Number(boat.amount) & 0xff);
+      const ridden = await rawJsonFetch(baseUrl, "/api/world/avatar", { headers: { ...authHeaders, "x-vm-character-id": aliasCharacterId } });
+      assert.equal(ridden.body?.progress?.vehicle?.type, Number(boat.type) & 0x3ff, JSON.stringify(ridden.body?.progress?.vehicle));
+      const anything = surfaceRows.find((obj) => coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0 && obj.object_key !== boat.object_key);
+      const refused = await rawJsonFetch(baseUrl, "/api/world/objects/interact", jsonPost(authHeaders, {
+        verb: "take", target_key: String(anything?.object_key), actor_id: aliasCharacterId, request_id: "boat-get-refused"
+      }));
+      assert.deepEqual([refused.status, refused.body?.error?.code], [409, "not_while_aboard_ship"], JSON.stringify(refused.body));
+      // It boarded from land, so it is next to land: Use sets it down where it floats.
+      const left = await useAt("aboard", "boat-left");
+      assert.deepEqual([left.status, left.body?.changed, left.body?.vehicle], [200, true, null], JSON.stringify(left.body));
+      const setDown = (left.body?.added as ContractWorldObjectRow[] | undefined)?.[0];
+      assert.deepEqual([Number(setDown?.type) & 0x3ff, Number(setDown?.x), Number(setDown?.y), Number(setDown?.amount)],
+        [Number(boat.type) & 0x3ff, Number(boat.x), Number(boat.y), Number(boat.amount) & 0xff], JSON.stringify(setDown));
+    }
+
     // The actor Use route (cows hatch from eggs, which the server does not hatch yet): unknown and unported actors.
     const actorEntries = loadNpcBaselineRuntime(RUNTIME_DIR).entries;
     const useActor = (requestId: string, npcId: number) => rawJsonFetch(baseUrl, "/api/world/actors/use", jsonPost(authHeaders, {

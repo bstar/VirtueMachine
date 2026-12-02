@@ -3,6 +3,7 @@ import type { ReplyAuthoritativeConversationPayloadRuntime } from "./conversatio
 import { U6_DEFAULT_ACTOR_STATS, normalizeU6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import { U6_KARMA_DEFAULT, normalizeU6KarmaRuntime } from "../common/u6_karma.ts";
+import { normalizeU6VehicleRuntime, type U6VehicleRuntime } from "../common/u6_vehicle.ts";
 
 export type AvatarProgressRuntime = {
   schema_version: 1;
@@ -26,6 +27,8 @@ export type AvatarProgressRuntime = {
   speaks_gargish: boolean;
   /** IsOnQuest (D_2C4A), the conversations' #Q: set when Lord British gives the quest. Per character in multiplayer. */
   on_quest: number;
+  /** The skiff or raft the character rides (IN_VEHICLE), whose place is the character's; null on foot. */
+  vehicle: U6VehicleRuntime | null;
   /**
    * CaughtFish, kept per character: the game hour (`u6GameHourRuntime`) of the
    * last catch, or -1. The original clears it whenever the hour changes.
@@ -109,6 +112,7 @@ export function normalizeAvatarProgressRuntime(
     drunk_counter: Number.isInteger(src.drunk_counter) ? Math.max(0, Math.min(0xffff, Number(src.drunk_counter))) : 0,
     speaks_gargish: src.speaks_gargish === true,
     on_quest: Number.isInteger(src.on_quest) ? Number(src.on_quest) & 0xff : 0,
+    vehicle: normalizeU6VehicleRuntime(src.vehicle),
     fish_caught_hour: Number.isInteger(src.fish_caught_hour) ? Number(src.fish_caught_hour) : -1,
     console_log: normalizeConsoleLogRuntime(src.console_log),
     console_seq: Number.isInteger(src.console_seq) ? Math.max(0, Number(src.console_seq)) : 0

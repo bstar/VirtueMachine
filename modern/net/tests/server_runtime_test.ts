@@ -696,7 +696,8 @@ assert.deepEqual(normalizePresenceRowsRuntime([{
   mode: "avatar",
   runtime_profile: "canonical_plus",
   runtime_extensions: ["housing", "quest_system"],
-  updated_at_ms: 123
+  updated_at_ms: 123,
+  vehicle_tile: 0
 }]);
 
 const presenceRows: PresenceRowRuntime[] = [{
@@ -713,7 +714,8 @@ const presenceRows: PresenceRowRuntime[] = [{
   mode: "avatar",
   runtime_profile: "canonical_strict",
   runtime_extensions: [],
-  updated_at_ms: 100
+  updated_at_ms: 100,
+  vehicle_tile: 0
 }, {
   user_id: "u2",
   username: "Dupre",
@@ -728,7 +730,8 @@ const presenceRows: PresenceRowRuntime[] = [{
   mode: "avatar",
   runtime_profile: "canonical_plus",
   runtime_extensions: ["quest_system"],
-  updated_at_ms: 10
+  updated_at_ms: 10,
+  vehicle_tile: 0
 }];
 assert.deepEqual(prunePresenceRowsRuntime(presenceRows, { nowMs: 110, ttlMs: 50 }), [presenceRows[0]]);
 
@@ -737,7 +740,8 @@ const upserted = upsertPresenceRowRuntime(presenceRows, {
   user_id: "u3",
   session_id: "s1",
   username: "Iolo",
-  updated_at_ms: 120
+  updated_at_ms: 120,
+  vehicle_tile: 0
 }, { nowMs: 120, ttlMs: 200 });
 assert.deepEqual(upserted.map((p) => `${p.user_id}:${p.session_id}`), ["u2:s2", "u3:s1"]);
 
@@ -787,7 +791,8 @@ assert.deepEqual(buildPresenceHeartbeatRowRuntime({
   mode: "ghost",
   runtime_profile: "canonical_plus",
   runtime_extensions: ["bad_ext", "housing", "quest_system"],
-  updated_at_ms: 500
+  updated_at_ms: 500,
+  vehicle_tile: 0
 });
 
 assert.deepEqual(buildPresenceHeartbeatRowRuntime({
@@ -812,7 +817,8 @@ assert.deepEqual(buildPresenceHeartbeatRowRuntime({
   mode: "avatar",
   runtime_profile: "canonical_strict",
   runtime_extensions: [],
-  updated_at_ms: 100
+  updated_at_ms: 100,
+  vehicle_tile: 0
 });
 
 assert.deepEqual(presenceRowsPayloadRuntime([{
@@ -835,7 +841,8 @@ assert.deepEqual(presenceRowsPayloadRuntime([{
   mode: "avatar",
   runtime_profile: "canonical_strict",
   runtime_extensions: ["housing", "quest_system"],
-  updated_at_ms: 100
+  updated_at_ms: 100,
+  vehicle_tile: 0
 }]);
 assert.deepEqual(presenceListPayloadRuntime([{
   ...presenceRows[0],
@@ -856,7 +863,8 @@ assert.deepEqual(presenceListPayloadRuntime([{
     mode: "avatar",
     runtime_profile: "canonical_strict",
     runtime_extensions: [],
-    updated_at_ms: 100
+    updated_at_ms: 100,
+    vehicle_tile: 0
   }]
 });
 

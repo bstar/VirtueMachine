@@ -62,6 +62,12 @@ const {
 }: typeof import("./theft_runtime.ts") = require("./theft_runtime.ts");
 const { buildLegacyViewContextRuntime, shouldBlackoutTileRuntime }: typeof import("../client-web/ui/legacy_view_tile_runtime.ts") = require("../client-web/ui/legacy_view_tile_runtime.ts");
 const { u6SubKarmaRuntime, u6TalkAddKarmaRuntime }: typeof import("../common/u6_karma.ts") = require("../common/u6_karma.ts");
+const {
+  U6_ABOARD_TARGET_KEY, U6_DIR_INCR_X, U6_DIR_INCR_Y, U6_NO_WIND, U6_NOT_ABOARD_SHIP, U6_OBJ_DEED, U6_UNBOARD_STATUS,
+  u6BoardRuntime, u6UseRefusedAboardRuntime, u6VerbRefusedAboardRuntime, u6DirOfStepRuntime, u6IsBoardableBoatRuntime, u6UnboardObjectRuntime, u6VehicleFrameAfterStepRuntime,
+  u6VehicleStepDirRuntime, u6VehicleUseRuntime
+}: typeof import("../common/u6_vehicle.ts") = require("../common/u6_vehicle.ts");
+import type { U6VehicleRuntime } from "../common/u6_vehicle.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
 const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
@@ -1303,6 +1309,75 @@ function useBalloonPlans(target: WorldObject, character: ServerCharacterRuntime,
   return { ...result, inventory_changed: true, added: [{ ...balloon }], changed: true };
 }
 
+/**
+ * A skiff or raft (C_27A1_5289, `common/u6_vehicle.ts`): Use boards it, and
+ * Use of the one the character rides (`target_key: "aboard"`, target null)
+ * leaves it beside land, setting it down where it floats (Unboard).
+ */
+function useVehicle(target: WorldObject | null, character: ServerCharacterRuntime, onMap: boolean) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const at = progress.position;
+  const riding = progress.vehicle;
+  const shown = target ?? vehicleObjectView(riding as U6VehicleRuntime, at);
+  const carried = target ? carriedObjectsInLinkOrder(String(character.character_id)) : [];
+  const plan = u6VehicleUseRuntime({
+    type: Number(shown.type), quality: target ? qualityOf(target) : 0, onMap: !target || onMap, own: !target,
+    inReach: !!target && !useOutOfRange(target, at, onMap),
+    hasDeed: (quality) => carried.some((obj) => (Number(obj.type) & 0x3ff) === U6_OBJ_DEED && qualityOf(obj) === quality),
+    // C_27A1_51C4: a walker could step to one of the eight cells round it.
+    nextToLand: !target && U6_DIR_INCR_X.some((dx, dir) =>
+      canAvatarStepInto(state, { to_x: at.x + dx, to_y: at.y + U6_DIR_INCR_Y[dir], to_z: at.z }))
+  });
+  const result = {
+    ...idleUseResult(shown), ok: plan.kind !== "refuse", message: WORLD_USE_MESSAGE.TEXT,
+    message_text: plan.kind === "refuse" ? plan.line : "", object_revision: (stateCheckpoint?.seq || 0) + 1
+  };
+  if (plan.kind === "refuse") return result;
+  if (plan.kind === "unboard") result.added.push(setVehicleDown(progress));
+  if (plan.kind === "board" && target) {
+    progress.vehicle = u6BoardRuntime({ type: Number(target.type), frame: Number(target.frame), amount: Number(target.amount) });
+    progress.position = { x: Number(target.x) | 0, y: Number(target.y) | 0, z: Number(target.z) | 0 };
+    deleteWorldObjectRuntime(state, target);
+    result.removed.push({ ...target });
+  }
+  refreshWorldObjectIndexes(state);
+  return { ...result, changed: true, position: { ...progress.position }, vehicle: progress.vehicle };
+}
+
+/** The vehicle a character rides, as the object it would be where the character is. */
+function vehicleObjectView(vehicle: U6VehicleRuntime, at: CellRuntime): WorldObject {
+  const type = vehicle.type & 0x3ff;
+  return {
+    object_key: U6_ABOARD_TARGET_KEY, type, frame: vehicle.frame, amount: vehicle.hp, status: 0,
+    tile_id: ((Number(worldBaseTiles()[type]) || 0) + vehicle.frame) & 0xffff, x: at.x, y: at.y, z: at.z
+  } as WorldObject;
+}
+
+/** Unboard: the vehicle goes back on the map where the character is, and the character is on foot. */
+function setVehicleDown(progress: AvatarProgressRuntime): WorldObject {
+  const left = u6UnboardObjectRuntime(progress.vehicle as U6VehicleRuntime);
+  progress.vehicle = null;
+  return spawnMapObjectRuntime(state, {
+    ...left, status: U6_UNBOARD_STATUS, x: progress.position.x, y: progress.position.y, z: progress.position.z,
+    objectKey: `vehicle:${left.type}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
+  });
+}
+
+/**
+ * C_1E0F_1B0E's way for a vehicle: a raft goes with the wind and the water's
+ * flow, and the balloon needs wind. Steps on foot, or of a vehicle steered,
+ * are as asked.
+ */
+function vehicleStep(vehicle: U6VehicleRuntime | null, at: CellRuntime, dx: number, dy: number): { dx: number; dy: number; noWind: boolean } {
+  const asked = u6DirOfStepRuntime(dx, dy);
+  if (!vehicle || asked < 0 || !Number.isInteger(dx) || !Number.isInteger(dy) || Math.abs(dx) > 1 || Math.abs(dy) > 1) return { dx, dy, noWind: false };
+  const dir = u6VehicleStepDirRuntime({
+    type: vehicle.type, dir: asked, wind: u6WindAtLevelRuntime(state.worldClock.wind_dir, at.z),
+    groundTile: state.mapRuntime?.tileAt(at.x, at.y, at.z) || 0
+  });
+  return dir === null ? { dx, dy, noWind: true } : { dx: U6_DIR_INCR_X[dir], dy: U6_DIR_INCR_Y[dir], noWind: false };
+}
+
 /** A bell or its pull chain (C_27A1_338D): the client swings the bells in view and rings. */
 function useBell(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
   const refused = useOutOfRange(target, (character.progress as AvatarProgressRuntime).position, onMap);
@@ -2131,6 +2206,8 @@ function reviveIfDead(c: ServerCharacterRuntime): boolean {
     const wanted = u6ReviveCoordUseRuntime(obj.type) === "equip" ? OBJ_COORD_USE_EQUIP : OBJ_COORD_USE_INVEN;
     if (use !== wanted) persistObjectCoordUseRuntime(state, obj, wanted);
   }
+  // Multiplayer: the world goes on without the dead, so a vehicle ridden stays where it floats.
+  if (progress.vehicle) setVehicleDown(progress);
   refreshWorldObjectIndexes(state);
   progress.stats = u6ReviveStatsRuntime(progress.stats, progress.karma);
   progress.position = { ...U6_REVIVE_POSITION };
@@ -2737,11 +2814,26 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       ...(body.mantra !== undefined ? { mantra: body.mantra } : {})
     });
     if (!receipt) return;
+    if (targetKey === U6_ABOARD_TARGET_KEY) {
+      if (!progress.vehicle) { sendError(res, 404, "object_not_found", "Not aboard a vehicle"); return; }
+      const payload = useVehicle(null, character, true);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
     const target = findActiveObjectByKey(state, targetKey);
     const onMap = !!target && coordUseOfStatus(target.status) === OBJ_COORD_USE_LOCXYZ;
     // Carried objects are only usable by the character holding them.
     if (!target || (!onMap && !heldByCharacter(target, String(character.character_id)))) {
       sendError(res, 404, "object_not_found", "Object not found"); return;
+    }
+    if (u6UseRefusedAboardRuntime(Number(target.type), progress.vehicle, false)) {
+      const payload = {
+        ...idleUseResult(target), ok: false, message: WORLD_USE_MESSAGE.TEXT, message_text: U6_NOT_ABOARD_SHIP,
+        object_revision: (stateCheckpoint?.seq || 0) + 1
+      };
+      receipt.commit(payload);
+      sendJson(res, 200, payload); return;
     }
     if (isU6PotionTypeRuntime(target.type)) {
       const payload = usePotion(target, character, onMap, body.whom);
@@ -2778,6 +2870,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     if ((Number(target.type) & 0x3ff) === U6_OBJ_CRYSTAL_BALL) {
       const payload = useCrystalBall(target, character, onMap);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if (u6IsBoardableBoatRuntime(target.type)) {
+      const payload = useVehicle(target, character, onMap);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
       sendJson(res, 200, payload); return;
@@ -2914,6 +3012,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const progress = character.progress as AvatarProgressRuntime;
     const receipt = beginTurnReceipt(res, character, body.request_id, { action: "look", actorId: character.character_id, targetKey });
     if (!receipt) return;
+    if (targetKey === U6_ABOARD_TARGET_KEY) {
+      // The vehicle ridden is Party[Active]: seen, never searched.
+      if (!progress.vehicle) { sendError(res, 404, "object_not_found", "Not aboard a vehicle"); return; }
+      const payload = {
+        ok: true, target: vehicleObjectView(progress.vehicle, progress.position), weight: 0, readable: null, search: null,
+        changed: false, object_revision: (stateCheckpoint?.seq || 0) + 1
+      };
+      receipt.commit(payload);
+      sendJson(res, 200, payload); return;
+    }
     const target = findActiveObjectByKey(state, targetKey);
     const onMap = !!target && coordUseOfStatus(target.status) === OBJ_COORD_USE_LOCXYZ;
     if (!target || (!onMap && !heldByCharacter(target, String(character.character_id)))) {
@@ -2934,15 +3042,21 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     // A dead character's turn is its return to Lord British's castle; the step is used up.
     const revived = Number(result.body.seq) === progress.movement_seq + 1 && reviveIfDead(character);
     const before = { ...progress.position };
+    const vehicle = progress.vehicle;
+    const step = vehicleStep(vehicle, before, Number(result.body.dx), Number(result.body.dy));
     try {
-      applyAvatarMoveRuntime(progress, { seq: Number(result.body.seq), dx: Number(result.body.dx), dy: Number(result.body.dy) },
+      applyAvatarMoveRuntime(progress, { seq: Number(result.body.seq), dx: step.dx, dy: step.dy },
         // A character with no turn (paralyzed, asleep, dead) stays put; the step is used up.
-        (x, y, z) => !revived && u6ActorTakesTurnRuntime(progress.stats)
-          && x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5 && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }));
+        (x, y, z) => !revived && !step.noWind && u6ActorTakesTurnRuntime(progress.stats)
+          && x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5
+          && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, vehicle ? "boat" : "walker"));
     } catch { sendError(res, 409, "invalid_move_command", "Movement sequence or direction is invalid"); return; }
-    // MoveObj ends in C_0A33_0FEB: stepping onto harmful ground strikes at once.
+    if (step.noWind) pushAvatarConsoleLineRuntime(progress, U6_NO_WIND);
     const moved = progress.position.x !== before.x || progress.position.y !== before.y || progress.position.z !== before.z;
-    if (moved) {
+    if (moved && vehicle) {
+      vehicle.frame = u6VehicleFrameAfterStepRuntime(vehicle.type, vehicle.frame, u6DirOfStepRuntime(step.dx, step.dy));
+    } else if (moved) {
+      // MoveObj ends in C_0A33_0FEB: stepping onto harmful ground strikes at once.
       const terrain = strikeTerrain(character, progress.stats, osiRand);
       if (terrain) {
         progress.stats = terrain.stats;
@@ -2969,11 +3083,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     const character = requireCharacter(user, body.character_id || body.actor_id, res);
     if (!character) return;
-    const position = (character.progress as AvatarProgressRuntime).position;
+    const { position, vehicle } = character.progress as AvatarProgressRuntime;
     const nowMs = requestTimeMs();
     const { clock } = updateAuthoritativeClock(state);
     const row = buildPresenceHeartbeatRowRuntime({
-      body: { ...body, character_name: character.name, map_x: position.x, map_y: position.y, map_z: position.z },
+      body: {
+        ...body, character_name: character.name, map_x: position.x, map_y: position.y, map_z: position.z,
+        vehicle_tile: vehicle ? Number(vehicleObjectView(vehicle, position).tile_id) : 0
+      },
       clockTick: clock.tick,
       nowMs,
       runtimeContract,
@@ -3214,6 +3331,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     };
 
     const container = containerKey ? findActiveObjectByKey(state, containerKey) : null;
+    // The game loop refuses Get, Drop and Move aboard; readying, and moving within the inventory, go on.
+    const aboardVerb = verb === "take" ? "get" : verb === "drop" ? "drop"
+      : verb === "put" && [target, container].some((obj) => obj && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ) ? "move" : "";
+    if (u6VerbRefusedAboardRuntime(aboardVerb, progress.vehicle)) {
+      sendError(res, 409, "not_while_aboard_ship", U6_NOT_ABOARD_SHIP); return;
+    }
     if (verb === "put" && !container) {
       sendError(res, 404, "container_not_found", "container_key not found");
       return;

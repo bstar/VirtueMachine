@@ -58,4 +58,13 @@ assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ entities: [{ id: 2, x: 10, y: 
 assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ entities: [{ id: 1, x: 10, y: 20, z: 0 }] })), false, "the avatar itself");
 assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ entities: [{ id: 2, x: 10, y: 20, z: 1 }] })), false, "on another level");
 
+// A skiff or raft floats on TERRAIN_FLAG_01 and over objects that are water too or IsTileIg.
+const boat = (o: Parameters<typeof deps>[0]) => ({ ...deps(o), mover: "boat" as const });
+const sea = (tile: number) => (tile === 0x001 ? 0x01 : tile === 0x400 ? 0x02 : 0);
+assert.equal(isBlockedAtRuntime(10, 20, 0, boat({ terrain: sea })), false, "water floats a boat");
+assert.equal(isBlockedAtRuntime(10, 20, 0, boat({ terrain: () => 0 })), true, "land stops a boat");
+assert.equal(isBlockedAtRuntime(10, 20, 0, boat({ terrain: sea, objectsAt: on([{ type: 1 }]) })), true, "an object on the water");
+assert.equal(isBlockedAtRuntime(10, 20, 0, boat({ terrain: sea, objectsAt: on([{ type: 1 }]), tileFlags2: () => 0x10 })), false, "an ignored tile");
+assert.equal(isBlockedAtRuntime(10, 20, 0, boat({ terrain: sea, entities: [{ id: 2, x: 10, y: 20, z: 0 }] })), true, "a creature in the way");
+
 console.log("collision_runtime_test: ok");

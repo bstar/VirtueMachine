@@ -270,6 +270,7 @@ type PresenceHeartbeatBodyRuntime = {
   map_z?: unknown;
   mode?: unknown;
   session_id?: unknown;
+  vehicle_tile?: unknown;
 };
 
 export type PresenceRowRuntime = {
@@ -287,6 +288,8 @@ export type PresenceRowRuntime = {
   updated_at_ms: number;
   user_id: string;
   username: string;
+  /** The tile of the vehicle the character rides, or 0 on foot. */
+  vehicle_tile: number;
 };
 
 export type CriticalItemPolicyRuntime = {
@@ -925,7 +928,8 @@ export function normalizePresenceRowsRuntime(raw: unknown): PresenceRowRuntime[]
     mode: String(p?.mode || "avatar"),
     runtime_profile: normalizeRuntimeProfile(p?.runtime_profile),
     runtime_extensions: parseRuntimeExtensionsRuntime(p?.runtime_extensions),
-    updated_at_ms: Number(p?.updated_at_ms || 0)
+    updated_at_ms: Number(p?.updated_at_ms || 0),
+    vehicle_tile: (Number(p?.vehicle_tile) | 0) & 0xffff
   }));
 }
 
@@ -1010,7 +1014,8 @@ export function buildPresenceHeartbeatRowRuntime(args: {
     mode: String(body.mode || "avatar"),
     runtime_profile: normalizeRuntimeProfile(contract.profile),
     runtime_extensions: parseRuntimeExtensionsRuntime(contract.extensions),
-    updated_at_ms: Number(args.nowMs) || 0
+    updated_at_ms: Number(args.nowMs) || 0,
+    vehicle_tile: (Number(body.vehicle_tile) | 0) & 0xffff
   };
 }
 
@@ -1029,7 +1034,8 @@ export function presenceRowsPayloadRuntime(rows: readonly PresenceRowRuntime[]):
     mode: String(p.mode || "avatar"),
     runtime_profile: normalizeRuntimeProfile(p.runtime_profile),
     runtime_extensions: parseRuntimeExtensionsRuntime(p.runtime_extensions),
-    updated_at_ms: Number(p.updated_at_ms || 0)
+    updated_at_ms: Number(p.updated_at_ms || 0),
+    vehicle_tile: (Number(p.vehicle_tile) | 0) & 0xffff
   }));
 }
 

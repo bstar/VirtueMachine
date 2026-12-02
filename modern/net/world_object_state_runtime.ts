@@ -778,7 +778,7 @@ export function persistObjectCoordUseRuntime(state: WorldObjectStateContainer, o
 
 /** AddObj(status 0, x/y/z, type, frame, amount 0) with ClrLocal: a lasting new object on the map. */
 export function spawnMapObjectRuntime(state: WorldObjectStateContainer, args: {
-  type: number; frame: number; x: number; y: number; z: number; objectKey: string; baseTiles: ArrayLike<number>; amount?: number;
+  type: number; frame: number; x: number; y: number; z: number; objectKey: string; baseTiles: ArrayLike<number>; amount?: number; status?: number;
 }): WorldObject {
   const type = args.type & 0x3ff;
   const frame = args.frame & 0x3f;
@@ -786,7 +786,7 @@ export function spawnMapObjectRuntime(state: WorldObjectStateContainer, args: {
     object_key: args.objectKey,
     source_object_key: args.objectKey,
     source_kind: "spawned", source_area: 0, source_index: 0,
-    status: 0, type, shape_type: type | (frame << 10), frame, coord_use: 0,
+    status: (Number(args.status) || 0) & 0xe7, type, shape_type: type | (frame << 10), frame, coord_use: 0,
     tile_id: ((Number(args.baseTiles[type]) || 0) + frame) & 0xffff,
     amount: (Number(args.amount) || 0) & 0xffff,
     x: args.x & 0x3ff, y: args.y & 0x3ff, z: args.z & 0x0f, holder_kind: "none", holder_id: "", holder_key: "",

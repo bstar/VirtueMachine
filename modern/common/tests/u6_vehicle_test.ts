@@ -1,0 +1,63 @@
+import assert from "node:assert/strict";
+import {
+  U6_OBJ_RAFT, U6_OBJ_SKIFF, U6_OBJ_SHIP, U6_OBJ_BALLOON,
+  normalizeU6VehicleRuntime, u6BoardRuntime, u6BoatFloatsRuntime, u6DirOfStepRuntime, u6TurnFacingRuntime,
+  u6UnboardObjectRuntime, u6VehicleFrameAfterStepRuntime, u6VehicleStepDirRuntime, u6VehicleUseRuntime
+} from "../u6_vehicle.ts";
+
+assert.equal(u6DirOfStepRuntime(0, -1), 0);
+assert.equal(u6DirOfStepRuntime(1, 1), 3);
+assert.equal(u6DirOfStepRuntime(-1, -1), 7);
+assert.equal(u6DirOfStepRuntime(0, 0), -1);
+
+// MACRO_A: straight steps face their way; a diagonal keeps a facing that is one of its two, else turns half round.
+assert.equal(u6TurnFacingRuntime(2, 0), 1);
+assert.equal(u6TurnFacingRuntime(1, 0), 0, "north-east keeps north");
+assert.equal(u6TurnFacingRuntime(1, 1), 1, "north-east keeps east");
+assert.equal(u6TurnFacingRuntime(1, 2), 0, "south turns to north");
+assert.equal(u6TurnFacingRuntime(1, 3), 1, "west turns to east");
+assert.equal(u6VehicleFrameAfterStepRuntime(U6_OBJ_SKIFF, 0, 4), 2);
+assert.equal(u6VehicleFrameAfterStepRuntime(U6_OBJ_RAFT, 0, 4), 0);
+
+// Steering: a skiff goes where it is steered, whatever the wind.
+assert.equal(u6VehicleStepDirRuntime({ type: U6_OBJ_SKIFF, dir: 2, wind: 0, groundTile: 0x008 }), 2);
+// A raft on still water with no wind goes where it is steered.
+assert.equal(u6VehicleStepDirRuntime({ type: U6_OBJ_RAFT, dir: 6, wind: -1, groundTile: 0x002 }), 6);
+// Flowing water takes it its way when there is no wind.
+assert.equal(u6VehicleStepDirRuntime({ type: U6_OBJ_RAFT, dir: 6, wind: -1, groundTile: 0x00a }), 2);
+// A north wind blows it south, which D_181A turns by the flow: still water steered west goes south-west.
+assert.equal(u6VehicleStepDirRuntime({ type: U6_OBJ_RAFT, dir: 6, wind: 0, groundTile: 0x002 }), 5);
+assert.equal(u6VehicleStepDirRuntime({ type: U6_OBJ_RAFT, dir: 0, wind: 0, groundTile: 0x002 }), 0);
+// The balloon needs wind.
+assert.equal(u6VehicleStepDirRuntime({ type: U6_OBJ_BALLOON, dir: 0, wind: -1, groundTile: 0 }), null);
+assert.equal(u6VehicleStepDirRuntime({ type: U6_OBJ_BALLOON, dir: 0, wind: 6, groundTile: 0 }), 2);
+
+// Floating: water ground, and only water or ignored object tiles over it.
+assert.equal(u6BoatFloatsRuntime(0x01, []), true);
+assert.equal(u6BoatFloatsRuntime(0x00, []), false);
+assert.equal(u6BoatFloatsRuntime(0x03, [{ terrain: 0x01, ignored: false }, { terrain: 0x02, ignored: true }]), true);
+assert.equal(u6BoatFloatsRuntime(0x01, [{ terrain: 0x00, ignored: false }]), false);
+
+// Use (C_27A1_5289).
+const use = (over: Partial<Parameters<typeof u6VehicleUseRuntime>[0]>) => u6VehicleUseRuntime({
+  type: U6_OBJ_SKIFF, quality: 0, onMap: true, own: false, inReach: true, hasDeed: () => false, nextToLand: false, ...over
+});
+assert.deepEqual(use({}), { kind: "board" });
+assert.deepEqual(use({ onMap: false }), { kind: "refuse", line: "Not usable" });
+assert.deepEqual(use({ quality: 3 }), { kind: "refuse", line: "A deed is required." });
+assert.deepEqual(use({ quality: 3, hasDeed: (q) => q === 3 }), { kind: "board" });
+assert.deepEqual(use({ type: U6_OBJ_RAFT, quality: 3 }), { kind: "board" }, "a raft wants no deed");
+assert.deepEqual(use({ type: U6_OBJ_SHIP, quality: 3, inReach: false }), { kind: "refuse", line: "A deed is required." });
+assert.deepEqual(use({ inReach: false }), { kind: "refuse", line: "Out of range!" });
+assert.deepEqual(use({ own: true }), { kind: "refuse", line: "Only next to land." });
+assert.deepEqual(use({ own: true, nextToLand: true }), { kind: "unboard" });
+
+// Board and Unboard: hit points from the quantity, and back; the quality is lost.
+const skiff = u6BoardRuntime({ type: U6_OBJ_SKIFF, frame: 1, amount: 0x0320 });
+assert.deepEqual(skiff, { type: U6_OBJ_SKIFF, frame: 1, hp: 0x20 });
+assert.deepEqual(u6UnboardObjectRuntime(skiff), { type: U6_OBJ_SKIFF, frame: 1, amount: 0x20 });
+assert.deepEqual(normalizeU6VehicleRuntime({ type: U6_OBJ_RAFT, frame: 0, hp: 5 }), { type: U6_OBJ_RAFT, frame: 0, hp: 5 });
+assert.equal(normalizeU6VehicleRuntime(null), null);
+assert.equal(normalizeU6VehicleRuntime({ type: 1 }), null);
+
+console.log("u6_vehicle_test: ok");

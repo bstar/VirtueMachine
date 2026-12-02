@@ -1,4 +1,5 @@
 import type { U6ObjectFootprintTileRuntime } from "./u6_object_footprint.ts";
+import { u6BoatFloatsRuntime } from "./u6_vehicle.ts";
 
 export type CollisionRuntimeObject = {
   renderable?: boolean;
@@ -23,6 +24,8 @@ export type CollisionRuntimeDeps<TObject extends CollisionRuntimeObject> = {
   terrainFlagsForTile: (tileId: number) => number;
   /** D_B3EF; without it no object tile counts as a bridge. */
   tileFlags2ForTile?: ((tileId: number) => number) | null;
+  /** Who steps: a walker (the default), or a skiff or raft the character rides. */
+  mover?: "walker" | "boat";
 };
 
 /** TERRAIN_FLAG_02: a walker cannot stand on this tile (C_1E0F_000F). */
@@ -61,7 +64,8 @@ function coveringTilesRuntime<TObject extends CollisionRuntimeObject>(
  * has TERRAIN_FLAG_02. Then each object tile over the cell, top first: a
  * bridge tile carries it, and ends the search unless it is also IsTileIg;
  * an object tile with TERRAIN_FLAG_02 stops it; any other is passed over.
- * Another creature on the cell stops it too.
+ * Another creature on the cell stops it too. A boat (`mover: "boat"`) floats
+ * by `u6BoatFloatsRuntime` instead.
  *
  * Not ported: the sacred quest's barrier `0x1A0`, and the D_17B4 refusal of
  * TERRAIN_FLAG_08 ground used only by the original's path search.
@@ -74,6 +78,11 @@ export function isBlockedAtRuntime<TObject extends CollisionRuntimeObject>(
 ): boolean {
   const terrain = (tile: number) => deps.terrainFlagsForTile(tile & 0x07ff) | 0;
   const flags2 = (tile: number) => (deps.tileFlags2ForTile?.(tile & 0x07ff) ?? 0) | 0;
+  if (deps.mover === "boat") {
+    const covering = coveringTilesRuntime(wx, wy, wz, deps)
+      .map((tile) => ({ terrain: terrain(tile), ignored: (flags2(tile) & TILE_FLAG2_IGNORE) !== 0 }));
+    return !u6BoatFloatsRuntime(terrain(deps.mapTileAt(wx, wy, wz)), covering) || actorStandsAt(wx, wy, wz, deps);
+  }
   let passable = (terrain(deps.mapTileAt(wx, wy, wz)) & TERRAIN_WALKER_BLOCK) === 0;
   for (const tile of coveringTilesRuntime(wx, wy, wz, deps)) {
     if ((flags2(tile) & TILE_FLAG2_BRIDGE) !== 0) {
@@ -85,12 +94,11 @@ export function isBlockedAtRuntime<TObject extends CollisionRuntimeObject>(
       break;
     }
   }
-  if (!passable) return true;
+  return !passable || actorStandsAt(wx, wy, wz, deps);
+}
 
-  for (const entity of deps.entities ?? []) {
-    if ((entity.z | 0) !== (wz | 0) || (entity.x | 0) !== (wx | 0) || (entity.y | 0) !== (wy | 0)) continue;
-    if ((entity.id | 0) === (deps.avatarEntityId | 0)) continue;
-    return true;
-  }
-  return false;
+/** Another creature on the cell. */
+function actorStandsAt<TObject extends CollisionRuntimeObject>(wx: number, wy: number, wz: number, deps: CollisionRuntimeDeps<TObject>): boolean {
+  return (deps.entities ?? []).some((entity) => (entity.z | 0) === (wz | 0) && (entity.x | 0) === (wx | 0)
+    && (entity.y | 0) === (wy | 0) && (entity.id | 0) !== (deps.avatarEntityId | 0));
 }
