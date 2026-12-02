@@ -5733,18 +5733,47 @@ type UseAnswerRuntime = { wish: string } | { direction: number } | { mantra: str
 /** D_0DDC[9], C_27A1_3832's prompt. */
 const POTION_PROMPT_TEXT = "On whom: ";
 
-/** A potion waiting at "On whom: " for the Use cursor to choose a cell (C_27A1_3832). */
-type PendingPotionRuntime = { objectKey: string; name: string; prompt: string };
+/**
+ * A potion waiting at "On whom: " (C_27A1_3832), or the orb of the moons at
+ * "Where: " (C_27A1_5789), for the Use cursor to choose a cell.
+ */
+type PendingPotionRuntime = { objectKey: string; name: string; prompt: string; kind: "whom" | "where" };
 let pendingPotion: PendingPotionRuntime | null = null;
 
-function beginPotionWhom(objectKey: string, name: string, prompt: string): void {
+function beginPotionWhom(objectKey: string, name: string, prompt: string, kind: PendingPotionRuntime["kind"] = "whom"): void {
   pushLedgerMessage(`Use-${name.trim()}`);
   pushLedgerMessage(prompt);
   state.legacyLedgerPrompt = false;
-  pendingPotion = { objectKey, name, prompt };
+  pendingPotion = { objectKey, name, prompt, kind };
   beginTargetCursor(LEGACY_TARGET_VERB_RUNTIME.USE);
-  if (!state.useCursorActive) finishPotionWhom(pendingPotion, "nothing", []);
-  else applyDiag({ diagClass: "diag ok", diagText: "On whom: choose someone, cancel with Esc." });
+  if (!state.useCursorActive) cancelPendingCellPrompt(pendingPotion);
+  else applyDiag({ diagClass: "diag ok", diagText: kind === "where" ? "Where: choose a place, cancel with Esc." : "On whom: choose someone, cancel with Esc." });
+}
+
+/** No cell chosen: a potion names "nothing"; the orb's Selection is -1, out of reach, so "Failed". */
+function cancelPendingCellPrompt(pending: PendingPotionRuntime): void {
+  finishPotionWhom(pending, pending.kind === "where" ? ORB_FAILED_TEXT : "nothing", []);
+}
+
+/** D_0DDC[1]. */
+const ORB_FAILED_TEXT = "Failed";
+
+/**
+ * The cell chosen at the orb's "Where: ". Nothing is echoed for it: the
+ * result follows the prompt on its line, "a red moon gate appears." or "Failed".
+ */
+async function netOrbOnCell(pending: PendingPotionRuntime, tx: number, ty: number): Promise<void> {
+  try {
+    const actorId = await netWorldObjectActorId();
+    const out = await netRequest("/api/world/objects/use", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      actor_id: actorId, target_key: pending.objectKey, request_id: crypto.randomUUID(), where: { x: tx, y: ty }
+    }) });
+    finishPotionWhom(pending, String(out.message_text || ORB_FAILED_TEXT), []);
+    if (Array.isArray(out.added) && out.added.length) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
+  } catch (error) {
+    finishPotionWhom(pending, ORB_FAILED_TEXT, []);
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to use the orb." });
+  }
 }
 
 /** The selection's name (or "nothing") goes on the prompt's line, then the result lines. */
@@ -5766,6 +5795,7 @@ async function netPotionOnCell(sim: AppSimState, tx: number, ty: number): Promis
   const pending = pendingPotion;
   if (!pending) return;
   pendingPotion = null;
+  if (pending.kind === "where") return netOrbOnCell(pending, tx, ty);
   try {
     const actorId = await netWorldObjectActorId();
     const out = await netRequest("/api/world/objects/use", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
@@ -5840,6 +5870,10 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
     }
     if (out.prompt === "whom") {
       beginPotionWhom(targetKey, name, String(out.message_text || POTION_PROMPT_TEXT));
+      return;
+    }
+    if (out.prompt === "where") {
+      beginPotionWhom(targetKey, name, String(out.message_text || "Where: "), "where");
       return;
     }
     if (answer !== undefined) {
@@ -8567,7 +8601,7 @@ function cancelTargetCursor(): void {
     return;
   }
   finishUseKeyWithoutTarget();
-  if (pendingPotion) finishPotionWhom(pendingPotion, "nothing", []);
+  if (pendingPotion) cancelPendingCellPrompt(pendingPotion);
   applyDiag(targetCursorCancelledDiagRuntime());
 }
 

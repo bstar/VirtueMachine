@@ -1032,6 +1032,57 @@ async function main() {
         [Number(moonstone.x), Number(moonstone.y), OBJ_COORD_USE_LOCXYZ], "it lies where the user stands");
     }
 
+    // The orb of the moons (C_27A1_5789). The Avatar's own orb is held by actor 1, so a carried clone becomes one.
+    const orbSource = surfaceRows.find((obj) => (Number(obj.type) & 0x3ff) === 0x049 && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ
+      && Number(obj.z) === 0 && String(obj.object_key) !== String(moonstone.object_key));
+    assert.ok(orbSource, "a second moonstone lies on the surface");
+    const orbKey = await takeAt(orbSource);
+    await stopServer();
+    {
+      const db = openStateDatabaseRuntime(path.join(dataDir, "world.sqlite"));
+      const persisted = db.prepare("SELECT json FROM records WHERE name='world_object_deltas.json'").get();
+      const rawDeltas = JSON.parse(String(persisted?.json)) as { spawned?: Array<Record<string, unknown>> };
+      const clone = rawDeltas.spawned?.find((obj) => String(obj.object_key) === orbKey);
+      assert.ok(clone, "the carried clone is persisted");
+      // No longer the moonstone it was cloned from, so its identity is not repaired from the baseline.
+      Object.assign(clone, { type: 0x057, frame: 0, shape_type: 0x057, source_area: 0, source_index: 0 });
+      db.prepare("UPDATE records SET json=? WHERE name='world_object_deltas.json'").run(JSON.stringify(rawDeltas));
+      db.close();
+    }
+    await startServer();
+    const orbAt = { x: 307, y: 352 };
+    await placeDoorTestActor(orbAt.x, orbAt.y);
+    const useOrb = (requestId: string, where?: unknown) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: orbKey, request_id: requestId, ...(where === undefined ? {} : { where })
+    }));
+    const orbAsked = await useOrb("orb-asked");
+    assert.deepEqual([orbAsked.status, orbAsked.body?.prompt, orbAsked.body?.message_text], [200, "where", "Where: "], JSON.stringify(orbAsked.body));
+    assert.equal((await useOrb("orb-too-far", { x: orbAt.x + 3, y: orbAt.y })).body?.message_text, "Failed", "three away is out of reach");
+    assert.equal((await useOrb("orb-beyond", { x: orbAt.x + 8, y: orbAt.y })).status, 400, "beyond the cursor's reach");
+    // A gate beside the user, off its row, leads by its place in the 5x5 square (D_171C, D_174E, D_1780).
+    const besideGates = [
+      { dx: 0, dy: -1, to: { x: 0x133, y: 0x160, z: 0 } }, { dx: 1, dy: 1, to: { x: 0x39b, y: 0x36c, z: 0 } },
+      { dx: -1, dy: -1, to: { x: 0x044, y: 0x02d, z: 5 } }, { dx: 0, dy: 1, to: { x: 0x06c, y: 0x0dd, z: 5 } }
+    ];
+    let opened: (typeof besideGates)[number] | null = null;
+    for (const gate of besideGates) {
+      const out = await useOrb(`orb-gate-${besideGates.indexOf(gate)}`, { x: orbAt.x + gate.dx, y: orbAt.y + gate.dy });
+      assert.equal(out.status, 200, JSON.stringify(out.body));
+      if (String(out.body?.message_text) !== "a red moon gate appears.") {
+        assert.equal(out.body?.message_text, "Failed");
+        continue;
+      }
+      const added = (Array.isArray(out.body?.added) ? out.body.added : []) as ContractWorldObjectRow[];
+      assert.deepEqual(added.map((obj) => [Number(obj.type) & 0x3ff, Number(obj.x), Number(obj.y), (Number(obj.amount) >> 8) & 0xff]),
+        [[0x054, orbAt.x + gate.dx, orbAt.y + gate.dy, (gate.dy + 2) * 5 + gate.dx + 3]], JSON.stringify(out.body));
+      opened = gate;
+      break;
+    }
+    assert.ok(opened, "a red gate opens beside the user");
+    const throughGate = await rawJsonFetch(baseUrl, "/api/world/avatar/move", jsonPost(authHeaders, { actor_id: aliasCharacterId, seq: 1, dx: opened.dx, dy: opened.dy }));
+    assert.equal(throughGate.status, 200, JSON.stringify(throughGate.body));
+    assert.deepEqual(throughGate.body?.progress?.position ?? throughGate.body?.position, opened.to, JSON.stringify(throughGate.body));
+
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");
 
     await placeDoorTestActor(310, 360);

@@ -96,6 +96,7 @@ const {
   U6_OBJ_STATUS_LIT, U6_TORCH_LIT_FRAME, isU6TorchTypeRuntime, u6LitTorchAmountRuntime, u6TorchUsePlanRuntime
 }: typeof import("./use_torch_runtime.ts") = require("./use_torch_runtime.ts");
 const { isU6PotionTypeRuntime, u6PotionUseRuntime, U6_POTION_PROMPT_TEXT }: typeof import("./use_potion_runtime.ts") = require("./use_potion_runtime.ts");
+const { U6_OBJ_ORB_OF_THE_MOONS, U6_ORB_SELECT_RANGE, U6_ORB_TALK_FLAG_INDEX, u6OrbUseRuntime }: typeof import("./use_orb_runtime.ts") = require("./use_orb_runtime.ts");
 const { isU6HouseholdUseTypeRuntime, u6HouseholdUseRuntime, U6_FOUNTAIN_WISH_MAX_CHARS }: typeof import("./use_household_runtime.ts") = require("./use_household_runtime.ts");
 const {
   isU6MechanismUseTypeRuntime, isU6PassthroughTypeRuntime, u6DrawbridgeUseRuntime, u6LeverUseRuntime, u6PassthroughUseRuntime,
@@ -399,6 +400,7 @@ type ServerRequestBody = {
   mantra?: unknown;
   direction?: unknown;
   whom?: unknown;
+  where?: unknown;
   quantity?: unknown;
 };
 
@@ -1019,6 +1021,47 @@ function useLadder(target: WorldObject, character: ServerCharacterRuntime) {
     ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: "",
     position: { ...progress.position }, changed: true, object_revision: (stateCheckpoint?.seq || 0) + 1
   };
+}
+
+/**
+ * The orb of the moons (`use_orb_runtime.ts`). The user's own cell does not
+ * stand in the gate's way; another character or a creature there does. Null
+ * for a `where` that is not a cell within the cursor's reach.
+ */
+function useOrbOfTheMoons(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, where: unknown) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const actor = progress.position;
+  let cell: { x: number; y: number } | undefined;
+  if (where !== undefined) {
+    const raw = where && typeof where === "object" ? where as { x?: unknown; y?: unknown } : null;
+    const x = Number(raw?.x);
+    const y = Number(raw?.y);
+    if (!Number.isInteger(x) || !Number.isInteger(y)
+      || Math.abs(x - actor.x) > U6_ORB_SELECT_RANGE || Math.abs(y - actor.y) > U6_ORB_SELECT_RANGE) return null;
+    cell = { x, y };
+  }
+  const someoneElseAt = (x: number, y: number) => state.npcStates.some((npc) => npc.x === x && npc.y === y && npc.z === actor.z)
+    || charactersInWorld(character).some((c) => {
+      const at = (c.progress as AvatarProgressRuntime).position;
+      return c !== character && at.x === x && at.y === y && at.z === actor.z;
+    });
+  const plan = u6OrbUseRuntime({
+    onMap, talkFlag: Number(progress.talk_flags?.[U6_ORB_TALK_FLAG_INDEX]) | 0, user: actor, where: cell,
+    takesGate: (x, y) => canAvatarStepInto(state, { to_x: x, to_y: y, to_z: actor.z }) && !someoneElseAt(x, y),
+    hasTypeAt: (x, y, type) => !!searchTypeAt(x, y, actor.z, type)
+  });
+  const result = {
+    ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text,
+    object_revision: (stateCheckpoint?.seq || 0) + 1
+  };
+  if (plan.kind === "prompt") return { ...result, prompt: "where" as const };
+  if (plan.kind !== "gate") return result;
+  const gate = spawnMapObjectRuntime(state, {
+    type: U6_OBJ_RED_MOONGATE, frame: U6_MOONGATE_FRAME, x: plan.x, y: plan.y, z: actor.z, amount: plan.quality << 8,
+    objectKey: `orb:${U6_OBJ_RED_MOONGATE}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
+  });
+  refreshWorldObjectIndexes(state);
+  return { ...result, added: [{ ...gate }], changed: true };
 }
 
 /**
@@ -2138,6 +2181,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       action: "use", actorId: character.character_id, targetKey,
       ...(body.direction !== undefined ? { direction: body.direction } : {}),
       ...(body.whom !== undefined ? { whom: body.whom } : {}),
+      ...(body.where !== undefined ? { where: body.where } : {}),
       ...(body.wish !== undefined ? { wish: body.wish } : {}),
       ...(body.mantra !== undefined ? { mantra: body.mantra } : {})
     });
@@ -2151,6 +2195,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (isU6PotionTypeRuntime(target.type)) {
       const payload = usePotion(target, character, onMap, body.whom);
       if (!payload) { sendError(res, 400, "bad_whom", `whom must be a cell within ${POTION_SELECT_RANGE} of the drinker`); return; }
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_ORB_OF_THE_MOONS) {
+      const payload = useOrbOfTheMoons(target, character, onMap, body.where);
+      if (!payload) { sendError(res, 400, "bad_where", `where must be a cell within ${U6_ORB_SELECT_RANGE} of the user`); return; }
       receipt.commit(payload);
       if (payload.changed) persistState(state);
       sendJson(res, 200, payload); return;

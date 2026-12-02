@@ -86,6 +86,7 @@ export const WORLD_USE_PORTED_TYPES: ReadonlySet<number> = new Set([
   0x05a, // torch
   0x049, // moonstone (C_27A1_3425)
   0x131, // ladder (C_101C_089E)
+  0x057, // orb of the moons (C_27A1_5789)
   0x129, 0x12a, 0x12b, 0x12c, // doors
   0x14e // secret door
 ]);
