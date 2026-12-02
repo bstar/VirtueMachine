@@ -4,6 +4,7 @@ import {
   managedNetRequestOptionsRuntime,
   netJsonRequest,
   netErrorMessageRuntime,
+  NetRequestErrorRuntime,
   netJsonPostInitRuntime,
   performManagedNetRequest,
   type NetJsonBody
@@ -102,6 +103,18 @@ try {
       runtimeProfile: "canonical_strict"
     }),
     /bad request/
+  );
+
+  globalThis.fetch = (async (): Promise<Response> => new Response(JSON.stringify({
+    error: { code: "no_turn", message: "Iolo fails to respond." }
+  } satisfies NetJsonBody), {
+    status: 409,
+    statusText: "Conflict"
+  })) as typeof fetch;
+  await assert.rejects(
+    () => performManagedNetRequest({ apiBase: "http://net", route: "/api/turn", runtimeExtensions: [], runtimeProfile: "canonical_strict" }),
+    (err: unknown) => err instanceof NetRequestErrorRuntime
+      && err.code === "no_turn" && err.status === 409 && err.message === "Iolo fails to respond."
   );
 
   globalThis.fetch = (async (): Promise<Response> => new Response(JSON.stringify({

@@ -49,6 +49,23 @@ function netJsonObjectRuntime(value: NetJsonValue | undefined): NetJsonBody | nu
     : null;
 }
 
+/** A refused request, carrying the server's error code ("no_turn", "object_not_found", ...). */
+export class NetRequestErrorRuntime extends Error {
+  readonly code: string;
+  readonly status: number;
+  constructor(message: string, code: string, status: number) {
+    super(message);
+    this.name = "NetRequestErrorRuntime";
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export function netErrorCodeRuntime(body: NetJsonBody | null | undefined): string {
+  const code = netJsonObjectRuntime(body?.error)?.code;
+  return typeof code === "string" ? code : "";
+}
+
 export function netErrorMessageRuntime(body: NetJsonBody | null | undefined): string {
   const error = netJsonObjectRuntime(body?.error);
   const message = error?.message;
@@ -143,7 +160,7 @@ export async function performManagedNetRequest(options: {
       options.onUnauthorized();
     }
     const msg = netErrorMessageRuntime(out.body) || `${out.status} ${out.statusText}`;
-    throw new Error(String(msg));
+    throw new NetRequestErrorRuntime(String(msg), netErrorCodeRuntime(out.body), out.status);
   }
   return out.body || {};
 }

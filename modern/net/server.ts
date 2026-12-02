@@ -689,6 +689,22 @@ function beginInteractionReceipt(res: ServerResponse, progress: AvatarProgressRu
   };
 }
 
+/**
+ * A receipt for a command that takes the character's turn. A paralyzed, sleeping
+ * or dead character has none (`Isbis_0016`); the original hands control to another
+ * party member and prints "`%s fails to respond." (D_356A_00DF) when one is picked.
+ * Each player has only its own character, so the command is refused with that line.
+ */
+function beginTurnReceipt(res: ServerResponse, character: ServerCharacterRuntime, rawRequestId: unknown, fingerprintInput: unknown) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const receipt = beginInteractionReceipt(res, progress, rawRequestId, fingerprintInput);
+  if (receipt && !u6ActorTakesTurnRuntime(progress.stats)) {
+    sendError(res, 409, "no_turn", `${String(character.name || "")} fails to respond.`);
+    return null;
+  }
+  return receipt;
+}
+
 /** Range is measured to the footprint cell nearest the actor, as for multi-tile doors. */
 function nearestFootprintCell(target: WorldObject, actor: CellRuntime): CellRuntime {
   const distance = (cell: CellRuntime) => Math.max(Math.abs(cell.x - actor.x), Math.abs(cell.y - actor.y));
@@ -1854,7 +1870,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (typeof body.open !== "boolean") { sendError(res, 400, "bad_door_state", "open must be a boolean"); return; }
     const targetKey = String(body.target_key || "");
     const progress = character.progress as AvatarProgressRuntime;
-    const receipt = beginInteractionReceipt(res, progress, body.request_id, { action: "door", actorId: character.character_id, targetKey, open: body.open });
+    const receipt = beginTurnReceipt(res, character, body.request_id, { action: "door", actorId: character.character_id, targetKey, open: body.open });
     if (!receipt) return;
     const target = findActiveObjectByKey(state, targetKey);
     if (!target || coordUseOfStatus(target.status) !== OBJ_COORD_USE_LOCXYZ) {
@@ -1881,7 +1897,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (typeof body.ready !== "boolean") { sendError(res, 400, "bad_ready", "ready must be a boolean"); return; }
     const targetKey = String(body.target_key || "");
     const progress = character.progress as AvatarProgressRuntime;
-    const receipt = beginInteractionReceipt(res, progress, body.request_id, { action: "ready", actorId: character.character_id, targetKey, ready: body.ready });
+    const receipt = beginTurnReceipt(res, character, body.request_id, { action: "ready", actorId: character.character_id, targetKey, ready: body.ready });
     if (!receipt) return;
     const target = findActiveObjectByKey(state, targetKey);
     // Ready takes an object from the bag, Unready one from the paperdoll; both only the holder's own.
@@ -1903,7 +1919,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (!character) return;
     const targetKey = String(body.target_key || "");
     const progress = character.progress as AvatarProgressRuntime;
-    const receipt = beginInteractionReceipt(res, progress, body.request_id, {
+    const receipt = beginTurnReceipt(res, character, body.request_id, {
       action: "use", actorId: character.character_id, targetKey,
       ...(body.direction !== undefined ? { direction: body.direction } : {}),
       ...(body.whom !== undefined ? { whom: body.whom } : {})
@@ -1987,7 +2003,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const toolKey = String(body.tool_key || "");
     const targetKey = String(body.target_key || "");
     const progress = character.progress as AvatarProgressRuntime;
-    const receipt = beginInteractionReceipt(res, progress, body.request_id, { action: "use_on", actorId: character.character_id, toolKey, targetKey });
+    const receipt = beginTurnReceipt(res, character, body.request_id, { action: "use_on", actorId: character.character_id, toolKey, targetKey });
     if (!receipt) return;
     const characterId = String(character.character_id);
     const reachable = (obj: WorldObject | null): obj is WorldObject => !!obj
@@ -2011,7 +2027,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (!character) return;
     const targetKey = String(body.target_key || "");
     const progress = character.progress as AvatarProgressRuntime;
-    const receipt = beginInteractionReceipt(res, progress, body.request_id, { action: "look", actorId: character.character_id, targetKey });
+    const receipt = beginTurnReceipt(res, character, body.request_id, { action: "look", actorId: character.character_id, targetKey });
     if (!receipt) return;
     const target = findActiveObjectByKey(state, targetKey);
     const onMap = !!target && coordUseOfStatus(target.status) === OBJ_COORD_USE_LOCXYZ;
@@ -2264,7 +2280,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const dropX = Number.isFinite(Number(body && body.drop_x)) ? (Number(body.drop_x) | 0) : null;
     const dropY = Number.isFinite(Number(body && body.drop_y)) ? (Number(body.drop_y) | 0) : null;
     const dropZ = Number.isFinite(Number(body && body.drop_z)) ? (Number(body.drop_z) | 0) : null;
-    const receipt = beginInteractionReceipt(res, progress, body.request_id, {
+    const receipt = beginTurnReceipt(res, character, body.request_id, {
       verb, actorId, targetKey, containerKey, npcId, dropX, dropY, dropZ, ...(body.quantity !== undefined ? { quantity: body.quantity } : {})
     });
     if (!receipt) return;

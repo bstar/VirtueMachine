@@ -1018,6 +1018,35 @@ async function main() {
     assert.deepEqual(retriedMove.body?.progress, moved.body?.progress);
     const skippedMove = await rawJsonFetch(baseUrl, "/api/world/avatar/move", jsonPost(otherHeaders, { actor_id: otherCharacterId, seq: 3, dx: 1, dy: 0 }));
     assert.equal(skippedMove.status, 409);
+    // No turn while paralyzed: commands fail to respond, steps are used up in place; a dead Avatar returns at its next step.
+    async function setOtherStatus(npcStatus: number): Promise<void> {
+      await stopServer();
+      const db = openStateDatabaseRuntime(path.join(dataDir, "world.sqlite"));
+      const row = db.prepare("SELECT json FROM records WHERE name='characters.json'").get();
+      const characters = JSON.parse(String(row?.json)) as Array<{ character_id: string; progress: { stats?: { npc_status: number; hp: number } } }>;
+      const stats = characters.find(c => c.character_id === otherCharacterId)?.progress.stats;
+      assert.ok(stats);
+      stats.npc_status = npcStatus;
+      if (npcStatus & 0x10) stats.hp = 0;
+      db.prepare("UPDATE records SET json=? WHERE name='characters.json'").run(JSON.stringify(characters));
+      db.close();
+      await startServer();
+    }
+    await setOtherStatus(0x80 | 0x02);
+    const stuckLook = await rawJsonFetch(baseUrl, "/api/world/objects/look", jsonPost(otherHeaders, { actor_id: otherCharacterId, target_key: targetKey }));
+    assert.equal(stuckLook.status, 409);
+    assert.equal(stuckLook.body?.error?.code, "no_turn");
+    assert.match(String(stuckLook.body?.error?.message), /^\S.* fails to respond\.$/);
+    const stuckStep = await rawJsonFetch(baseUrl, "/api/world/avatar/move", jsonPost(otherHeaders, { actor_id: otherCharacterId, seq: 2, dx: 1, dy: 0 }));
+    assert.equal(stuckStep.status, 200);
+    assert.deepEqual(stuckStep.body?.progress?.position, moved.body?.progress?.position, "a paralyzed character stays put");
+    assert.equal(stuckStep.body?.progress?.movement_seq, 2, "the step is used up");
+    await setOtherStatus(0x80 | 0x10 | 0x08);
+    const returned = await rawJsonFetch(baseUrl, "/api/world/avatar/move", jsonPost(otherHeaders, { actor_id: otherCharacterId, seq: 3, dx: 1, dy: 0 }));
+    assert.equal(returned.status, 200);
+    assert.deepEqual(returned.body?.progress?.position, { x: 0x133, y: 0x160, z: 0 }, "KAL LOR: back in Lord British's castle");
+    assert.equal(returned.body?.progress?.stats?.npc_status, 0x80, "dead and poisoned no more");
+    assert.ok(Number(returned.body?.progress?.stats?.hp) > 0);
     const otherIntro = await rawJsonFetch(baseUrl, "/api/world/intro-state", jsonPut(otherHeaders, { character_id: otherCharacterId, phase: "pre_intro" }));
     assert.equal(otherIntro.status, 200);
     const ownIntro = await rawJsonFetch(baseUrl, "/api/world/intro-state", { headers: authHeaders });

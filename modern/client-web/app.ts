@@ -162,6 +162,7 @@ import {
 } from "../common/u6_object_constants.ts";
 import {
   managedNetRequestOptionsRuntime,
+  NetRequestErrorRuntime,
   performManagedNetRequest,
   type NetJsonBody
 } from "./net/request_runtime.ts";
@@ -4065,6 +4066,13 @@ async function netRequestDirect(route: string, init: RequestInit = {}, auth = tr
       updateNetSessionStat();
       applyNetStatusPresentation(netStatusSessionExpiredRuntime());
     }
+  }).catch((err: unknown) => {
+    // A paralyzed, sleeping or dead character has no turn: the server's refusal is the console line.
+    if (err instanceof NetRequestErrorRuntime && err.code === "no_turn") {
+      pushLedgerMessage(err.message);
+      showLegacyLedgerPrompt();
+    }
+    throw err;
   });
 }
 
