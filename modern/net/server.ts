@@ -70,6 +70,9 @@ const {
   U6_OBJ_POWDER_KEG, U6_POWDER_FUSE_MINUTES, U6_POWDER_KEG_DAMAGE,
   u6AfterExplosionCellsRuntime, u6BlownDoorRuntime, u6PowderFuseStepRuntime, u6PowderKegUseRuntime
 }: typeof import("./use_powder_keg_runtime.ts") = require("./use_powder_keg_runtime.ts");
+const {
+  U6_CANNON_DAMAGE, U6_CANNON_FIRE_TEXT, U6_OBJ_CANNON, u6CannonShotRuntime, u6LooseObjectHpRuntime
+}: typeof import("./use_cannon_runtime.ts") = require("./use_cannon_runtime.ts");
 const { U6_OBJ_BALLOON, U6_OBJ_BALLOON_PLANS, u6BalloonPlansUseRuntime }: typeof import("./use_balloon_plans_runtime.ts") = require("./use_balloon_plans_runtime.ts");
 const { U6_OBJ_BELL, U6_OBJ_BELL_PULL }: typeof import("../common/u6_bell.ts") = require("../common/u6_bell.ts");
 const { u6InstrumentSoundRuntime }: typeof import("../common/u6_instrument.ts") = require("../common/u6_instrument.ts");
@@ -1259,6 +1262,67 @@ function usePowderKeg(target: WorldObject, character: ServerCharacterRuntime, on
     ...idleUseResult(target), ok: true, target: { ...target }, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text,
     changed: plan.light, object_revision: (stateCheckpoint?.seq || 0) + 1
   };
+}
+
+/**
+ * A cannon (C_27A1_3A35, `use_cannon_runtime.ts`): "Fire!", and the ball
+ * flies along the cannon's facing to the first actor within five tiles. If it
+ * stops short it explodes (not drawn yet). The top thing at its last cell then
+ * takes 1 to 60 hit points: a character in the world, or an object whose
+ * quantity byte is its hit points, which may break ("`%s broken!", printed by
+ * the client from `broken`). NPCs are not hurt (no hit points on the server
+ * yet); a broken mirror costs no karma (not ported), and a trap in a broken
+ * container does not spring.
+ */
+function useCannon(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const refused = useOutOfRange(target, (character.progress as AvatarProgressRuntime).position, onMap);
+  if (refused) return refused;
+  const place = worldPlaceOf(target) ?? (character.progress as AvatarProgressRuntime).position;
+  const z = place.z;
+  const tileFlags = state.worldObjects.tileFlags;
+  const flagsAt = (x: number, y: number) => tileFlags?.[(state.mapRuntime?.tileAt(x, y, z) || 0) & 0x7ff] ?? 0;
+  const at = (x: number, y: number) => (p: { x?: unknown; y?: unknown; z?: unknown } | null | undefined) => !!p && Number(p.x) === x && Number(p.y) === y && Number(p.z) === z;
+  const characterAt = (x: number, y: number) => state.characters.find((c) => characterIsPresent(c) && at(x, y)((c.progress as AvatarProgressRuntime).position)) ?? null;
+  const npcAt = (x: number, y: number) => (state.npcStates || []).some(at(x, y));
+  const shot = u6CannonShotRuntime(Number(target.frame), place.x, place.y, {
+    actorOnTop: (x, y) => !!characterAt(x, y) || npcAt(x, y),
+    tileNos: (x, y) => (flagsAt(x, y) & 0x20) !== 0,
+    tileWin: (x, y) => (flagsAt(x, y) & 0x08) !== 0,
+    objectNos: (x, y) => findLocObjects(x, y, z).some((obj) => ((tileFlags?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x20) !== 0)
+  });
+  const result = {
+    ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: U6_CANNON_FIRE_TEXT,
+    shot: { from: { x: place.x, y: place.y, z }, to: { ...shot.hit, z }, exploded: shot.exploded },
+    broken: null as { tile_id: number } | null, object_revision: (stateCheckpoint?.seq || 0) + 1
+  };
+  const victim = characterAt(shot.hit.x, shot.hit.y);
+  if (victim) {
+    u6LooseHpRuntime((victim.progress as AvatarProgressRuntime).stats, osiRand(U6_CANNON_DAMAGE.min, U6_CANNON_DAMAGE.max));
+    result.changed = true;
+    return result;
+  }
+  if (npcAt(shot.hit.x, shot.hit.y)) {
+    osiRand(U6_CANNON_DAMAGE.min, U6_CANNON_DAMAGE.max);
+    return result;
+  }
+  const top = findLocObjects(shot.hit.x, shot.hit.y, z)[0];
+  if (!top || u6QuanTypeRuntime(top.type) !== 0) return result;
+  const loss = u6LooseObjectHpRuntime({
+    type: Number(top.type), frame: Number(top.frame), amount: Number(top.amount), quanType: 0,
+    damage: osiRand(U6_CANNON_DAMAGE.min, U6_CANNON_DAMAGE.max)
+  });
+  if (loss.kind === "damaged") persistObjectAmountRuntime(state, top, loss.amount);
+  if (loss.kind === "broken") {
+    result.broken = { tile_id: Number(top.tile_id) & 0xffff };
+    if (loss.frame !== null) persistObjectFrameRuntime(state, top, loss.frame);
+    else {
+      deleteWorldObjectRuntime(state, top);
+      result.removed.push({ ...top });
+    }
+    refreshWorldObjectIndexes(state);
+  }
+  result.changed = loss.kind !== "none";
+  return result;
 }
 
 /** C_0A33_1355's powder keg step, each game minute: the fuse burns down, and at its end the keg goes off. */
@@ -2583,6 +2647,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     if ((Number(target.type) & 0x3ff) === U6_OBJ_CRYSTAL_BALL) {
       const payload = useCrystalBall(target, character, onMap);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_CANNON) {
+      const payload = useCannon(target, character, onMap);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
       sendJson(res, 200, payload); return;

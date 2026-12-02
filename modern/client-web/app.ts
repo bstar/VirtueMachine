@@ -5935,11 +5935,16 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
       state.consolePlural
     ) : "";
     const trap = parseWorldTrapResultRuntime(out.trap);
-    const result = trap ? worldTrapLinesRuntime(trap) : out.message_text;
+    const broken = out.broken && typeof out.broken === "object" ? Number((out.broken as NetJsonBody).tile_id) : NaN;
+    // LooseHP broke what the cannonball struck: BrokenMsg, "`%s broken!", its backtick capitalising the name.
+    const brokenName = Number.isFinite(broken) ? legacyLookupTileString(broken | 0).trim() : "";
+    const result = trap ? worldTrapLinesRuntime(trap)
+      : brokenName ? [String(out.message_text || ""), `${brokenName.charAt(0).toUpperCase()}${brokenName.slice(1)} broken!`]
+      : out.message_text;
     for (const line of worldUseLedgerLinesRuntime(name, result, searchLine, out.message_directly === true)) pushLedgerMessage(line);
     // A ladder took the user to another level (C_101C_089E): follow the server's place.
     // ...or the crystal ball hurt the user (LooseHP): follow the server's hit points.
-    if ((out.position && typeof out.position === "object") || typeof out.hp === "number") await syncAuthoritativeAvatar();
+    if ((out.position && typeof out.position === "object") || typeof out.hp === "number" || out.shot) await syncAuthoritativeAvatar();
     // A moonstone was buried: it left the pack and lies on the map.
     if (Array.isArray(out.moved) && out.moved.length) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
     if (typeof out.speaks_gargish === "boolean") state.speaksGargish = out.speaks_gargish;

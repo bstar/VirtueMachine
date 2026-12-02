@@ -1154,6 +1154,17 @@ async function main() {
       assert.equal((await useKeg("powder-keg-relit")).body?.message_text, "No effect");
     }
 
+    // A cannon (C_27A1_3A35): "Fire!", and the ball's flight along the cannon's facing.
+    const cannon = surfaceRows.find((obj) => (Number(obj.type) & 0x3ff) === 0x0dd && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
+    assert.ok(cannon, "a cannon stands on the surface");
+    await placeDoorTestActor(Number(cannon.x) + 1, Number(cannon.y) + 1);
+    const fired = await rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: String(cannon.object_key), request_id: "cannon-fired-near"
+    }));
+    assert.deepEqual([fired.status, fired.body?.message_text, fired.body?.shot?.from?.x], [200, "Fire!", Number(cannon.x)], JSON.stringify(fired.body));
+    const travelled = Math.abs(Number(fired.body?.shot?.to?.x) - Number(cannon.x)) + Math.abs(Number(fired.body?.shot?.to?.y) - Number(cannon.y));
+    assert.ok(travelled >= 1 && travelled <= 6, "the ball flies at most six tiles");
+
     // The actor Use route (cows hatch from eggs, which the server does not hatch yet): unknown and unported actors.
     const actorEntries = loadNpcBaselineRuntime(RUNTIME_DIR).entries;
     const useActor = (requestId: string, npcId: number) => rawJsonFetch(baseUrl, "/api/world/actors/use", jsonPost(authHeaders, {
