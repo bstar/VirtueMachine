@@ -68,6 +68,10 @@ const { u6ExplosionHitsRuntime, u6LooseHpRuntime, u6SeverityLineRuntime, u6Sprin
 const { U6_OBJ_BALLOON, U6_OBJ_BALLOON_PLANS, u6BalloonPlansUseRuntime }: typeof import("./use_balloon_plans_runtime.ts") = require("./use_balloon_plans_runtime.ts");
 const { U6_OBJ_BELL, U6_OBJ_BELL_PULL }: typeof import("../common/u6_bell.ts") = require("../common/u6_bell.ts");
 const { u6InstrumentSoundRuntime }: typeof import("../common/u6_instrument.ts") = require("../common/u6_instrument.ts");
+const {
+  U6_OBJ_BRITANNIAN_LENS, U6_OBJ_CODEX, U6_OBJ_GARGOYLE_LENS, U6_OBJ_VORTEX_CUBE, U6_VORTEX_BRITANNIAN_LENS_PLACE,
+  U6_VORTEX_CODEX_PLACE, U6_VORTEX_CODEX_VANISHED_TEXT, U6_VORTEX_GARGOYLE_LENS_PLACE, u6VortexCubeWorksRuntime
+}: typeof import("../common/u6_vortex_cube.ts") = require("../common/u6_vortex_cube.ts");
 const { U6_OBJ_PEER_GEM }: typeof import("../common/u6_peer.ts") = require("../common/u6_peer.ts");
 const { U6_CRYSTAL_BALL_INSTRUCTIONS, U6_CRYSTAL_BALL_LATITUDE_TEXT, U6_OBJ_CRYSTAL_BALL, u6CrystalBallHurtsRuntime }: typeof import("../common/u6_crystal_ball.ts") = require("../common/u6_crystal_ball.ts");
 const { u6WindAtLevelRuntime, u6WindFromObjlistRuntime, u6WindStepRuntime }: typeof import("./wind_runtime.ts") = require("./wind_runtime.ts");
@@ -1148,6 +1152,30 @@ function useInstrument(target: WorldObject, character: ServerCharacterRuntime, o
   const refused = useOutOfRange(target, (character.progress as AvatarProgressRuntime).position, onMap);
   if (refused) return refused;
   return { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: "", prompt: "notes", instrument: sound, object_revision: (stateCheckpoint?.seq || 0) + 1 };
+}
+
+/**
+ * The vortex cube (C_27A1_5FAC): "No effect" unless it holds the eight
+ * moonstone frames, the lenses and the Codex lie in their places and the user
+ * stands within five tiles of the Codex. Then "The Codex has vanished!", where
+ * the original runs the ending. The ending is not ported, and in a shared
+ * world the Codex stays for the other players, so nothing changes here.
+ */
+function useVortexCube(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const refused = useOutOfRange(target, actor, onMap);
+  if (refused) return refused;
+  const at = (place: { x: number; y: number; z: number }, type: number) => !!searchTypeAt(place.x, place.y, place.z, type);
+  const works = u6VortexCubeWorksRuntime({
+    frames: containedObjectsInFindInvOrderRuntime(state, target).map((obj: WorldObject) => Number(obj.frame) | 0),
+    hasBritannianLens: at(U6_VORTEX_BRITANNIAN_LENS_PLACE, U6_OBJ_BRITANNIAN_LENS),
+    hasGargoyleLens: at(U6_VORTEX_GARGOYLE_LENS_PLACE, U6_OBJ_GARGOYLE_LENS),
+    hasCodex: at(U6_VORTEX_CODEX_PLACE, U6_OBJ_CODEX),
+    viewX: actor.x,
+    viewY: actor.y
+  });
+  if (!works) return { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.NO_EFFECT, message_text: "No effect", object_revision: (stateCheckpoint?.seq || 0) + 1 };
+  return { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: U6_VORTEX_CODEX_VANISHED_TEXT, ending: true, object_revision: (stateCheckpoint?.seq || 0) + 1 };
 }
 
 /**
@@ -2333,6 +2361,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const payload = useCrystalBall(target, character, onMap);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_VORTEX_CUBE) {
+      const payload = useVortexCube(target, character, onMap);
+      receipt.commit(payload);
       sendJson(res, 200, payload); return;
     }
     const instrument = u6InstrumentSoundRuntime(Number(target.type));
