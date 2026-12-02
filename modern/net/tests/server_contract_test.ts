@@ -1141,6 +1141,19 @@ async function main() {
     const played = await play("instrument-played-near");
     assert.deepEqual([played.status, played.body?.message_text, played.body?.prompt, typeof played.body?.instrument], [200, "", "notes", "number"], JSON.stringify(played.body));
 
+    // A powder keg (C_27A1_3B59): beside it, "Powder lit!" and the fuse burns on the world clock; a lit keg is "No effect".
+    const keg = surfaceRows.find((obj) => (Number(obj.type) & 0x3ff) === 0x0df && Number(obj.frame) === 0 && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
+    assert.ok(keg, "an unlit powder keg lies on the surface");
+    {
+      const useKeg = (requestId: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+        actor_id: aliasCharacterId, target_key: String(keg.object_key), request_id: requestId
+      }));
+      await placeDoorTestActor(Number(keg.x), Number(keg.y) + 1);
+      const lit = await useKeg("powder-keg-lit");
+      assert.deepEqual([lit.status, lit.body?.message_text, lit.body?.target?.frame], [200, "Powder lit!", 1], JSON.stringify(lit.body));
+      assert.equal((await useKeg("powder-keg-relit")).body?.message_text, "No effect");
+    }
+
     // The actor Use route (cows hatch from eggs, which the server does not hatch yet): unknown and unported actors.
     const actorEntries = loadNpcBaselineRuntime(RUNTIME_DIR).entries;
     const useActor = (requestId: string, npcId: number) => rawJsonFetch(baseUrl, "/api/world/actors/use", jsonPost(authHeaders, {

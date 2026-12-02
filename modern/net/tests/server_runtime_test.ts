@@ -61,6 +61,7 @@ assert.deepEqual(defaultWorldClockRuntime(1234), {
   date_y: 1,
   wind_dir: -1,
   moonstones: U6_DEFAULT_MOONSTONES,
+  powder_fuse: null,
   last_advanced_at_ms: 1234
 });
 assert.equal(defaultWorldClockRuntime(1234, 2).wind_dir, 2, "the saved game's wind");
@@ -126,8 +127,11 @@ assert.deepEqual(normalizeWorldClockRuntime({
   date_y: 5,
   wind_dir: -1,
   moonstones: U6_DEFAULT_MOONSTONES,
+  powder_fuse: null,
   last_advanced_at_ms: 999
 });
+assert.deepEqual(normalizeWorldClockRuntime({ powder_fuse: { minutes: 2, object_key: "k1" } }, 0).powder_fuse, { minutes: 2, object_key: "k1" }, "a burning fuse is kept");
+assert.equal(normalizeWorldClockRuntime({ powder_fuse: { minutes: 0, object_key: "k1" } }, 0).powder_fuse, null, "a spent fuse is dropped");
 assert.equal(normalizeWorldClockRuntime({ wind_dir: 6 }, 0, 2).wind_dir, 6, "a kept wind stays");
 assert.equal(normalizeWorldClockRuntime({}, 0, 2).wind_dir, 2, "a clock saved without one takes the saved game's");
 assert.equal(normalizeWorldClockRuntime({ wind_dir: 12 }, 0, 2).wind_dir, -1);
@@ -304,6 +308,7 @@ assert.deepEqual(worldClockPayloadRuntime({
     date_y: 3,
     wind_dir: 2,
     moonstones: [],
+    powder_fuse: null,
     last_advanced_at_ms: 0
   },
   introState: { phase: "post_intro" },
@@ -366,6 +371,7 @@ const clock = {
   date_y: 1,
   wind_dir: -1,
   moonstones: [],
+  powder_fuse: null,
   last_advanced_at_ms: 0
 };
 advanceWorldClockMinuteRuntime(clock, {
@@ -383,6 +389,7 @@ assert.deepEqual(clock, {
   date_y: 2,
   wind_dir: -1,
   moonstones: [],
+  powder_fuse: null,
   last_advanced_at_ms: 0
 });
 

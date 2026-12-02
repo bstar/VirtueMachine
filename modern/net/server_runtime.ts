@@ -1,6 +1,7 @@
 import nodeCrypto from "node:crypto";
 import { U6_WIND_CALM, normalizeU6WindRuntime } from "./wind_runtime.ts";
 import { U6_DEFAULT_MOONSTONES, normalizeU6MoonstonesRuntime, type U6PlaceRuntime } from "./moongate_runtime.ts";
+import { normalizeU6PowderFuseRuntime, type U6PowderFuseRuntime } from "./use_powder_keg_runtime.ts";
 import {
   RUNTIME_PROFILE_CANONICAL_STRICT,
   RUNTIME_PROFILES,
@@ -28,6 +29,8 @@ export type WorldClockRuntime = {
   wind_dir: number;
   /** D_2C74: where each moonstone is buried, by phase; 0, 0, 0 when it is not (`moongate_runtime.ts`). */
   moonstones: U6PlaceRuntime[];
+  /** D_2CA4 and D_2CA6: the minutes left on the lit powder keg's fuse, and the keg (`use_powder_keg_runtime.ts`). */
+  powder_fuse: U6PowderFuseRuntime | null;
 };
 
 export type WorldInteractionEventRuntime = {
@@ -325,6 +328,7 @@ export function defaultWorldClockRuntime(
     date_y: 1,
     wind_dir: normalizeU6WindRuntime(windDir),
     moonstones: normalizeU6MoonstonesRuntime(moonstones, U6_DEFAULT_MOONSTONES),
+    powder_fuse: null,
     last_advanced_at_ms: nowMs
   };
 }
@@ -398,6 +402,7 @@ export function normalizeWorldClockRuntime(
     wind_dir: row.wind_dir === undefined ? base.wind_dir : normalizeU6WindRuntime(row.wind_dir),
     // Likewise the moonstones.
     moonstones: normalizeU6MoonstonesRuntime(row.moonstones, base.moonstones),
+    powder_fuse: normalizeU6PowderFuseRuntime(row.powder_fuse),
     last_advanced_at_ms: Number(row.last_advanced_at_ms) || nowMs
   };
 }

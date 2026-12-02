@@ -66,6 +66,10 @@ const osiRand = createOsiRandRuntime(serverRngSeedFromEnvRuntime(process.env));
 /** OSI_rand for the rolls the passing of time makes (see clockRngSeedRuntime). */
 const clockOsiRand = createOsiRandRuntime(clockRngSeedRuntime(serverRngSeedFromEnvRuntime(process.env)));
 const { u6ExplosionHitsRuntime, u6LooseHpRuntime, u6SeverityLineRuntime, u6SpringTrapRuntime }: typeof import("./trap_runtime.ts") = require("./trap_runtime.ts");
+const {
+  U6_OBJ_POWDER_KEG, U6_POWDER_FUSE_MINUTES, U6_POWDER_KEG_DAMAGE,
+  u6AfterExplosionCellsRuntime, u6BlownDoorRuntime, u6PowderFuseStepRuntime, u6PowderKegUseRuntime
+}: typeof import("./use_powder_keg_runtime.ts") = require("./use_powder_keg_runtime.ts");
 const { U6_OBJ_BALLOON, U6_OBJ_BALLOON_PLANS, u6BalloonPlansUseRuntime }: typeof import("./use_balloon_plans_runtime.ts") = require("./use_balloon_plans_runtime.ts");
 const { U6_OBJ_BELL, U6_OBJ_BELL_PULL }: typeof import("../common/u6_bell.ts") = require("../common/u6_bell.ts");
 const { u6InstrumentSoundRuntime }: typeof import("../common/u6_instrument.ts") = require("../common/u6_instrument.ts");
@@ -523,8 +527,7 @@ function scheduledNpcStepRules(state: ServerState): ScheduledNpcBuildOptionsRunt
  * frame and ends the search.
  */
 function setNpcDoorAt(state: ServerState, place: { x: number; y: number; z: number }, closing: boolean): void {
-  const found = activeObjectsAnchoredAt(state, place.x, place.y, place.z).slice().sort(compareLegacyWorldObjectOrder);
-  for (const obj of found) {
+  for (const obj of findLocObjects(place.x, place.y, place.z)) {
     if (isNpcDoorTypeRuntime(obj.type)) {
       const frame = npcDoorFrameRuntime(obj.frame, closing);
       if (frame !== (Number(obj.frame) | 0)) persistObjectFrameRuntime(state, obj, frame);
@@ -632,6 +635,7 @@ function updateAuthoritativeClock(state: ServerState): { clock: WorldClockRuntim
       // C_0A33_1355 runs C_0A33_12F6(0) as time passes.
       clock.wind_dir = u6WindStepRuntime(clock.wind_dir, clockOsiRand);
       runStatusMinute();
+      burnPowderFuse();
     }
   }
   clock.last_advanced_at_ms = nowMs - (deltaMs % SERVER_TICK_MS);
@@ -1238,6 +1242,111 @@ function useInstrument(target: WorldObject, character: ServerCharacterRuntime, o
  * the original runs the ending. The ending is not ported, and in a shared
  * world the Codex stays for the other players, so nothing changes here.
  */
+/**
+ * A powder keg (C_27A1_3B59, `use_powder_keg_runtime.ts`): a keg at frame 0
+ * lights, and its fuse burns for three game minutes. One fuse burns at a time
+ * in the whole world, as D_2CA4 is one counter.
+ */
+function usePowderKeg(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const refused = useOutOfRange(target, (character.progress as AvatarProgressRuntime).position, onMap);
+  if (refused) return refused;
+  const plan = u6PowderKegUseRuntime(Number(target.frame), state.worldClock.powder_fuse !== null);
+  if (plan.light) {
+    persistObjectFrameRuntime(state, target, 1);
+    state.worldClock.powder_fuse = { minutes: U6_POWDER_FUSE_MINUTES, object_key: String(target.object_key) };
+  }
+  return {
+    ...idleUseResult(target), ok: true, target: { ...target }, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text,
+    changed: plan.light, object_revision: (stateCheckpoint?.seq || 0) + 1
+  };
+}
+
+/** C_0A33_1355's powder keg step, each game minute: the fuse burns down, and at its end the keg goes off. */
+function burnPowderFuse(): void {
+  const { fuse, detonate } = u6PowderFuseStepRuntime(state.worldClock.powder_fuse, 1);
+  state.worldClock.powder_fuse = fuse;
+  if (detonate === null) return;
+  const keg = followObjectKey(detonate);
+  if (keg) detonatePowderKeg(keg);
+}
+
+/**
+ * The object a key named, wherever it went: taking a saved object makes a
+ * clone with a new key that records the old one (`source_object_key`), where
+ * the original's object number stays the same.
+ */
+function followObjectKey(key: string): WorldObject | null {
+  let wanted = key;
+  for (let depth = 0; depth < 16; depth++) {
+    const obj = state.worldObjects.active.find((o: WorldObject) => String(o.object_key) === wanted);
+    if (obj) return obj;
+    const clone = state.worldObjects.active.find((o: WorldObject) => String(o.source_object_key || "") === wanted);
+    if (!clone) return null;
+    wanted = String(clone.object_key);
+  }
+  return null;
+}
+
+/**
+ * Where an object is in the world: its own place on the map, else that of
+ * whatever holds it (Detonate's GetAssoc walk to an object on the map).
+ */
+function worldPlaceOf(obj: WorldObject): CellRuntime | null {
+  let at: WorldObject | undefined = obj;
+  for (let depth = 0; at && depth < 64; depth++) {
+    if (coordUseOfStatus(at.status) === OBJ_COORD_USE_LOCXYZ) return { x: Number(at.x) | 0, y: Number(at.y) | 0, z: Number(at.z) | 0 };
+    const holder: string = String(at.holder_key || at.holder_id || "");
+    if (at.holder_kind === "npc") {
+      const pc = state.characters.find((c) => String(c.character_id) === holder);
+      if (pc) return { ...(pc.progress as AvatarProgressRuntime).position };
+      const npc = actorPlaceRuntime(Number(holder));
+      return npc ? { x: npc.x, y: npc.y, z: npc.z } : null;
+    }
+    if (at.holder_kind !== "object") return null;
+    at = state.worldObjects.active.find((o: WorldObject): boolean => String(o.object_key) === holder);
+  }
+  return null;
+}
+
+/** Characters in the world who see the place: within the 11 by 11 map view round them. */
+function charactersSeeing(place: CellRuntime): ServerCharacterRuntime[] {
+  return state.characters.filter((c) => {
+    if (!characterIsPresent(c)) return false;
+    const at = (c.progress as AvatarProgressRuntime).position;
+    return at.z === place.z && Math.abs(at.x - place.x) <= 5 && Math.abs(at.y - place.y) <= 5;
+  });
+}
+
+/**
+ * Detonate (C_27A1_3D2B): the keg is deleted, the explosion at its place
+ * takes OSI_rand(1, 60) hit points from each character it reaches, and
+ * AfterExplosion (C_27A1_3BE1) sets off the kegs round it and blows up the
+ * doors. Characters who see a door blown up read "The door is blown up!".
+ * NPCs are not hurt (they have no hit points on the server yet).
+ */
+function detonatePowderKeg(keg: WorldObject): void {
+  const place = worldPlaceOf(keg);
+  deleteWorldObjectRuntime(state, keg);
+  refreshWorldObjectIndexes(state);
+  if (!place) return;
+  for (const victim of explosionVictims(place, state.characters.filter(characterIsPresent))) {
+    u6LooseHpRuntime(victim.stats, clockOsiRand(U6_POWDER_KEG_DAMAGE.min, U6_POWDER_KEG_DAMAGE.max));
+  }
+  for (const cell of u6AfterExplosionCellsRuntime(place.x, place.y)) {
+    const other = searchTypeAt(cell.x, cell.y, place.z, U6_OBJ_POWDER_KEG);
+    if (other) {
+      persistObjectFrameRuntime(state, other, 1);
+      detonatePowderKeg(other);
+    }
+    const door = u6BlownDoorRuntime((type) => searchTypeAt(cell.x, cell.y, place.z, type));
+    if (door) {
+      deleteWorldObjectRuntime(state, door);
+      refreshWorldObjectIndexes(state);
+      for (const c of charactersSeeing(place)) pushAvatarConsoleLineRuntime(c.progress as AvatarProgressRuntime, "The door is blown up!");
+    }
+  }
+}
+
 function useVortexCube(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
   const actor = (character.progress as AvatarProgressRuntime).position;
   const refused = useOutOfRange(target, actor, onMap);
@@ -1880,6 +1989,40 @@ function strikeTerrain(c: ServerCharacterRuntime, stats: U6ActorStatsRuntime, ra
   return outcome.changed || outcome.lines.length > 0 ? outcome : null;
 }
 
+type ExplosionVictim = { character: ServerCharacterRuntime; name: string; stats: U6ActorStatsRuntime; order: number };
+
+function explosionVictimsOf(characters: ServerCharacterRuntime[]): ExplosionVictim[] {
+  return characters.map((c) => ({
+    character: c, name: String(c.name || ""), stats: (c.progress as AvatarProgressRuntime).stats, order: state.characters.indexOf(c)
+  }));
+}
+
+/** Explosion (C_2FC1_10D2) at the centre: the characters among `victims` its missiles reach (`trap_runtime.ts`). */
+function explosionHits(centre: CellRuntime, victims: ExplosionVictim[]): ExplosionVictim[] {
+  const tileFlags = state.worldObjects.tileFlags;
+  const flagsAt = (x: number, y: number) => tileFlags?.[(state.mapRuntime?.tileAt(x, y, centre.z) || 0) & 0x7ff] ?? 0;
+  return u6ExplosionHitsRuntime<ExplosionVictim>(centre.x, centre.y, {
+    tileNos: (x, y) => (flagsAt(x, y) & 0x20) !== 0,
+    tileWin: (x, y) => (flagsAt(x, y) & 0x08) !== 0,
+    // Actors stand on top of the objects at their cell.
+    cellEntries: (x, y) => [
+      ...victims.filter((v) => {
+        const at = (v.character.progress as AvatarProgressRuntime).position;
+        return at.x === x && at.y === y && at.z === centre.z;
+      }).map((v) => ({ actor: v, nos: false })),
+      ...activeObjectsAnchoredAt(state, x, y, centre.z).map((obj: WorldObject) => ({
+        actor: null, nos: ((tileFlags?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x20) !== 0
+      }))
+    ],
+    actorOrder: (v) => v.order
+  });
+}
+
+/** Detonate's explosion: the characters in the world that it reaches. */
+function explosionVictims(centre: CellRuntime, characters: ServerCharacterRuntime[]): ExplosionVictim[] {
+  return explosionHits(centre, explosionVictimsOf(characters));
+}
+
 /**
  * C_27A1_28A3: the trap inside `target` springs on the character who opened
  * it and is deleted. A bomb or gas reaches every character in the world that
@@ -1889,31 +2032,12 @@ function strikeTerrain(c: ServerCharacterRuntime, stats: U6ActorStatsRuntime, ra
 function springWorldTrap(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
   const own = (character.progress as AvatarProgressRuntime).position;
   const centre = onMap ? { x: Number(target.x) | 0, y: Number(target.y) | 0, z: Number(target.z) | 0 } : own;
-  const tileFlags = state.worldObjects.tileFlags;
-  const flagsAt = (x: number, y: number) => tileFlags?.[(state.mapRuntime?.tileAt(x, y, centre.z) || 0) & 0x7ff] ?? 0;
-  type Victim = { character: ServerCharacterRuntime; name: string; stats: U6ActorStatsRuntime; order: number };
-  const victims: Victim[] = charactersInWorld(character).map((c) => ({
-    character: c, name: String(c.name || ""), stats: (c.progress as AvatarProgressRuntime).stats, order: state.characters.indexOf(c)
-  }));
+  const victims = explosionVictimsOf(charactersInWorld(character));
   const victim = victims.find((v) => v.character === character)!;
-  const sprung = u6SpringTrapRuntime<Victim>({
+  const sprung = u6SpringTrapRuntime<ExplosionVictim>({
     rand: osiRand,
     victim,
-    explosion: () => u6ExplosionHitsRuntime<Victim>(centre.x, centre.y, {
-      tileNos: (x, y) => (flagsAt(x, y) & 0x20) !== 0,
-      tileWin: (x, y) => (flagsAt(x, y) & 0x08) !== 0,
-      // Actors stand on top of the objects at their cell.
-      cellEntries: (x, y) => [
-        ...victims.filter((v) => {
-          const at = (v.character.progress as AvatarProgressRuntime).position;
-          return at.x === x && at.y === y && at.z === centre.z;
-        }).map((v) => ({ actor: v, nos: false })),
-        ...activeObjectsAnchoredAt(state, x, y, centre.z).map((obj: WorldObject) => ({
-          actor: null, nos: ((tileFlags?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x20) !== 0
-        }))
-      ],
-      actorOrder: (v) => v.order
-    })
+    explosion: () => explosionHits(centre, victims)
   });
   const trapObject = containedObjectsInFindInvOrderRuntime(state, target)
     .find((obj) => (Number(obj.type) & 0x3ff) === 0x151 && qualityOf(obj) === 0x16);
@@ -2459,6 +2583,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     if ((Number(target.type) & 0x3ff) === U6_OBJ_CRYSTAL_BALL) {
       const payload = useCrystalBall(target, character, onMap);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_POWDER_KEG) {
+      const payload = usePowderKeg(target, character, onMap);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
       sendJson(res, 200, payload); return;
