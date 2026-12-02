@@ -40,6 +40,12 @@ assert.equal(plan(0x0e9, [bucket], 10, 168)?.text, "Done", "200 is enough for 16
 assert.equal(plan(0x0e9, [bucket], 10, 169)?.text, "The bucket of water is too heavy for you.");
 assert.deepEqual(plan(0x0e9, [bucket], 10, 0)?.effects, [{ kind: "delete", obj: bucket }, { kind: "give", type: 0x0b3 }]);
 
+// C_27A1_36E7: the cow fills the bucket with milk on the same terms.
+assert.deepEqual(plan(0x1ac), { text: "You need a bucket.", effects: [] });
+assert.equal(plan(0x1ac, [bucket], 10, 168)?.text, "Done");
+assert.equal(plan(0x1ac, [bucket], 10, 169)?.text, "The bucket of milk is too heavy for you.");
+assert.deepEqual(plan(0x1ac, [bucket], 10, 0)?.effects, [{ kind: "delete", obj: bucket }, { kind: "give", type: 0x0b4 }]);
+
 // C_27A1_4D46: only the tiles NW, under and SE of the actor are looked at.
 const fish = (wet: Array<[number, number]>, opts: { caughtFish?: boolean; draws?: number[]; strength?: number; carriedWeight?: number } = {}) => {
   const draws = [...(opts.draws ?? [0])];

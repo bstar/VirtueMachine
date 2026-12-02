@@ -614,6 +614,27 @@ A `drop` may carry `quantity`, the answer to "How many?" (`C_27A1_13BE`) for a c
 
 ---
 
+## `POST /api/world/actors/use`
+
+- Auth: yes
+- Purpose: the Use verb on an actor of the save's objlist (`C_27A1_6179` with an actor selected). Only the cow (`0x1AC`, `C_27A1_36E7`) is ported: it fills an empty bucket in the caller's bag with milk.
+
+Request body:
+
+- `actor_id` the caller's own avatar
+- `npc_id` the actor's object number
+- `request_id` optional, replays the stored receipt
+
+Success response (HTTP 200, also for "Out of range!" with `ok: false`): `message`, `message_text` ("You need a bucket.", "The bucket of milk is too heavy for you.", "Done"), `inventory_changed`, `changed`, `object_revision`. The actor's place is its schedule's, or the save's for an actor without a schedule.
+
+Errors:
+
+- `401 auth_required/auth_invalid`, `403` when `actor_id` is not the caller's
+- `404 actor_not_found` for an object number with no actor
+- `400 not_usable` for an actor whose Use handler is not ported
+
+---
+
 ## `POST /api/world/objects/use-on`
 
 - Auth: yes

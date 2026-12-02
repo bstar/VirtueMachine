@@ -17,6 +17,7 @@ import { u6EquipSlotForTileRuntime } from "../../common/u6_equipment.ts";
 import { u6DropHowManyCountRuntime, u6SplitStackAmountsRuntime } from "../../common/u6_drop_quantity.ts";
 import { loadTypeWeightMap } from "../world_map_runtime.ts";
 import { isU6BreakableTypeRuntime } from "../drop_landing_runtime.ts";
+import { loadNpcBaselineRuntime } from "../npc_runtime.ts";
 
 const ROOT = path.resolve(new URL("../../..", import.meta.url).pathname);
 const SERVER_TS = path.join(ROOT, "modern/net/server.ts");
@@ -1139,6 +1140,17 @@ async function main() {
     await placeDoorTestActor(Number(instrument.x), Number(instrument.y) + 1);
     const played = await play("instrument-played-near");
     assert.deepEqual([played.status, played.body?.message_text, played.body?.prompt, typeof played.body?.instrument], [200, "", "notes", "number"], JSON.stringify(played.body));
+
+    // The actor Use route (cows hatch from eggs, which the server does not hatch yet): unknown and unported actors.
+    const actorEntries = loadNpcBaselineRuntime(RUNTIME_DIR).entries;
+    const useActor = (requestId: string, npcId: number) => rawJsonFetch(baseUrl, "/api/world/actors/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, npc_id: npcId, request_id: requestId
+    }));
+    assert.equal((await useActor("actor-not-found", 0x7fff)).status, 404);
+    const notCow = actorEntries.find((entry) => (entry.type & 0x3ff) !== 0x1ac);
+    assert.ok(notCow, "an actor stands in the save");
+    const refusedActor = await useActor("actor-not-usable", notCow.id);
+    assert.deepEqual([refusedActor.status, refusedActor.body?.error?.code], [400, "not_usable"], JSON.stringify(refusedActor.body));
 
     // Five ropes from the surface, to become the balloon plans and their parts below.
     const ropeRows = surfaceRows.filter((obj) => (Number(obj.type) & 0x3ff) === 0x11c && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);

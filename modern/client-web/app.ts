@@ -479,6 +479,7 @@ import {
 import {
   isWorldUseKeyTypeRuntime,
   isWorldUsePortedTypeRuntime,
+  U6_OBJ_COW,
   parseWorldTrapResultRuntime,
   worldTrapLinesRuntime,
   worldUseKeyLedgerLinesRuntime,
@@ -5957,6 +5958,27 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
   }
 }
 
+/** Use on an actor (`/api/world/actors/use`): only the cow (C_27A1_36E7) has a ported handler. */
+async function netUseActor(npcId: number, name: string): Promise<void> {
+  try {
+    const actorId = await netWorldObjectActorId();
+    const out = await netRequest("/api/world/actors/use", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      actor_id: actorId, npc_id: npcId, request_id: crypto.randomUUID()
+    }) });
+    for (const line of worldUseLedgerLinesRuntime(name, out.message_text)) pushLedgerMessage(line);
+    if (out.inventory_changed === true) void netSyncInventoryProjection();
+    showLegacyLedgerPrompt();
+  } catch (error) {
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to use actor." });
+  }
+}
+
+/** The actor standing on a cell whose Use handler is ported (the cow), if any. */
+function portedUseActorAtCell(tx: number, ty: number, tz: number): U6EntityEntryRuntime | null {
+  const here = state.entityLayer?.entitiesInView(tx, ty, tz, 1, 1) ?? [];
+  return here.find((entity) => (Number(entity.type) & 0x3ff) === U6_OBJ_COW) ?? null;
+}
+
 /** C_27A1_4FC6's prompt. */
 const DIRECTION_PROMPT_TEXT = "Direction:";
 /** C_27A1_4B98's prompt, and CON_gets(mantra, 4). */
@@ -6412,6 +6434,12 @@ function tryInteractAtCell(sim: AppSimState, tx: number, ty: number): boolean {
     }
     if (pendingUseKey) {
       void netUseKeyOnCell(sim, tx, ty, tz);
+      return true;
+    }
+    // An actor stands above the objects on its cell (FindLoc finds it first).
+    const cow = portedUseActorAtCell(tx, ty, tz);
+    if (cow) {
+      void netUseActor(cow.id, legacyLookupTileString(Number(cow.tileId) | 0));
       return true;
     }
     const keyOnMap = useTargetEntryAtCell(sim, tx, ty, tz);

@@ -107,7 +107,7 @@ const {
 const { isU6PotionTypeRuntime, u6PotionUseRuntime, U6_POTION_PROMPT_TEXT }: typeof import("./use_potion_runtime.ts") = require("./use_potion_runtime.ts");
 const { U6_OBJ_TELESCOPE, U6_TELESCOPE_DONE_TEXT, U6_TELESCOPE_PROMPT_TEXT }: typeof import("../common/u6_telescope.ts") = require("../common/u6_telescope.ts");
 const { U6_OBJ_ORB_OF_THE_MOONS, U6_ORB_SELECT_RANGE, U6_ORB_TALK_FLAG_INDEX, u6OrbUseRuntime }: typeof import("./use_orb_runtime.ts") = require("./use_orb_runtime.ts");
-const { isU6HouseholdUseTypeRuntime, u6HouseholdUseRuntime, U6_FOUNTAIN_WISH_MAX_CHARS }: typeof import("./use_household_runtime.ts") = require("./use_household_runtime.ts");
+const { isU6HouseholdUseTypeRuntime, u6HouseholdUseRuntime, U6_FOUNTAIN_WISH_MAX_CHARS, U6_OBJ_COW }: typeof import("./use_household_runtime.ts") = require("./use_household_runtime.ts");
 const {
   isU6MechanismUseTypeRuntime, isU6PassthroughTypeRuntime, u6DrawbridgeUseRuntime, u6LeverUseRuntime, u6PassthroughUseRuntime,
   U6_NO_DRAWBRIDGE_TEXT, U6_OBJ_CRANK, U6_OBJ_DRAWBRIDGE, U6_OBJ_MECHANISM_MARKER
@@ -860,25 +860,56 @@ function worldBaseTiles(): Uint16Array {
  * C_27A1_6179 has already printed the name; an on-map object must be within one tile.
  */
 function useHouseholdObject(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, wish?: string) {
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  if (onMap) {
+    const anchor = nearestFootprintCell(target, actor);
+    if (anchor.z !== actor.z || Math.abs(anchor.x - actor.x) > 1 || Math.abs(anchor.y - actor.y) > 1) {
+      return { ...idleUseResult(target), ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", changed: false, object_revision: (stateCheckpoint?.seq || 0) + 1 };
+    }
+  }
+  return { ...runHouseholdUse(character, Number(target.type), target, onMap, wish), target: { ...target } };
+}
+
+/** Where an actor of the objlist stands now: its schedule's place, or where the save put it. */
+function actorPlaceRuntime(npcId: number): { type: number; x: number; y: number; z: number } | null {
+  const base = state.npcBaseline.entries.find((entry) => entry.id === npcId);
+  if (!base) return null;
+  const scheduled = state.npcStates.find((npc) => npc.npc_id === npcId);
+  return { type: base.type & 0x3ff, ...(scheduled ? { x: scheduled.x, y: scheduled.y, z: scheduled.z } : { x: base.x, y: base.y, z: base.z }) };
+}
+
+/**
+ * Use on an actor (C_27A1_6179 with an actor selected): it must be within a
+ * step. Only the cow's handler (C_27A1_36E7) is ported; null for any other.
+ */
+function useActor(character: ServerCharacterRuntime, place: { type: number; x: number; y: number; z: number }) {
+  if (place.type !== U6_OBJ_COW) return null;
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const idle = { search: false, found: [], trap: null, consumed: false, used_up: false, inventory_changed: false };
+  if (place.z !== actor.z || Math.abs(place.x - actor.x) > 1 || Math.abs(place.y - actor.y) > 1) {
+    return { ...idle, ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", changed: false, object_revision: (stateCheckpoint?.seq || 0) + 1 };
+  }
+  return runHouseholdUse(character, place.type, null, true);
+}
+
+/**
+ * A household handler's plan, carried out on the character's inventory.
+ * `target` is the object used, or null for an actor (the cow).
+ */
+function runHouseholdUse(character: ServerCharacterRuntime, type: number, target: WorldObject | null, onMap: boolean, wish?: string) {
   const progress = character.progress as AvatarProgressRuntime;
   const actor = progress.position;
   const characterId = String(character.character_id);
   const revision = () => (stateCheckpoint?.seq || 0) + 1;
-  const idle = { target: { ...target }, search: false, found: [], trap: null, consumed: false, used_up: false, inventory_changed: false };
-  if (onMap) {
-    const anchor = nearestFootprintCell(target, actor);
-    if (anchor.z !== actor.z || Math.abs(anchor.x - actor.x) > 1 || Math.abs(anchor.y - actor.y) > 1) {
-      return { ...idle, ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", changed: false, object_revision: revision() };
-    }
-  }
+  const idle = { search: false, found: [], trap: null, consumed: false, used_up: false, inventory_changed: false };
   const typeWeights = state.worldObjects.typeWeights;
   // FindInv(actor): the character's own inventory, equipped or not.
   const inventory = state.worldObjects.active.filter((obj) => heldByCharacter(obj, characterId));
   const carriedWeight = inventory.reduce((sum, obj) => sum + (coordUseOfStatus(obj.status) === OBJ_COORD_USE_EQUIP
     ? Number(typeWeights?.[Number(obj.type) & 0x3ff]) || 0
     : u6ObjectWeightRuntime(obj, typeWeights) + u6EncumbranceRuntime(containedObjectsDeepRuntime(state, obj), typeWeights)), 0);
-  const plan = u6HouseholdUseRuntime({
-    type: Number(target.type), target,
+  const plan = u6HouseholdUseRuntime<WorldObject | null>({
+    type, target,
     findInvType: (type) => inventory.find((obj) => (Number(obj.type) & 0x3ff) === type && qualityOf(obj) === 0) ?? null,
     strength: progress.stats.str, carriedWeight,
     fishing: {
@@ -897,12 +928,14 @@ function useHouseholdObject(target: WorldObject, character: ServerCharacterRunti
   for (const effect of plan.effects) {
     switch (effect.kind) {
       case "delete":
+        if (!effect.obj) break;
         deleteWorldObjectRuntime(state, effect.obj);
         usedUp ||= effect.obj === target;
         inventoryChanged ||= effect.obj !== target || !onMap;
         objectsChanged = true;
         break;
       case "set_type":
+        if (!effect.obj) break;
         persistObjectTypeRuntime(state, effect.obj, effect.type, worldBaseTiles());
         objectsChanged = inventoryChanged = true;
         break;
@@ -934,7 +967,7 @@ function useHouseholdObject(target: WorldObject, character: ServerCharacterRunti
   }
   if (objectsChanged) refreshWorldObjectIndexes(state);
   return {
-    ...idle, ok: true, target: { ...target }, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text,
+    ...idle, ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text,
     consumed: usedUp, used_up: usedUp, inventory_changed: inventoryChanged,
     speaks_gargish: progress.speaks_gargish, changed: objectsChanged, object_revision: revision(),
     ...(plan.prompt ? { prompt: plan.prompt } : {}),
@@ -2298,6 +2331,24 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const payload = body.ready ? readyHeldObject(target, character) : unreadyHeldObject(target, character);
     receipt.commit(payload);
     persistState(state);
+    sendJson(res, 200, payload); return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/world/actors/use") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const body = result.body;
+    const character = requireCharacter(user, body.actor_id, res);
+    if (!character) return;
+    const npcId = Number(body.npc_id);
+    const receipt = beginTurnReceipt(res, character, body.request_id, { action: "use_actor", actorId: character.character_id, npcId });
+    if (!receipt) return;
+    const place = Number.isInteger(npcId) ? actorPlaceRuntime(npcId) : null;
+    if (!place) { sendError(res, 404, "actor_not_found", "Actor not found"); return; }
+    const payload = useActor(character, place);
+    if (!payload) { sendError(res, 400, "not_usable", "Not usable"); return; }
+    receipt.commit(payload);
+    if (payload.changed) persistState(state);
     sendJson(res, 200, payload); return;
   }
 

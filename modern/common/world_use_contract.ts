@@ -65,6 +65,9 @@ export const WORLD_USE_MECHANISM_TYPES: ReadonlySet<number> = new Set([
   0x120 // crank (C_27A1_433D)
 ]);
 
+/** OBJ_1AC: the one actor whose Use handler is ported (C_27A1_36E7), through `/api/world/actors/use`. */
+export const U6_OBJ_COW = 0x1ac;
+
 export type WorldUseMessageCode = typeof WORLD_USE_MESSAGE[keyof typeof WORLD_USE_MESSAGE];
 
 /** Object types whose Use handler is ported to sim-core. */

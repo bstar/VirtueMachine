@@ -1,11 +1,14 @@
 /**
  * Use handlers from seg_27a1 that work on the user's own inventory: drinks,
  * the rubber duck, the Gargish scroll, the beehive, the butter churn, the
- * well, the fishing pole, the wishing fountain and the fan. Each returns the console text and the effects to apply, in the order
+ * well, the cow, the fishing pole, the wishing fountain and the fan. Each returns the console text and the effects to apply, in the order
  * the original applies them; the caller owns objects and persistence.
  */
 
+import { U6_OBJ_COW } from "../common/world_use_contract.ts";
 import { u6FanWindRuntime } from "./wind_runtime.ts";
+
+export { U6_OBJ_COW };
 
 export const U6_OBJ_BUCKET = 0x0b2;
 export const U6_OBJ_BUCKET_OF_WATER = 0x0b3;
@@ -25,13 +28,14 @@ const HOUSEHOLD_HANDLERS: Readonly<Record<number, HouseholdHandler>> = {
   0x0b6: "beehive",
   0x0b5: "churn",
   0x0e9: "well",
+  [U6_OBJ_COW]: "cow",
   0x108: "fish",
   0x0ea: "fountain",
   0x0d4: "fan",
   0x05d: "sextant"
 };
 
-type HouseholdHandler = "drink" | "squeak" | "study" | "beehive" | "churn" | "well" | "fish" | "fountain" | "fan" | "sextant";
+type HouseholdHandler = "drink" | "squeak" | "study" | "beehive" | "churn" | "well" | "cow" | "fish" | "fountain" | "fan" | "sextant";
 
 export function isU6HouseholdUseTypeRuntime(type: unknown): boolean {
   return Object.hasOwn(HOUSEHOLD_HANDLERS, Number(type) & 0x3ff);
@@ -118,6 +122,12 @@ export function u6HouseholdUseRuntime<O>(input: HouseholdUseInputRuntime<O>): Ho
       if (bucket === null) return { text: "You need a bucket.", effects: [] };
       if (input.strength * 20 < input.carriedWeight + 32) return { text: "The bucket of water is too heavy for you.", effects: [] };
       return { text: DONE, effects: [{ kind: "delete", obj: bucket }, { kind: "give", type: U6_OBJ_BUCKET_OF_WATER }] };
+    }
+    case "cow": { // C_27A1_36E7: the well's bucket, with milk
+      const bucket = input.findInvType(U6_OBJ_BUCKET);
+      if (bucket === null) return { text: "You need a bucket.", effects: [] };
+      if (input.strength * 20 < input.carriedWeight + 32) return { text: "The bucket of milk is too heavy for you.", effects: [] };
+      return { text: DONE, effects: [{ kind: "delete", obj: bucket }, { kind: "give", type: U6_OBJ_MILK }] };
     }
     case "fish": // C_27A1_4D46
       return fishPlan(input);
