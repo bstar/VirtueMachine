@@ -25,6 +25,7 @@
 - Death and return (2026-12-02): paralyzed, sleeping and dead characters cannot step; a dead Avatar hears KAL LOR and wakes healed in Lord British's castle with its belongings (`C_1E0F_4AFA`, `C_101C_0ACC`). Each player returns on its own and the clock does not jump.
 - Light (2026-12-02): a readied lit torch keeps the night at light 4 around its bearer, as in `C_0A33_1355`. Lamps and other light sources now flood their light as `C_1100_0131` does, so it no longer shines through walls. Light at dawn and dusk is no longer cut to 4, and the Avatar's view floods only one cell past the screen. Paralyzed, sleeping and dead characters fail to respond to commands (`D_356A_00DF`).
 - Sextant (2026-12-02): Use reads latitude and longitude from Lord British's throne (`C_1944_42AC`), on the surface and in the Gargoyle lands; elsewhere it is "Not usable".
+- Runes (2026-12-02): Use a rune of virtue and say its mantra at "Mantra: " beside the shrine's moonstone; the force field falls and the gargoyle eggs within 20 tiles are destroyed ("Done", `C_27A1_4B98`). Elsewhere it is "No effect"; another mantra is "Wrong mantra!". The flash and chord of `C_1944_0085` are not played yet.
 - Worn magic (2026-12-02): readying the invisibility ring makes its wearer invisible, and taking it off, dropping it or putting it away ends that (`C_155D_144B`, `C_155D_16E7`).
 
 Current contract and remaining gameplay sequence: [multiplayer authority](architecture/new/multiplayer-authority.md).

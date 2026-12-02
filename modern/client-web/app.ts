@@ -540,7 +540,7 @@ import { u6DateLineRuntime } from "../common/u6_date_line.ts";
 import { U6_DIRECTION_NAMES, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
 import { u6CarriesLitTorchRuntime, u6InventoryClickReadiesRuntime, u6ReadyLedgerLinesRuntime, u6UnreadyPlanRuntime } from "../common/u6_equipment.ts";
 import { U6_HOW_MANY_MAX_CHARS, U6_HOW_MANY_TEXT, u6DropHowManyCountRuntime, u6HowManyAnswerRuntime } from "../common/u6_drop_quantity.ts";
-import { WISH_PROMPT_TEXT, isSilentConsoleKeyRuntime, wishPromptKeyRuntime, type WishPromptRuntime } from "./ui/wish_prompt_runtime.ts";
+import { WISH_PROMPT_TEXT, consoleLineKeyRuntime, isSilentConsoleKeyRuntime, wishPromptKeyRuntime, type WishPromptRuntime } from "./ui/wish_prompt_runtime.ts";
 import {
   applyStartupMenuIndexRuntime,
   bindSkipIntroPreferenceRuntime,
@@ -5752,8 +5752,8 @@ async function netUseObject(obj: U6ObjectEntryRuntime): Promise<void> {
   return netUseObjectByKey(serverObjectKeyForWorldObjectRuntime(obj), legacyLookupTileString(Number(obj.tileId) | 0));
 }
 
-/** What a second Use sends to answer a prompt: the fountain's wish, or the dig's direction. */
-type UseAnswerRuntime = { wish: string } | { direction: number };
+/** What a second Use sends to answer a prompt: the fountain's wish, the dig's direction, or a rune's mantra. */
+type UseAnswerRuntime = { wish: string } | { direction: number } | { mantra: string };
 
 /** D_0DDC[9], C_27A1_3832's prompt. */
 const POTION_PROMPT_TEXT = "On whom: ";
@@ -5854,6 +5854,15 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
         : { kind: "direction", objectKey: targetKey, name, lines: wrapLegacyLedgerLines(text).length || 1 };
       return;
     }
+    if (out.prompt === "mantra") {
+      // C_27A1_4B98 "Mantra: " follows the name directly; CON_gets echoes the typing on that line.
+      pushLedgerMessage(`Use-${name.trim()}`);
+      const text = String(out.message_text || MANTRA_PROMPT_TEXT);
+      pushLedgerMessage(text);
+      state.legacyLedgerPrompt = false;
+      pendingConsolePrompt = { kind: "mantra", objectKey: targetKey, name, text, typed: "", lines: wrapLegacyLedgerLines(text).length || 1 };
+      return;
+    }
     if (out.prompt === "whom") {
       beginPotionWhom(targetKey, name, String(out.message_text || POTION_PROMPT_TEXT));
       return;
@@ -5862,6 +5871,8 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
       // The answer is already on the console; the result follows a blank line.
       pushLedgerMessage("");
       pushLedgerMessage(String(out.message_text || ""));
+      // A shrine opened: its force field and the gargoyle eggs nearby are gone.
+      if (Array.isArray(out.removed) && out.removed.length) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
       if (out.inventory_changed === true) void netSyncInventoryProjection();
       if (Array.isArray(out.added) && out.added.length) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
       showLegacyLedgerPrompt();
@@ -5895,6 +5906,9 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
 
 /** C_27A1_4FC6's prompt. */
 const DIRECTION_PROMPT_TEXT = "Direction:";
+/** C_27A1_4B98's prompt, and CON_gets(mantra, 4). */
+const MANTRA_PROMPT_TEXT = "Mantra: ";
+const MANTRA_MAX_CHARS = 4;
 
 /**
  * A Use handler waiting at the console: the fountain (C_27A1_4E9B) or a
@@ -5905,6 +5919,7 @@ const DIRECTION_PROMPT_TEXT = "Direction:";
 type PendingConsolePromptRuntime =
   | { kind: "wish"; objectKey: string; name: string; prompt: WishPromptRuntime; lines: number }
   | { kind: "direction"; objectKey: string; name: string; lines: number }
+  | { kind: "mantra"; objectKey: string; name: string; text: string; typed: string; lines: number }
   | { kind: "how_many"; objectKey: string; count: number; typed: string; lines: number };
 let pendingConsolePrompt: PendingConsolePromptRuntime | null = null;
 
@@ -5922,18 +5937,24 @@ function handleConsolePromptKeydown(key: string, code: string): void {
   const pending = pendingConsolePrompt;
   if (!pending) return;
   if (pending.kind === "how_many") {
-    // CON_gets: up to four printable characters, Backspace, Enter or Esc.
-    if (isSilentConsoleKeyRuntime(key)) return;
-    if (key === "Enter" || key === "Escape") {
-      finishHowMany(pending, key === "Escape");
-      return;
+    const step = consoleLineKeyRuntime(pending.typed, key, U6_HOW_MANY_MAX_CHARS);
+    if (step.kind === "submit") {
+      finishHowMany(pending, step.escaped);
+    } else if (step.kind === "edit") {
+      pending.typed = step.typed;
+      setPromptLedgerLine(pending, U6_HOW_MANY_TEXT + step.typed);
     }
-    let typed = pending.typed;
-    if (key === "Backspace") typed = typed.slice(0, -1);
-    else if (key.length === 1 && key >= " " && key <= "~" && typed.length < U6_HOW_MANY_MAX_CHARS) typed += key;
-    else return;
-    pending.typed = typed;
-    setPromptLedgerLine(pending, U6_HOW_MANY_TEXT + typed);
+    return;
+  }
+  if (pending.kind === "mantra") {
+    const step = consoleLineKeyRuntime(pending.typed, key, MANTRA_MAX_CHARS);
+    if (step.kind === "ignore") return;
+    pending.typed = step.typed;
+    setPromptLedgerLine(pending, pending.text + step.typed);
+    if (step.kind === "submit") {
+      pendingConsolePrompt = null;
+      void netUseObjectByKey(pending.objectKey, pending.name, { mantra: step.typed });
+    }
     return;
   }
   if (pending.kind === "direction") {

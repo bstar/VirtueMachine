@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { wishPromptKeyRuntime, type WishPromptRuntime } from "../ui/wish_prompt_runtime.ts";
+import { consoleLineKeyRuntime, wishPromptKeyRuntime, type WishPromptRuntime } from "../ui/wish_prompt_runtime.ts";
 
 const answer: WishPromptRuntime = { stage: "answer" };
 assert.deepEqual(wishPromptKeyRuntime(answer, "y"), { kind: "edit", prompt: { stage: "wish", typed: "" }, line: "Wish for: " }, "keys are upper-cased");
@@ -24,5 +24,13 @@ assert.deepEqual(typeAll(["Backspace", "Enter"]), { kind: "submit", wish: "", li
 assert.deepEqual(typeAll(["F", "o", "Escape"]), { kind: "submit", wish: "", line: "Wish for: " }, "Esc clears the line and ends it");
 assert.deepEqual(typeAll(["F", "é", "Tab", "ArrowLeft", "Enter"]), { kind: "submit", wish: "F", line: "Wish for: F" }, "only printable ASCII is typed");
 assert.deepEqual(typeAll(["Shift", "F", "Enter"]), { kind: "submit", wish: "F", line: "Wish for: F" });
+
+// CON_gets on its own: the mantra's four characters, the drop's "How many? ".
+assert.deepEqual(consoleLineKeyRuntime("Sum", "m", 4), { kind: "edit", typed: "Summ" });
+assert.deepEqual(consoleLineKeyRuntime("Summ", "x", 4), { kind: "ignore" }, "full");
+assert.deepEqual(consoleLineKeyRuntime("Su", "Backspace", 4), { kind: "edit", typed: "S" });
+assert.deepEqual(consoleLineKeyRuntime("Su", "Enter", 4), { kind: "submit", typed: "Su", escaped: false });
+assert.deepEqual(consoleLineKeyRuntime("Su", "Escape", 4), { kind: "submit", typed: "", escaped: true });
+assert.deepEqual(consoleLineKeyRuntime("", "Shift", 4), { kind: "ignore" });
 
 console.log("ui_wish_prompt_runtime_test: ok");

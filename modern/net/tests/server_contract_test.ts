@@ -983,6 +983,28 @@ async function main() {
     } else {
       assert.equal(coordUseOfStatus(intoContainer.body?.target?.status), OBJ_COORD_USE_LOCXYZ, "a container on a surface does not take it");
     }
+    // A rune (C_27A1_4B98): its mantra beside the shrine's moonstone takes the force field down and destroys the gargoyle eggs nearby.
+    const justiceRune = surfaceRows.find((obj) => (Number(obj.type) & 0x3ff) === 0x0f5 && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ);
+    assert.ok(justiceRune, "the rune of justice lies on the surface");
+    const runeKey = await takeAt(justiceRune);
+    const fieldAtShrine = () => surfaceRows.find((obj) => (Number(obj.type) & 0x3ff) === 0x033 && Number(obj.x) === 295 && Number(obj.y) === 39);
+    assert.ok(fieldAtShrine(), "the Justice shrine's force field stands at 295,39");
+    await placeDoorTestActor(295, 40);
+    const useRune = (requestId: string, mantra?: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: runeKey, request_id: requestId, ...(mantra === undefined ? {} : { mantra })
+    }));
+    const mantraAsked = await useRune("rune-ask");
+    assert.deepEqual([mantraAsked.status, mantraAsked.body?.prompt, mantraAsked.body?.message_text], [200, "mantra", "Mantra: "], JSON.stringify(mantraAsked.body));
+    assert.equal((await useRune("rune-wrong", "Ahm")).body?.message_text, "Wrong mantra!");
+    const chanted = await useRune("rune-right", "beh");
+    assert.equal(chanted.body?.message_text, "Done", JSON.stringify(chanted.body));
+    const cleared = (Array.isArray(chanted.body?.removed) ? chanted.body.removed : []) as ContractWorldObjectRow[];
+    assert.ok(cleared.some((obj) => String(obj.object_key) === String(fieldAtShrine()?.object_key)), "the force field is gone");
+    assert.ok(cleared.some((obj) => String(obj.object_key) === "a02i014"), "the gargoyle egg at 302,51 is gone");
+    assert.equal((await useRune("rune-again", "Beh")).body?.message_text, "Done", "the moonstone is still there");
+    await placeDoorTestActor(250, 100);
+    assert.equal((await useRune("rune-away", "Beh")).body?.message_text, "No effect", "no moonstone beside the user");
+
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");
 
     await placeDoorTestActor(310, 360);

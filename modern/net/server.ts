@@ -71,6 +71,10 @@ const {
   U6_SLOT_LEFT_HAND, U6_SLOT_RIGHT_HAND
 }: typeof import("../common/u6_equipment.ts") = require("../common/u6_equipment.ts");
 const { isU6DigToolTypeRuntime, u6DigUseRuntime, U6_OBJ_DUG_HOLE }: typeof import("./use_dig_runtime.ts") = require("./use_dig_runtime.ts");
+const {
+  isU6RuneTypeRuntime, u6RuneUseRuntime, U6_GARGOYLE_EGG_CONTENTS, U6_GARGOYLE_EGG_RANGE, U6_MANTRA_MAX_CHARS,
+  U6_OBJ_EGG, U6_OBJ_FORCE_FIELD, U6_OBJ_MOONSTONE
+}: typeof import("./use_rune_runtime.ts") = require("./use_rune_runtime.ts");
 const { u6DropHowManyCountRuntime, u6SplitStackAmountsRuntime }: typeof import("../common/u6_drop_quantity.ts") = require("../common/u6_drop_quantity.ts");
 const { u6QuanTypeRuntime }: typeof import("../common/u6_object_constants.ts") = require("../common/u6_object_constants.ts");
 const {
@@ -377,6 +381,7 @@ type ServerRequestBody = {
   username?: unknown;
   verb?: unknown;
   wish?: unknown;
+  mantra?: unknown;
   direction?: unknown;
   whom?: unknown;
   quantity?: unknown;
@@ -909,6 +914,61 @@ function useHouseholdObject(target: WorldObject, character: ServerCharacterRunti
  * "Direction:"; with one it digs the cell that way (`use_dig_runtime.ts`).
  * Null for a direction that is not 0..7.
  */
+/**
+ * A rune (`use_rune_runtime`, C_27A1_4B98): asked first, "Mantra: "; given the
+ * mantra, the shrine beside the user opens. Each moonstone of the rune's
+ * virtue next to the user loses the force field on its cell, and every
+ * gargoyle egg within 20 tiles of it is destroyed with its contents
+ * (C_27A1_4B0B). The original's flash and chord (C_1944_0085) are the client's.
+ */
+function useRune(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, mantra: string | undefined) {
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const revision = () => (stateCheckpoint?.seq || 0) + 1;
+  const idle = {
+    target: { ...target }, search: false, found: [], trap: null, consumed: false, used_up: false,
+    inventory_changed: false, added: [] as WorldObject[], removed: [] as WorldObject[], changed: false
+  };
+  if (onMap) {
+    const anchor = nearestFootprintCell(target, actor);
+    if (anchor.z !== actor.z || Math.abs(anchor.x - actor.x) > 1 || Math.abs(anchor.y - actor.y) > 1) {
+      return { ...idle, ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", object_revision: revision() };
+    }
+  }
+  const plan = u6RuneUseRuntime({
+    type: Number(target.type), mantra,
+    moonstoneFrameAt: (dx, dy) => {
+      const moonstone = searchTypeAt(actor.x + dx, actor.y + dy, actor.z, U6_OBJ_MOONSTONE);
+      return moonstone ? Number(moonstone.frame) & 0x3f : null;
+    }
+  });
+  if ("prompt" in plan) return { ...idle, ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text, prompt: plan.prompt, object_revision: revision() };
+  const removed: WorldObject[] = [];
+  const remove = (obj: WorldObject) => {
+    deleteWorldObjectRuntime(state, obj);
+    removed.push({ ...obj });
+  };
+  for (const { dx, dy } of plan.shrines) {
+    const x = actor.x + dx;
+    const y = actor.y + dy;
+    const field = searchTypeAt(x, y, actor.z, U6_OBJ_FORCE_FIELD);
+    if (field) remove(field);
+    const eggs = state.worldObjects.active.filter((obj: WorldObject) => (Number(obj.type) & 0x3ff) === U6_OBJ_EGG
+      && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && (Number(obj.z) | 0) === actor.z
+      && Math.abs((Number(obj.x) | 0) - x) <= U6_GARGOYLE_EGG_RANGE && Math.abs((Number(obj.y) | 0) - y) <= U6_GARGOYLE_EGG_RANGE);
+    for (const egg of eggs) {
+      const first = containedObjectsInFindInvOrderRuntime(state, egg)[0];
+      if (!first || !U6_GARGOYLE_EGG_CONTENTS.has(Number(first.type) & 0x3ff)) continue;
+      for (const content of containedObjectsDeepRuntime(state, egg)) deleteWorldObjectRuntime(state, content);
+      remove(egg);
+    }
+  }
+  if (removed.length) refreshWorldObjectIndexes(state);
+  return {
+    ...idle, ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text, shrine: plan.shrines.length > 0,
+    removed, changed: removed.length > 0, object_revision: revision()
+  };
+}
+
 function useDigTool(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, dir: number | null | undefined) {
   if (dir === null) return null;
   const actor = (character.progress as AvatarProgressRuntime).position;
@@ -1159,13 +1219,23 @@ function unreadyHeldObject(target: WorldObject, character: ServerCharacterRuntim
  * The landing cell of a drop as C_27A1_14DA reads it: FindLoc's first object
  * (the one on top) and C_27A1_1330's surface test, going down from the top.
  */
-function dropCellAt(x: number, y: number, z: number): { top: WorldObject | null; surface: boolean } {
-  const flags2 = state.worldObjects.tileFlags2;
-  const terrain = state.worldObjects.terrainType;
-  const cell = activeObjectsAnchoredAt(state, x, y, z)
+/** FindLoc(x, y, z) .. NextLoc(): the objects lying on a cell, top first. */
+function findLocObjects(x: number, y: number, z: number): WorldObject[] {
+  return activeObjectsAnchoredAt(state, x, y, z)
     .filter((obj: WorldObject) => coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ)
     .sort(compareLegacyWorldObjectOrder)
     .reverse();
+}
+
+/** __SearchTypeAt (C_27A1_3E21): the first object of a type on a cell. */
+function searchTypeAt(x: number, y: number, z: number, type: number): WorldObject | null {
+  return findLocObjects(x, y, z).find((obj) => (Number(obj.type) & 0x3ff) === type) ?? null;
+}
+
+function dropCellAt(x: number, y: number, z: number): { top: WorldObject | null; surface: boolean } {
+  const flags2 = state.worldObjects.tileFlags2;
+  const terrain = state.worldObjects.terrainType;
+  const cell = findLocObjects(x, y, z);
   const tile = (obj: WorldObject) => Number(obj.tile_id) & 0x7ff;
   return {
     top: cell[0] || null,
@@ -1394,11 +1464,7 @@ const terrainStruckSinceMinute = new Set<string>();
  */
 function strikeTerrain(c: ServerCharacterRuntime, stats: U6ActorStatsRuntime, rand: (lo: number, hi: number) => number) {
   const at = (c.progress as AvatarProgressRuntime).position;
-  const objectTiles = activeObjectsAnchoredAt(state, at.x, at.y, at.z)
-    .filter((obj: WorldObject) => coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ)
-    .sort(compareLegacyWorldObjectOrder)
-    .reverse()
-    .map((obj: WorldObject) => Number(obj.tile_id) & 0x7ff);
+  const objectTiles = findLocObjects(at.x, at.y, at.z).map((obj: WorldObject) => Number(obj.tile_id) & 0x7ff);
   const tile = u6TerrainDamageTileRuntime(state.mapRuntime?.tileAt(at.x, at.y, at.z) ?? 0, objectTiles, state.worldObjects.terrainType);
   if (tile === null) return null;
   const id = String(c.character_id);
@@ -1923,7 +1989,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const receipt = beginTurnReceipt(res, character, body.request_id, {
       action: "use", actorId: character.character_id, targetKey,
       ...(body.direction !== undefined ? { direction: body.direction } : {}),
-      ...(body.whom !== undefined ? { whom: body.whom } : {})
+      ...(body.whom !== undefined ? { whom: body.whom } : {}),
+      ...(body.wish !== undefined ? { wish: body.wish } : {}),
+      ...(body.mantra !== undefined ? { mantra: body.mantra } : {})
     });
     if (!receipt) return;
     const target = findActiveObjectByKey(state, targetKey);
@@ -1941,6 +2009,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     if (isU6TorchTypeRuntime(target.type)) {
       const payload = useTorch(target, character, onMap);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if (isU6RuneTypeRuntime(target.type)) {
+      const mantra = typeof body.mantra === "string" ? body.mantra.slice(0, U6_MANTRA_MAX_CHARS) : undefined;
+      const payload = useRune(target, character, onMap, mantra);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
       sendJson(res, 200, payload); return;
