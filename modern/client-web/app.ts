@@ -533,6 +533,7 @@ import {
 import { u6DateLineRuntime } from "../common/u6_date_line.ts";
 import { U6_DIRECTION_NAMES, U6_DIRECTION_STEPS, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
 import { u6TelescopePathRuntime } from "../common/u6_telescope.ts";
+import { U6_BELL_SWING_STEPS, U6_OBJ_BELL, u6BellSwingFrameRuntime } from "../common/u6_bell.ts";
 import { U6_PEER_PICTURE_PIXELS, U6_PEER_AREA_TILES, u6PeerAreaRuntime, u6PeerPictureRuntime } from "../common/u6_peer.ts";
 import {
   U6_CRYSTAL_BALL_DONE_TEXT, U6_CRYSTAL_BALL_LATITUDE_TEXT, U6_CRYSTAL_BALL_LONGITUDE_TEXT, U6_CRYSTAL_BALL_MAX_CHARS,
@@ -5896,6 +5897,8 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
       beginPotionWhom(targetKey, name, String(out.message_text || "Where: "), "where");
       return;
     }
+    // A bell (C_27A1_338D): the bells in view swing, then it rings.
+    if (out.bell === true) await swingBells();
     // A peer gem (C_2FC1_1FD6): the map of the area round the user until a key.
     const peer = parseLookoutPlaceRuntime(out.peer);
     if (peer) await showPeerPicture(peer);
@@ -5990,6 +5993,26 @@ function parseLookoutPlaceRuntime(raw: unknown): { x: number; y: number; z: numb
 }
 
 /** The telescope's scan: the view, seeing everything, moves a tile at a time from the telescope. Keys wait until it ends. */
+/** One redraw of the bell's swing (C_0A33_09CE(1)); the original runs as fast as it draws. */
+const BELL_SWING_STEP_MS = 50;
+
+async function swingBells(): Promise<void> {
+  const animData = state.animData;
+  const bellTile = Number(state.objectLayer?.baseTiles[U6_OBJ_BELL]);
+  const first = animData && Number.isFinite(bellTile) ? animData.startFrameForBaseTile(bellTile) : null;
+  if (animData && first !== null) {
+    try {
+      for (let step = 0; step < U6_BELL_SWING_STEPS; step += 1) {
+        animData.pinByBaseTile(bellTile, first + u6BellSwingFrameRuntime(step));
+        await new Promise((resolve) => setTimeout(resolve, BELL_SWING_STEP_MS));
+      }
+    } finally {
+      animData.pinByBaseTile(bellTile, null);
+    }
+  }
+  playSfx(U6_SFX.BELL);
+}
+
 /** The peer picture over the map view, and what a key does to it. */
 let peerView: { picture: HTMLCanvasElement; done: () => void } | null = null;
 

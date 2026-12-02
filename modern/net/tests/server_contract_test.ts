@@ -1116,6 +1116,18 @@ async function main() {
       assert.ok(String(gazed.body?.message_text).length > 0, JSON.stringify(gazed.body));
     }
 
+    // A bell (C_27A1_338D): out of reach "Out of range!"; beside it, nothing printed and the client swings it.
+    const bell = surfaceRows.find((obj) => [0x0ec, 0x1a3].includes(Number(obj.type) & 0x3ff) && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
+    assert.ok(bell, "a bell hangs on the surface");
+    const useBell = (requestId: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: String(bell.object_key), request_id: requestId
+    }));
+    await placeDoorTestActor(Number(bell.x) + 5, Number(bell.y));
+    assert.equal((await useBell("bell-far-away")).body?.message_text, "Out of range!");
+    await placeDoorTestActor(Number(bell.x), Number(bell.y) + 1);
+    const rung = await useBell("bell-rung-near");
+    assert.deepEqual([rung.status, rung.body?.message_text, rung.body?.bell], [200, "", true], JSON.stringify(rung.body));
+
     // Five ropes from the surface, to become the balloon plans and their parts below.
     const ropeRows = surfaceRows.filter((obj) => (Number(obj.type) & 0x3ff) === 0x11c && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
     assert.ok(ropeRows.length >= 5, "five ropes lie on the surface");

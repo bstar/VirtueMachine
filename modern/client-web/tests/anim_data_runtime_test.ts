@@ -28,6 +28,16 @@ assert.equal(anim.animatedTile(0x0100, 6), 0x0200);
 anim.setByBaseTile(0x0100, 0);
 assert.equal(anim.animatedTile(0x0100, 6), 0x0200);
 
+// GR_4B: a pinned entry shows its tile whatever the counter, until let go.
+anim.setByBaseTile(0x0100, 1);
+assert.equal(anim.startFrameForBaseTile(0x0100), 0x0200);
+assert.equal(anim.startFrameForBaseTile(0x0101), null);
+anim.pinByBaseTile(0x0100, 0x0202);
+assert.equal(anim.animatedTile(0x0100, 6), 0x0202);
+assert.equal(anim.animatedTile(0x0100, 0), 0x0202);
+anim.pinByBaseTile(0x0100, null);
+assert.equal(anim.animatedTile(0x0100, 6), 0x0203);
+
 assert.equal(U6AnimDataRuntime.fromBytes(new Uint8Array([1])), null);
 
 console.log("anim_data_runtime_test: ok");

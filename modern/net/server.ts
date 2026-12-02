@@ -66,6 +66,7 @@ const osiRand = createOsiRandRuntime(serverRngSeedFromEnvRuntime(process.env));
 const clockOsiRand = createOsiRandRuntime(clockRngSeedRuntime(serverRngSeedFromEnvRuntime(process.env)));
 const { u6ExplosionHitsRuntime, u6LooseHpRuntime, u6SeverityLineRuntime, u6SpringTrapRuntime }: typeof import("./trap_runtime.ts") = require("./trap_runtime.ts");
 const { U6_OBJ_BALLOON, U6_OBJ_BALLOON_PLANS, u6BalloonPlansUseRuntime }: typeof import("./use_balloon_plans_runtime.ts") = require("./use_balloon_plans_runtime.ts");
+const { U6_OBJ_BELL, U6_OBJ_BELL_PULL }: typeof import("../common/u6_bell.ts") = require("../common/u6_bell.ts");
 const { U6_OBJ_PEER_GEM }: typeof import("../common/u6_peer.ts") = require("../common/u6_peer.ts");
 const { U6_CRYSTAL_BALL_INSTRUCTIONS, U6_CRYSTAL_BALL_LATITUDE_TEXT, U6_OBJ_CRYSTAL_BALL, u6CrystalBallHurtsRuntime }: typeof import("../common/u6_crystal_ball.ts") = require("../common/u6_crystal_ball.ts");
 const { u6WindAtLevelRuntime, u6WindFromObjlistRuntime, u6WindStepRuntime }: typeof import("./wind_runtime.ts") = require("./wind_runtime.ts");
@@ -1129,6 +1130,13 @@ function useBalloonPlans(target: WorldObject, character: ServerCharacterRuntime,
   });
   refreshWorldObjectIndexes(state);
   return { ...result, inventory_changed: true, added: [{ ...balloon }], changed: true };
+}
+
+/** A bell or its pull chain (C_27A1_338D): the client swings the bells in view and rings. */
+function useBell(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const refused = useOutOfRange(target, (character.progress as AvatarProgressRuntime).position, onMap);
+  if (refused) return refused;
+  return { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: "", bell: true, object_revision: (stateCheckpoint?.seq || 0) + 1 };
 }
 
 /**
@@ -2314,6 +2322,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const payload = useCrystalBall(target, character, onMap);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if ([U6_OBJ_BELL, U6_OBJ_BELL_PULL].includes(Number(target.type) & 0x3ff)) {
+      const payload = useBell(target, character, onMap);
+      receipt.commit(payload);
       sendJson(res, 200, payload); return;
     }
     if ((Number(target.type) & 0x3ff) === U6_OBJ_BALLOON_PLANS) {

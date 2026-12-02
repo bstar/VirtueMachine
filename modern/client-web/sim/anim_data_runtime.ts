@@ -9,12 +9,15 @@ export class U6AnimDataRuntime {
   entries: U6AnimDataEntryRuntime[];
   state: Uint8Array;
   byBase: Map<number, number>;
+  /** GR_4B: an entry held at one tile, whatever the counter. */
+  pinned: Map<number, number>;
 
   constructor(entries: U6AnimDataEntryRuntime[]) {
     this.entries = entries;
     this.state = new Uint8Array(entries.length);
     this.state.fill(1);
     this.byBase = new Map();
+    this.pinned = new Map();
     for (let i = 0; i < entries.length; i += 1) {
       this.byBase.set(entries[i].baseTile, i);
     }
@@ -28,6 +31,20 @@ export class U6AnimDataRuntime {
     this.state[i] = mode & 0x03;
   }
 
+  /** GR_4B(base, tile): shows `tile` in place of the entry's animation; null lets it run again. */
+  pinByBaseTile(tileId: number, tile: number | null): void {
+    const i = this.byBase.get(tileId);
+    if (i === undefined) return;
+    if (tile === null) this.pinned.delete(i);
+    else this.pinned.set(i, tile & 0xffff);
+  }
+
+  /** The entry's first animation frame (D_9DF5), or null without one. */
+  startFrameForBaseTile(tileId: number): number | null {
+    const i = this.byBase.get(tileId);
+    return i === undefined ? null : this.entries[i].startFrame;
+  }
+
   hasBaseTile(tileId: number): boolean {
     return this.byBase.has(tileId);
   }
@@ -37,6 +54,8 @@ export class U6AnimDataRuntime {
     if (i === undefined) {
       return tileId;
     }
+    const pinned = this.pinned.get(i);
+    if (pinned !== undefined) return pinned;
     const e = this.entries[i];
     let frame = e.startFrame;
     if (this.state[i] === 1) {
