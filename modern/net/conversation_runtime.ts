@@ -107,7 +107,8 @@ function buildVmContext(state: ConversationRuntimeState, targetName: unknown, ob
     greeting: "milady",
     partySize: Number(state?.npcRuntime?.partySize) | 0,
     objNum: Number(objNum) | 0,
-    talkFlags: effectiveTalkFlagsForSession(state, objNum)
+    talkFlags: effectiveTalkFlagsForSession(state, objNum),
+    vars: state.talkVars?.(Number(objNum) | 0)
   });
 }
 
@@ -171,6 +172,7 @@ function startAuthoritativeConversation(
   const desc = String(resolved.header?.desc || "").trim();
   const vmContext = buildVmContext(state, targetName, npcId, input?.playerName);
   vmContext.giveObject = (pc: number, owner: number, type: number, quality: number, quantity: number) => state.grantItem?.(npcId, pc, owner, type, quality, quantity);
+  vmContext.changeKarma = (kind: "add" | "sub", amount: number) => state.changeKarma?.(kind, amount);
   const openingResult = resolved.valid
     ? decodeConversationOpeningResult(resolved.script, Number(resolved.header?.mainPc) | 0, vmContext)
     : { lines: [], stopOpcode: 0, stopPc: -1, nextPc: -1 };
@@ -211,6 +213,7 @@ function startAuthoritativeConversation(
   if (session.persistTalkFlags) {
     copyTalkFlagsBack(state?.npcRuntime?.talkFlags, vmContext.talkFlags);
   }
+  state.keepTalkVars?.(vmContext.varInt);
   return {
     ok: true,
     session,
@@ -233,6 +236,7 @@ function replyAuthoritativeConversation(
     return { ok: false, http: 403, code: "conversation_not_owned", message: "Conversation belongs to another character" };
   }
   session.vmContext.giveObject = (pc, owner, type, quality, quantity) => state.grantItem?.(session.npcId, pc, owner, type, quality, quantity);
+  session.vmContext.changeKarma = (kind, amount) => state.changeKarma?.(kind, amount);
   const query = typed || "bye";
   if (String(query).toLowerCase() === "bye" || String(query).toLowerCase() === "farewell") {
     delete sessions[sessionId];
@@ -283,6 +287,7 @@ function replyAuthoritativeConversation(
       if (session.persistTalkFlags) {
         copyTalkFlagsBack(state?.npcRuntime?.talkFlags, session.vmContext?.talkFlags);
       }
+      state.keepTalkVars?.(session.vmContext.varInt);
       return {
         ok: true,
         payload: {

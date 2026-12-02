@@ -52,6 +52,7 @@ type ConversationTalkFlagsRuntime = {
 
 export type ConversationVmContextRuntime = {
   giveObject?: (pc: number, owner: number, type: number, quality: number, quantity: number) => void;
+  changeKarma?: (kind: "add" | "sub", amount: number) => void;
   objNum?: unknown;
   talkFlags?: ConversationTalkFlagsRuntime;
   varInt?: ConversationVmMutableSlotsRuntime;
@@ -501,6 +502,14 @@ export function decodeConversationResponseOpcodeAware(
         pc = factor.nextPc;
       }
       vmContext.giveObject?.(opPc, values[0] === CONV_OP_NPC ? Number(vmContext.objNum) : values[0], values[1], values[2], values[3]);
+      continue;
+    }
+    // seg_1703 OP_ADDKARMA (0xc4) and OP_SUBKARMA (0xc5): one factor each.
+    if (op === 0xc4 || op === 0xc5) {
+      const factor = conversationVmEvalFactor(scriptBytes, pc, vmContext, end);
+      if (factor.nextPc <= pc) throw new Error("Malformed KARMA factor");
+      pc = factor.nextPc;
+      vmContext.changeKarma?.(op === 0xc4 ? "add" : "sub", Number(factor.value) | 0);
       continue;
     }
     if (op === CONV_OP_LET) {

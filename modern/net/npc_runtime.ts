@@ -5,6 +5,7 @@ import {
   OBJ_COORD_USE_LOCXYZ
 } from "../common/u6_object_constants.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
+import { U6_KARMA_DEFAULT, U6_OBJLIST_KARMA_OFFSET } from "../common/u6_karma.ts";
 
 const OBJ_STATUS_OFF = 0x0000;
 const OBJ_POS_OFF = 0x0100;
@@ -90,6 +91,8 @@ export type NpcBaselineRuntime = {
   level: number[];
   party: number[];
   partySize: number;
+  /** KARMA from the save (objlist 0x1bf9). */
+  karma?: number;
   origShapeType: number[];
 };
 
@@ -306,6 +309,7 @@ export function parseObjlistNpcRuntime(bytes: Uint8Array, baseTiles: Uint16Array
     level: Array.from(bytes.slice(LEVEL_OFF, LEVEL_OFF + 0x100)),
     party: Array.from(bytes.slice(PARTY_OFF, PARTY_OFF + 0x10)),
     partySize: bytes[PARTY_SIZE_OFF] & 0xff,
+    karma: bytes.length > U6_OBJLIST_KARMA_OFFSET ? bytes[U6_OBJLIST_KARMA_OFFSET] : U6_KARMA_DEFAULT,
     origShapeType: new Array(0x100).fill(0).map((_, idx) => dv.getUint16(ORIG_SHAPE_OFF + (idx * 2), true) >>> 0)
   };
 }

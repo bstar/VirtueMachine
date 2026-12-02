@@ -2,6 +2,7 @@ import type { ServerCharacterRuntime } from "./server_account_runtime.ts";
 import type { ReplyAuthoritativeConversationPayloadRuntime } from "./conversation_runtime_types.ts";
 import { U6_DEFAULT_ACTOR_STATS, normalizeU6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
+import { U6_KARMA_DEFAULT, normalizeU6KarmaRuntime } from "../common/u6_karma.ts";
 
 export type AvatarProgressRuntime = {
   schema_version: 1;
@@ -17,10 +18,14 @@ export type AvatarProgressRuntime = {
   party_members: number[];
   /** The character's own attributes, seeded from the avatar's objlist entry. */
   stats: U6ActorStatsRuntime;
+  /** KARMA, seeded from the save's; per character in multiplayer. */
+  karma: number;
   /** DrunkCounter, kept per character in multiplayer. */
   drunk_counter: number;
   /** D_2CA8: set by studying the Gargish scroll; Gargish text then shows. Per character in multiplayer. */
   speaks_gargish: boolean;
+  /** IsOnQuest (D_2C4A), the conversations' #Q: set when Lord British gives the quest. Per character in multiplayer. */
+  on_quest: number;
   /**
    * CaughtFish, kept per character: the game hour (`u6GameHourRuntime`) of the
    * last catch, or -1. The original clears it whenever the hour changes.
@@ -78,7 +83,8 @@ export function rememberReceiptRuntime<T>(receipts: Record<string, T>, key: stri
 export function normalizeAvatarProgressRuntime(
   raw: unknown,
   baselineFlags: readonly unknown[] = [],
-  baselineStats: Readonly<U6ActorStatsRuntime> = U6_DEFAULT_ACTOR_STATS
+  baselineStats: Readonly<U6ActorStatsRuntime> = U6_DEFAULT_ACTOR_STATS,
+  baselineKarma: number = U6_KARMA_DEFAULT
 ): AvatarProgressRuntime {
   const src = raw && typeof raw === "object" ? raw as Partial<AvatarProgressRuntime> : {};
   const flags = Array.isArray(src.talk_flags) ? src.talk_flags : baselineFlags;
@@ -99,8 +105,10 @@ export function normalizeAvatarProgressRuntime(
     conversation_seq: Math.max(0, Number(src.conversation_seq) || 0),
     party_members: Array.isArray(src.party_members) ? src.party_members.filter(Number.isInteger) : [1],
     stats: normalizeU6ActorStatsRuntime(src.stats, baselineStats),
+    karma: normalizeU6KarmaRuntime(src.karma, baselineKarma),
     drunk_counter: Number.isInteger(src.drunk_counter) ? Math.max(0, Math.min(0xffff, Number(src.drunk_counter))) : 0,
     speaks_gargish: src.speaks_gargish === true,
+    on_quest: Number.isInteger(src.on_quest) ? Number(src.on_quest) & 0xff : 0,
     fish_caught_hour: Number.isInteger(src.fish_caught_hour) ? Number(src.fish_caught_hour) : -1,
     console_log: normalizeConsoleLogRuntime(src.console_log),
     console_seq: Number.isInteger(src.console_seq) ? Math.max(0, Number(src.console_seq)) : 0
@@ -112,9 +120,10 @@ export function migrateLegacyAvatarRuntime(
   snapshot: unknown,
   baselineFlags: readonly unknown[],
   baselineParty: readonly number[] = [1],
-  baselineStats: Readonly<U6ActorStatsRuntime> = U6_DEFAULT_ACTOR_STATS
+  baselineStats: Readonly<U6ActorStatsRuntime> = U6_DEFAULT_ACTOR_STATS,
+  baselineKarma: number = U6_KARMA_DEFAULT
 ): AvatarProgressRuntime {
-  const progress = normalizeAvatarProgressRuntime(null, baselineFlags, baselineStats);
+  const progress = normalizeAvatarProgressRuntime(null, baselineFlags, baselineStats, baselineKarma);
   progress.party_members = baselineParty.length ? [...baselineParty] : [1];
   if (typeof snapshot !== "string" || !snapshot) return progress;
   try {

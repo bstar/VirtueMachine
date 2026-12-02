@@ -38,10 +38,10 @@ assert.deepEqual(u6CannonShotRuntime(1, 10, 10, world({ objectNos: (x, y) => x =
 
 // LooseHP on objects: the quantity byte is hit points.
 assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x12a, frame: 4, amount: 0x0328, quanType: 0, damage: 10 }), { kind: "damaged", amount: 0x031e });
-assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x12a, frame: 4, amount: 0x0310, quanType: 0, damage: 16 }), { kind: "broken", frame: null });
+assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x12a, frame: 4, amount: 0x0310, quanType: 0, damage: 16 }), { kind: "broken", frame: null, karma: 0 });
 assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x12a, frame: 12, amount: 0x0310, quanType: 0, damage: 60 }), { kind: "none" }, "magically locked doors stand");
 assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x062, frame: 3, amount: 0x0001, quanType: 0, damage: 60 }), { kind: "none" }, "so do magically locked chests");
-assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x07b, frame: 0, amount: 0x0001, quanType: 0, damage: 5 }), { kind: "broken", frame: 2 }, "a mirror shows its broken frame");
+assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x07b, frame: 0, amount: 0x0001, quanType: 0, damage: 5 }), { kind: "broken", frame: 2, karma: 10 }, "a mirror shows its broken frame, at a cost of 10 karma");
 assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x0a3, frame: 0, amount: 0, quanType: 0, damage: 5 }), { kind: "none" }, "no hit points, no harm");
 assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x038, frame: 0, amount: 5, quanType: 2, damage: 5 }), { kind: "none" }, "counted objects");
 

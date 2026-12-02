@@ -9,10 +9,11 @@
  * Multiplayer deviations: each player character returns on its own, at its
  * next step or game minute, with no corpse left in between; the world clock
  * does not run on to Lord British's hours; and the experience karma takes
- * (ExpPoints * KARMA / 100 below 98 karma) is not taken, as karma is not
- * modelled yet.
+ * (ExpPoints * KARMA / 100 below 98 karma) is taken from the character's own
+ * karma.
  */
 import { U6_NPC_STATUS, u6MaxHpRuntime, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
+import { u6DeathExperienceRuntime } from "../common/u6_karma.ts";
 
 /** PartyTeleport(0x133, 0x160, 0): Lord British's castle. */
 export const U6_REVIVE_POSITION = Object.freeze({ x: 0x133, y: 0x160, z: 0 });
@@ -30,14 +31,15 @@ export function u6IsDeadRuntime(stats: Pick<U6ActorStatsRuntime, "npc_status">):
   return (stats.npc_status & U6_NPC_STATUS.DEAD) !== 0;
 }
 
-/** The revived Avatar's stats (ClrDead, MAGIC = INTEL, Rst_0046, Rstbis_001e, MaxHP). */
-export function u6ReviveStatsRuntime(stats: U6ActorStatsRuntime): U6ActorStatsRuntime {
+/** The revived Avatar's stats (ClrDead, MAGIC = INTEL, Rst_0046, Rstbis_001e, MaxHP, and the experience KARMA leaves). */
+export function u6ReviveStatsRuntime(stats: U6ActorStatsRuntime, karma: number): U6ActorStatsRuntime {
   const clear = U6_NPC_STATUS.DEAD | U6_NPC_STATUS.POISONED | U6_NPC_STATUS.ASLEEP | U6_NPC_STATUS.PARALYZED;
   return {
     ...stats,
     npc_status: stats.npc_status & ~clear & 0xff,
     magic: stats.int,
     hp: u6MaxHpRuntime(stats.level),
+    exp: u6DeathExperienceRuntime(stats.exp, karma),
     cursed: false,
     invisible: false
   };

@@ -30,6 +30,8 @@ export interface WorldRuntimeJson {
   ok?: unknown;
   respawn?: { due_at_ms?: unknown; source_object_key?: unknown };
   target?: WorldRuntimeInventorySource | null;
+  /** Get took what was not the party's (C_27A1_18F5): the console lines after MUS_0065(13). */
+  theft?: { lines?: unknown; sound?: unknown } | null;
 }
 
 export interface WorldRuntimeMeta {

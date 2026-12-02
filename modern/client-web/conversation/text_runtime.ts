@@ -12,6 +12,8 @@ export function conversationMacroSymbolToIndex(sym: unknown): number {
 
 export type ConversationVmContext = {
   giveObject?: (pc: number, owner: number, type: number, quality: number, quantity: number) => void;
+  /** OP_ADDKARMA and OP_SUBKARMA. */
+  changeKarma?: (kind: "add" | "sub", amount: number) => void;
   varStr: string[];
   varInt: number[];
   talkFlags: ConversationTalkFlagMap;
@@ -34,6 +36,8 @@ export type ConversationVmContextInput = {
   player?: unknown;
   talkFlags?: ConversationTalkFlagInputMap | ReadonlyArray<unknown>;
   target?: unknown;
+  /** Further #-variables TALK_initTalk sets (seg_16E1), by letter: A D E I K L M O P S W Y. */
+  vars?: Readonly<Record<string, unknown>>;
 };
 
 export function buildConversationVmContext(input: ConversationVmContextInput | null = null): ConversationVmContext {
@@ -61,6 +65,11 @@ export function buildConversationVmContext(input: ConversationVmContextInput | n
   varInt[conversationMacroSymbolToIndex("H")] = hour;
   varInt[conversationMacroSymbolToIndex("G")] = (greeting.toLowerCase() === "milady") ? 1 : 0;
   varInt[conversationMacroSymbolToIndex("N")] = Math.max(0, partySize - 1);
+  varInt[conversationMacroSymbolToIndex("O")] = Math.max(0, partySize - 1);
+  for (const [sym, value] of Object.entries(src.vars && typeof src.vars === "object" ? src.vars : {})) {
+    const idx = conversationMacroSymbolToIndex(sym);
+    if (idx >= 10 && idx < varInt.length && Number.isInteger(value)) varInt[idx] = Number(value);
+  }
   return {
     varStr,
     varInt,

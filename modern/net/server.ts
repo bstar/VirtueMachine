@@ -56,7 +56,12 @@ const {
 } = require("./world_interaction_bridge.ts");
 const { u6EncumbranceRuntime, u6LookCanReadRuntime, u6ObjectWeightRuntime }: typeof import("../common/u6_object_stats.ts") = require("../common/u6_object_stats.ts");
 const { WORLD_USE_MESSAGE, isWorldUseKeyTypeRuntime, isWorldUsePortedTypeRuntime, worldUseMessageTextRuntime }: typeof import("../common/world_use_contract.ts") = require("../common/world_use_contract.ts");
-const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6ActorTakesTurnRuntime, u6GetDexRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
+const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6ActorTakesTurnRuntime, u6GetDexRuntime, u6GetIntRuntime, u6GetStrRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
+const {
+  U6_OBJ_STATUS_OWNED, u6IsOkToGetRuntime, u6OnThiefScreenRuntime, u6TheftRuntime, u6TheftWitnessRuntime
+}: typeof import("./theft_runtime.ts") = require("./theft_runtime.ts");
+const { buildLegacyViewContextRuntime, shouldBlackoutTileRuntime }: typeof import("../client-web/ui/legacy_view_tile_runtime.ts") = require("../client-web/ui/legacy_view_tile_runtime.ts");
+const { u6SubKarmaRuntime, u6TalkAddKarmaRuntime }: typeof import("../common/u6_karma.ts") = require("../common/u6_karma.ts");
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
 const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
@@ -703,8 +708,8 @@ function loadState(): ServerState {
     migratePasswordRuntime(user);
   }
   for (const character of state.characters) {
-    character.progress = character.progress ? normalizeAvatarProgressRuntime(character.progress, npcBaseline.talkFlags || [], avatarBaselineStats(npcBaseline))
-      : migrateLegacyAvatarRuntime(character.snapshot_base64, npcBaseline.talkFlags || [], npcBaseline.party.slice(0, npcBaseline.partySize), avatarBaselineStats(npcBaseline));
+    character.progress = character.progress ? normalizeAvatarProgressRuntime(character.progress, npcBaseline.talkFlags || [], avatarBaselineStats(npcBaseline), npcBaseline.karma)
+      : migrateLegacyAvatarRuntime(character.snapshot_base64, npcBaseline.talkFlags || [], npcBaseline.party.slice(0, npcBaseline.partySize), avatarBaselineStats(npcBaseline), npcBaseline.karma);
   }
   rebuildNpcRuntimeState(state);
   ensureConversationRuntimeState(state, RUNTIME_DIR);
@@ -754,7 +759,7 @@ function persistState(state: ServerState): void {
 function requireCharacter(user: ServerUserRuntime, requested: unknown, res: ServerResponse): ServerCharacterRuntime | null {
   const character = ownedCharacterRuntime(state.characters, String(user.user_id), requested);
   if (!character) sendError(res, 403, "character_not_owned", "Select a character belonging to this account");
-  else character.progress ??= normalizeAvatarProgressRuntime(null, state.npcBaseline.talkFlags || [], avatarBaselineStats(state.npcBaseline));
+  else character.progress ??= normalizeAvatarProgressRuntime(null, state.npcBaseline.talkFlags || [], avatarBaselineStats(state.npcBaseline), state.npcBaseline.karma);
   return character;
 }
 
@@ -811,6 +816,77 @@ function nearestFootprintCell(target: WorldObject, actor: CellRuntime): CellRunt
 
 function heldByCharacter(target: WorldObject, characterId: string): boolean {
   return target.holder_kind === "npc" && String(target.holder_key || target.holder_id || "") === characterId;
+}
+
+/** The object and everything inside it, at any depth (Link order within each container). */
+function objectAndContents(obj: WorldObject): WorldObject[] {
+  const out = [obj];
+  for (let i = 0; i < out.length; i += 1) out.push(...containedObjectsInFindInvOrderRuntime(state, out[i]));
+  return out;
+}
+
+/** AI_SLEEP: an NPC asleep by its schedule (C_1E0F sets ASLEEP on arriving). */
+const NPC_MODE_SLEEP = 0x91;
+
+/**
+ * The 11 by 11 cells a character at `at` sees, as C_1100_0306 blacks them out
+ * (`legacy_view_tile_runtime.ts`, shared with the client's view).
+ */
+function characterViewRuntime(at: CellRuntime) {
+  const tileFlags = state.worldObjects.tileFlags;
+  const flags2 = state.worldObjects.tileFlags2;
+  const terrain = state.worldObjects.terrainType;
+  const mapTileAt = (x: number, y: number, z: number) => (state.mapRuntime?.tileAt(x, y, z) ?? 0) & 0xffff;
+  const terrainOf = (tile: number) => terrain?.[tile & 0x7ff] ?? 0;
+  const view = buildLegacyViewContextRuntime({
+    dateD: state.worldClock.date_d, dateM: state.worldClock.date_m, timeH: state.worldClock.time_h, timeM: state.worldClock.time_m,
+    hasWallTerrain: (tile) => (terrainOf(tile) & 0x04) !== 0,
+    isBackgroundObjectTile: (tile) => ((flags2?.[tile & 0x7ff] ?? 0) & 0x20) !== 0,
+    mapTileAt,
+    objectsAt: (x, y, z) => findLocObjects(x, y, z).map((obj: WorldObject) => ({
+      baseTile: Number(obj.tile_id) & 0xffff, frame: 0, order: 0, type: Number(obj.type), x, y, z
+    })),
+    resolveAnimatedObjectTile: (obj) => obj.baseTile,
+    startX: at.x - 5, startY: at.y - 5, wz: at.z, viewW: 11, viewH: 11,
+    tileFlagsForTile: (tile) => tileFlags?.[tile & 0x7ff] ?? 0
+  });
+  return { seen: (x: number, y: number) => !shouldBlackoutTileRuntime(mapTileAt(x, y, at.z), x, y, { terrainOf, viewCtx: view }) };
+}
+
+/** C_27A1_18F5's search for a witness: an awake NEUTRAL NPC on the thief's screen, in sight (C_1703_0153). */
+function theftWitnessed(thief: CellRuntime): boolean {
+  const witnesses = (state.npcStates || []).filter((npc) => npc.z === thief.z && u6OnThiefScreenRuntime(thief, npc)
+    && u6TheftWitnessRuntime({
+      id: npc.npc_id,
+      npcStatus: Number(state.npcBaseline.actorStats?.[npc.npc_id]?.npc_status) | 0,
+      asleep: npc.mode === NPC_MODE_SLEEP || ((Number(state.npcBaseline.actorStats?.[npc.npc_id]?.npc_status) | 0) & U6_NPC_STATUS.ASLEEP) !== 0
+    }));
+  if (!witnesses.length) return false;
+  const view = characterViewRuntime(thief);
+  return witnesses.some((npc) => view.seen(npc.x, npc.y));
+}
+
+/**
+ * The end of Get (C_27A1_18F5, `theft_runtime.ts`): taking what is not the
+ * party's on the surface costs karma, and marks it and its contents the
+ * taker's. Returns the lines and sound for the taker's client, or null.
+ */
+function takeMayBeTheft(taken: WorldObject, character: ServerCharacterRuntime) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const held = objectAndContents(taken);
+  const theft = u6TheftRuntime({
+    okToGet: u6IsOkToGetRuntime(held.map((obj) => Number(obj.status) | 0)),
+    z: progress.position.z,
+    witnessed: false
+  });
+  if (!theft) return null;
+  for (const obj of held) {
+    obj.status = (Number(obj.status) | U6_OBJ_STATUS_OWNED) & 0xff;
+    persistPatchedObject(state, obj);
+  }
+  const seen = u6TheftRuntime({ okToGet: false, z: 0, witnessed: theftWitnessed(progress.position) })!;
+  progress.karma = u6SubKarmaRuntime(progress.karma, seen.karma);
+  return { lines: seen.lines, sound: seen.sound };
 }
 
 /**
@@ -1277,8 +1353,8 @@ function usePowderKeg(target: WorldObject, character: ServerCharacterRuntime, on
  * takes 1 to 60 hit points: a character in the world, or an object whose
  * quantity byte is its hit points, which may break ("`%s broken!", printed by
  * the client from `broken`). NPCs are not hurt (no hit points on the server
- * yet); a broken mirror costs no karma (not ported), and a trap in a broken
- * container does not spring.
+ * yet); a broken mirror costs the firing character 10 karma and its client
+ * the sound of glass; a trap in a broken container does not spring.
  */
 /**
  * The latest explosions and cannon shots, for the clock to show players near
@@ -1320,7 +1396,7 @@ function useCannon(target: WorldObject, character: ServerCharacterRuntime, onMap
   const result = {
     ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: U6_CANNON_FIRE_TEXT,
     shot: { from: { x: place.x, y: place.y, z }, aim: { ...shot.aim, z }, to: { ...shot.to, z }, exploded: shot.exploded },
-    broken: null as { tile_id: number } | null, object_revision: (stateCheckpoint?.seq || 0) + 1
+    broken: null as { tile_id: number; glass: boolean } | null, object_revision: (stateCheckpoint?.seq || 0) + 1
   };
   noteWorldEffect({ kind: "shot", shot: result.shot }, character);
   const victim = characterAt(shot.hit.x, shot.hit.y);
@@ -1341,7 +1417,9 @@ function useCannon(target: WorldObject, character: ServerCharacterRuntime, onMap
   });
   if (loss.kind === "damaged") persistObjectAmountRuntime(state, top, loss.amount);
   if (loss.kind === "broken") {
-    result.broken = { tile_id: Number(top.tile_id) & 0xffff };
+    result.broken = { tile_id: Number(top.tile_id) & 0xffff, glass: loss.karma > 0 };
+    const progress = character.progress as AvatarProgressRuntime;
+    progress.karma = u6SubKarmaRuntime(progress.karma, loss.karma);
     if (loss.frame !== null) persistObjectFrameRuntime(state, top, loss.frame);
     else {
       deleteWorldObjectRuntime(state, top);
@@ -2054,7 +2132,7 @@ function reviveIfDead(c: ServerCharacterRuntime): boolean {
     if (use !== wanted) persistObjectCoordUseRuntime(state, obj, wanted);
   }
   refreshWorldObjectIndexes(state);
-  progress.stats = u6ReviveStatsRuntime(progress.stats);
+  progress.stats = u6ReviveStatsRuntime(progress.stats, progress.karma);
   progress.position = { ...U6_REVIVE_POSITION };
   terrainStruckSinceMinute.delete(id);
   for (const line of U6_REVIVE_LINES) pushAvatarConsoleLineRuntime(progress, line);
@@ -2157,9 +2235,29 @@ function characterConversationState(character: ServerCharacterRuntime, requestId
       characterId: String(character.character_id), requestId, npcId, pc, owner, type, quality, quantity,
       baseTile: loadBaseTileMapForWorldObjectsRuntime(RUNTIME_DIR)[type & 1023]
     }),
-    npcRuntime: { ...state.npcRuntime, talkFlags: progress.talk_flags, partySize: progress.party_members.length }
+    npcRuntime: { ...state.npcRuntime, talkFlags: progress.talk_flags, partySize: progress.party_members.length },
+    changeKarma: (kind: "add" | "sub", amount: number) => {
+      progress.karma = kind === "add" ? u6TalkAddKarmaRuntime(progress.karma, amount) : u6SubKarmaRuntime(progress.karma, amount);
+    },
+    talkVars: (npcId: number) => {
+      const clock = state.worldClock;
+      return {
+        A: u6GetDexRuntime(progress.stats), D: clock.date_d, E: progress.stats.exp, I: u6GetIntRuntime(progress.stats),
+        K: progress.karma, L: progress.speaks_gargish ? 1 : 0, M: clock.date_m, P: progress.stats.hp,
+        Q: progress.on_quest, S: u6GetStrRuntime(progress.stats), Y: clock.date_y,
+        W: state.npcPilotById.get(npcId)?.mode ?? (Number(state.npcBaseline.npcMode?.[npcId]) & 0xff)
+      };
+    },
+    keepTalkVars: (varInt: readonly number[]) => {
+      progress.on_quest = Number(varInt[TALK_VAR_Q]) & 0xff;
+      progress.speaks_gargish = (Number(varInt[TALK_VAR_L]) & 0xff) !== 0;
+    }
   };
 }
+
+/** VarInt['Q' - 0x37] and VarInt['L' - 0x37]. */
+const TALK_VAR_Q = "Q".charCodeAt(0) - 0x37;
+const TALK_VAR_L = "L".charCodeAt(0) - 0x37;
 
 function prunePresence(state: ServerState, nowMs = requestTimeMs()): void {
   state.presence = prunePresenceRowsRuntime(state.presence, {
@@ -2507,7 +2605,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         snapshot_hash: null
       },
       snapshot_base64: null,
-      progress: migrateLegacyAvatarRuntime(null, state.npcBaseline.talkFlags || [], state.npcBaseline.party.slice(0, state.npcBaseline.partySize), avatarBaselineStats(state.npcBaseline))
+      progress: migrateLegacyAvatarRuntime(null, state.npcBaseline.talkFlags || [], state.npcBaseline.party.slice(0, state.npcBaseline.partySize), avatarBaselineStats(state.npcBaseline), state.npcBaseline.karma)
     };
     state.characters.push(c);
     persistState(state);
@@ -3327,6 +3425,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (verb === "take" && (Number(responseTarget.type) & 0x3ff) === U6_OBJ_MOONSTONE) {
       state.worldClock.moonstones[Number(responseTarget.frame) & 7] = { x: 0, y: 0, z: 0 };
     }
+    const theft = verb === "take" ? takeMayBeTheft(responseTarget, character) : null;
+    // What the party drops or puts away is its own to take again (C_27A1_14DA's SetOkToGet).
+    if (verb === "drop" || verb === "put") {
+      for (const obj of objectAndContents(responseTarget)) {
+        obj.status = (Number(obj.status) | U6_OBJ_STATUS_OWNED) & 0xff;
+        persistPatchedObject(state, obj);
+      }
+    }
     commitInteraction({
       ok: true,
       verb,
@@ -3338,6 +3444,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       }),
       inventory_item: baselineTakeCreatesClone ? worldObjectTakeInventoryPayload(responseTarget, sourceTarget) : null,
       respawn,
+      theft,
       interaction_checkpoint: {
         seq: Number(state.worldInteractionLog?.seq || event.seq || 0) >>> 0,
         hash: String(state.worldInteractionLog?.checkpoint_hash || "")

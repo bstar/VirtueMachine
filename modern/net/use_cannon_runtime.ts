@@ -82,20 +82,24 @@ export function u6CannonShotRuntime(frame: number, x: number, y: number, world: 
   return { aim, to: centre, exploded: true, hit: blast.entered[0] };
 }
 
+/** What breaking a mirror costs (C_2337_12F5: SubKarma(10)). */
+export const U6_MIRROR_BREAK_KARMA = 10;
+
 /**
  * LooseHP (C_2337_12F5) on an object that is not an actor: one whose quantity
  * byte is its hit points (QuanType 0, quantity not 0) loses them, unless it is
  * a magically locked door (frames 12 and up) or a chest at frame 3. At no more
  * than the damage it breaks ("`%s broken!"): a mirror (OBJ_07B) turns to its
- * broken frame 2; anything else is deleted.
+ * broken frame 2, with the sound of glass (MUS_0065(15)) and SubKarma(10);
+ * anything else is deleted.
  */
 export function u6LooseObjectHpRuntime(input: { type: number; frame: number; amount: number; quanType: number; damage: number }):
-  { kind: "none" } | { kind: "damaged"; amount: number } | { kind: "broken"; frame: number | null } {
+  { kind: "none" } | { kind: "damaged"; amount: number } | { kind: "broken"; frame: number | null; karma: number } {
   const type = Number(input.type) & 0x3ff;
   const frame = Number(input.frame) | 0;
   const quantity = Number(input.amount) & 0xff;
   if (input.quanType !== 0 || quantity === 0 || input.damage < 0) return { kind: "none" };
   if ((type >= 0x129 && type <= 0x12c && frame >= 12) || (type === 0x062 && frame === 3)) return { kind: "none" };
   if (quantity > input.damage) return { kind: "damaged", amount: (Number(input.amount) & 0xff00) | (quantity - input.damage) };
-  return { kind: "broken", frame: type === 0x07b ? 2 : null };
+  return type === 0x07b ? { kind: "broken", frame: 2, karma: U6_MIRROR_BREAK_KARMA } : { kind: "broken", frame: null, karma: 0 };
 }

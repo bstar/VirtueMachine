@@ -5307,6 +5307,12 @@ async function netTakeWorldObject(
   const pickup = applyTakeProjectionToInventoryRuntime(state.sim, projection, obj);
   const diag = legacyGetPickedPresentationRuntime(item, tx, ty, tz, pickup.inventoryKey, pickup.count);
   applyDiagKind(diag);
+  // C_27A1_18F5: taking what is not the party's sounds MUS_0065(13), then "Stealing!!!" or "Stop Thief!!!".
+  const theft = out?.theft && typeof out.theft === "object" ? out.theft : null;
+  if (theft) {
+    playSfx(U6_SFX.FAILURE);
+    for (const line of Array.isArray(theft.lines) ? theft.lines : []) pushLedgerMessage(String(line));
+  }
   return out;
 }
 
@@ -5982,6 +5988,8 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
     // "Fire!", the shot, then what LooseHP broke.
     if (shot) await showCannonShot(shot);
     if (brokenName) pushLedgerMessage(`${brokenName.charAt(0).toUpperCase()}${brokenName.slice(1)} broken!`);
+    // A mirror breaks with the sound of glass (MUS_0065(15)).
+    if (brokenName && (out.broken as NetJsonBody).glass === true) playSfx(U6_SFX.BROKEN_GLASS);
     // A ladder took the user to another level (C_101C_089E): follow the server's place.
     // ...or the crystal ball hurt the user (LooseHP): follow the server's hit points.
     if ((out.position && typeof out.position === "object") || typeof out.hp === "number" || out.shot) await syncAuthoritativeAvatar();

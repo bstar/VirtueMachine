@@ -36,6 +36,12 @@ export type ConversationSessionMapRuntime = Record<string, ConversationSessionRu
 export type ConversationRuntimeState = {
   nextSessionId?: () => string;
   grantItem?: (npcId: number, pc: number, owner: number, type: number, quality: number, quantity: number) => void;
+  /** OP_ADDKARMA and OP_SUBKARMA, on the talking character's karma. */
+  changeKarma?: (kind: "add" | "sub", amount: number) => void;
+  /** The #-variables TALK_initTalk reads from the talking character and the NPC (seg_16E1). */
+  talkVars?: (npcId: number) => Readonly<Record<string, number>>;
+  /** Takes back the #-variables the character keeps between talks: Q (IsOnQuest) and L (D_2CA8). */
+  keepTalkVars?: (varInt: readonly number[]) => void;
   conversationArchives?: ConversationArchivesRuntime | null;
   conversationSessions?: ConversationSessionMapRuntime | null;
   introState?: { phase?: unknown } | null;
