@@ -2,123 +2,60 @@ import assert from "node:assert/strict";
 import { isBlockedAtRuntime } from "../sim/collision_runtime.ts";
 import type { ObjectFootprintTileRuntime } from "../sim/object_footprint_runtime.ts";
 
-type TestObject = {
-  door?: boolean;
-  open?: boolean;
-  renderable?: boolean;
-  solid?: boolean;
-  type: number;
-};
+type TestObject = { renderable?: boolean; type: number; tiles?: readonly ObjectFootprintTileRuntime[] };
 
+/** C_1E0F_000F for a walker: TERRAIN_FLAG_02 on the ground or on an object tile over the cell stops it. */
 function deps(overrides: {
   entities?: { id: number; x: number; y: number; z: number }[];
-  implicitSolid?: boolean;
   mapTile?: number;
   objectsAt?: (x: number, y: number, z: number) => readonly TestObject[];
-  terrainFlags?: number;
-  tileFlags?: number | ((tileId: number) => number);
-  tiles?: readonly ObjectFootprintTileRuntime[];
+  terrain?: (tileId: number) => number;
   tileFlags2?: (tileId: number) => number;
 } = {}) {
-  const tileFlags = overrides.tileFlags ?? 0;
   return {
     avatarEntityId: 1,
     entities: overrides.entities ?? [],
-    isDoorObject: (obj: TestObject) => obj.door === true,
-    isDoorOpen: (obj: TestObject) => obj.open === true,
-    isImplicitSolidObjectTile: () => overrides.implicitSolid === true,
-    isSolidEnvObject: (obj: TestObject) => obj.solid === true,
-    mapTileAt: () => overrides.mapTile ?? 0,
-    objectFootprintTiles: () => overrides.tiles ?? [{ x: 10, y: 20, tileId: 0x400 }],
+    mapTileAt: () => overrides.mapTile ?? 0x001,
+    objectFootprintTiles: (obj: TestObject) => obj.tiles ?? [{ x: 10, y: 20, tileId: 0x400 }],
     objectsAt: overrides.objectsAt ?? null,
-    terrainFlagsForTile: () => overrides.terrainFlags ?? 0,
-    tileFlagsForTile: typeof tileFlags === "function" ? tileFlags : () => tileFlags,
+    terrainFlagsForTile: overrides.terrain ?? (() => 0),
     tileFlags2ForTile: overrides.tileFlags2 ?? null
   };
 }
+const on = (objs: readonly TestObject[], ax = 10, ay = 20) => (x: number, y: number) => (x === ax && y === ay ? objs : []);
 
-assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ tileFlags: 0x04 })), true);
-assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ terrainFlags: 0x04 })), true);
-assert.equal(isBlockedAtRuntime(10, 20, 0, deps()), false);
-// C_1E0F_000F: TERRAIN_FLAG_02 (water is 0x13) stops walkers, unless a bridge tile (IsTileBr) covers the cell.
-assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ terrainFlags: 0x13 })), true, "water");
-const loweredBridge = { renderable: true, type: 0x10d };
-const bridgeFlags2 = (tileId: number) => (tileId >= 0x392 && tileId <= 0x397 ? 0x44 : 0x40);
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps()), false, "open ground");
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ terrain: () => 0x13 })), true, "water stops walkers");
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ terrain: () => 0x04 })), false, "TERRAIN_FLAG_04 stops only fliers");
+
+// Objects: only their tile's TERRAIN_FLAG_02 stops a walker; a bed or a fireplace does not.
+const wallTerrain = (tile: number) => (tile === 0x400 ? 0x02 : 0);
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ objectsAt: on([{ type: 0x129 }]), terrain: wallTerrain })), true, "a closed door's tile");
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ objectsAt: on([{ type: 0x0a3, tiles: [{ x: 10, y: 20, tileId: 0x2c1 }] }]), terrain: wallTerrain })), false, "a bed");
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ objectsAt: on([{ type: 0x129, renderable: false }]), terrain: wallTerrain })), false, "an object not shown is not there");
+// A double-width object anchored to the east covers the cell with its other tile.
 assert.equal(isBlockedAtRuntime(10, 20, 0, deps({
-  terrainFlags: 0x13, objectsAt: (x, y) => (x === 10 && y === 20 ? [loweredBridge] : []), tiles: [{ x: 10, y: 20, tileId: 0x393 }], tileFlags2: bridgeFlags2
+  objectsAt: on([{ type: 0x100, tiles: [{ x: 11, y: 20, tileId: 0x3ff }, { x: 10, y: 20, tileId: 0x400 }] }], 11, 20), terrain: wallTerrain
+})), true, "covered from beside");
+
+// IsTileBr: a lowered drawbridge or a cave mouth carries a walker over impassable ground.
+const bridge = (tile: number) => (tile === 0x393 ? 0x04 : tile === 0x394 ? 0x14 : 0);
+const water = (tile: number) => (tile === 0x001 ? 0x13 : tile === 0x400 ? 0x02 : 0);
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({
+  terrain: water, objectsAt: on([{ type: 0x10d, tiles: [{ x: 10, y: 20, tileId: 0x393 }] }]), tileFlags2: bridge
 })), false, "a lowered drawbridge over water");
 assert.equal(isBlockedAtRuntime(10, 20, 0, deps({
-  terrainFlags: 0x13, objectsAt: (x, y) => (x === 10 && y === 20 ? [loweredBridge] : []), tiles: [{ x: 10, y: 20, tileId: 0x399 }], tileFlags2: bridgeFlags2
+  terrain: water, objectsAt: on([{ type: 0x10d, tiles: [{ x: 10, y: 20, tileId: 0x399 }] }]), tileFlags2: bridge
 })), true, "a raised one is no bridge");
-
-assert.equal(
-  isBlockedAtRuntime(10, 20, 0, deps({
-    objectsAt: () => [{ renderable: true, solid: true, type: 0x100 }]
-  })),
-  true
-);
-
-assert.equal(
-  isBlockedAtRuntime(10, 20, 0, deps({
-    objectsAt: () => [{ solid: true, type: 0x100 }]
-  })),
-  true
-);
-
-assert.equal(
-  isBlockedAtRuntime(10, 20, 0, deps({
-    objectsAt: () => [{ renderable: false, solid: true, type: 0x100 }]
-  })),
-  false
-);
-
-assert.equal(
-  isBlockedAtRuntime(10, 20, 0, deps({
-    implicitSolid: true,
-    objectsAt: () => [{ renderable: true, type: 0x100 }]
-  })),
-  true
-);
-
-assert.equal(
-  isBlockedAtRuntime(10, 20, 0, deps({
-    objectsAt: () => [{ door: true, open: false, renderable: true, type: 0x12a }]
-  })),
-  true
-);
-
-assert.equal(
-  isBlockedAtRuntime(10, 20, 0, deps({
-    objectsAt: () => [{ door: true, open: true, renderable: true, type: 0x12a }],
-    tileFlags: 0
-  })),
-  false
-);
-
-assert.equal(
-  isBlockedAtRuntime(10, 20, 0, deps({
-    objectsAt: () => [{ door: true, open: true, renderable: true, type: 0x12a }],
-    tileFlags: 0x20
-  })),
-  true
-);
-
-assert.equal(
-  isBlockedAtRuntime(10, 20, 0, deps({
-    objectsAt: (x, y) => (x === 11 && y === 20 ? [{ renderable: true, solid: true, type: 0x100 }] : []),
-    tiles: [{ x: 10, y: 20, tileId: 0x3ff }]
-  })),
-  true
-);
-
 assert.equal(isBlockedAtRuntime(10, 20, 0, deps({
-  entities: [{ id: 2, x: 10, y: 20, z: 0 }]
-})), true);
+  terrain: water, objectsAt: on([{ type: 0x10d, tiles: [{ x: 10, y: 20, tileId: 0x393 }] }, { type: 0x129 }]), tileFlags2: bridge
+})), false, "a bridge ends the search: what lies under it does not count");
 assert.equal(isBlockedAtRuntime(10, 20, 0, deps({
-  entities: [{ id: 1, x: 10, y: 20, z: 0 }]
-})), false);
-assert.equal(isBlockedAtRuntime(10, 20, 0, deps({
-  entities: [{ id: 2, x: 10, y: 20, z: 1 }]
-})), false);
+  terrain: water, objectsAt: on([{ type: 0x10d, tiles: [{ x: 10, y: 20, tileId: 0x394 }] }, { type: 0x129 }]), tileFlags2: bridge
+})), true, "unless it is IsTileIg");
+
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ entities: [{ id: 2, x: 10, y: 20, z: 0 }] })), true, "another creature");
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ entities: [{ id: 1, x: 10, y: 20, z: 0 }] })), false, "the avatar itself");
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ entities: [{ id: 2, x: 10, y: 20, z: 1 }] })), false, "on another level");
 
 console.log("collision_runtime_test: ok");

@@ -199,17 +199,13 @@ function bridgeCoversCell(state: WorldObjectRuntimeState, tx: number, ty: number
 export function canAvatarStepInto(state: WorldObjectRuntimeState, step: NpcStepTarget): boolean {
   if (!state.worldObjects || !state.mapRuntime) return true;
   const objects = state.worldObjects;
+  const topFirst = (a: WorldObject, b: WorldObject) => (Number(b.legacy_order) | 0) - (Number(a.legacy_order) | 0);
   return !isBlockedAtRuntime(Number(step.to_x), Number(step.to_y), Number(step.to_z), {
     avatarEntityId: 1,
     mapTileAt: (x, y, z) => state.mapRuntime?.tileAt(x, y, z) || 0,
-    tileFlagsForTile: tile => objects.tileFlags?.[tile & 0x7ff] || 0,
     terrainFlagsForTile: tile => objects.terrainType?.[tile & 0x7ff] || 0,
     tileFlags2ForTile: tile => objects.tileFlags2?.[tile & 0x7ff] || 0,
-    objectsAt: (x, y, z) => activeObjectsAnchoredAt(state, x, y, z).map(obj => ({ ...obj, type: Number(obj.type) })),
-    isDoorObject: obj => isCloseableDoorType(obj.type),
-    isDoorOpen: obj => isDoorFrameOpen(obj.type, obj.frame),
-    isSolidEnvObject,
-    isImplicitSolidObjectTile: (type, tile) => isImplicitSolidObjectTile({ type }, tile, objects.tileFlags),
+    objectsAt: (x, y, z) => activeObjectsAnchoredAt(state, x, y, z).slice().sort(topFirst).map(obj => ({ ...obj, type: Number(obj.type) })),
     objectFootprintTiles: obj => objectFootprintCells(obj, objects.tileFlags).map(cell => ({ x: cell.x, y: cell.y, tileId: cell.tile_id }))
   });
 }

@@ -1,4 +1,4 @@
-import { OBJ_COORD_USE_EQUIP, OBJ_COORD_USE_INVEN, OBJ_COORD_USE_MASK, coordUseOfStatus, u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
+import { OBJ_COORD_USE_EQUIP, OBJ_COORD_USE_INVEN, OBJ_COORD_USE_LOCXYZ, OBJ_COORD_USE_MASK, coordUseOfStatus, u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
 import { normalizeWorldObjectHolderKindRuntime } from "../common/world_object_contract.ts";
 import { activeObjectsAnchoredAt } from "./world_object_collision.ts";
 import {
@@ -905,18 +905,22 @@ export function containerHasTrapRuntime(state: WorldObjectStateContainer, contai
 export function spillContainerContentsRuntime(state: WorldObjectStateContainer, container: WorldObject): WorldObject[] {
   const spilled = containedObjectsInFindInvOrderRuntime(state, container)
     .filter((obj) => !SEARCH_HIDDEN_OBJECT_TYPES.has(Number(obj.type) & 0x3ff));
-  for (const obj of spilled) {
-    obj.x = Number(container.x) | 0;
-    obj.y = Number(container.y) | 0;
-    obj.z = Number(container.z) | 0;
-    obj.status = Number(obj.status) & ~0x18 & 0xff;
-    obj.coord_use = 0;
-    obj.holder_kind = "none";
-    obj.holder_id = "";
-    obj.holder_key = "";
-    persistPatchedObject(state, obj);
-  }
+  const at = { x: Number(container.x) | 0, y: Number(container.y) | 0, z: Number(container.z) | 0 };
+  for (const obj of spilled) moveObjectToMapRuntime(state, obj, at);
   return spilled;
+}
+
+/** MoveObj(obj, x, y, z): the object lies on the map there, wherever it was, and stays so across restarts. */
+export function moveObjectToMapRuntime(state: WorldObjectStateContainer, obj: WorldObject, at: { x: number; y: number; z: number }): void {
+  obj.x = at.x & 0x3ff;
+  obj.y = at.y & 0x3ff;
+  obj.z = at.z & 0x0f;
+  obj.status = Number(obj.status) & ~OBJ_COORD_USE_MASK & 0xff;
+  obj.coord_use = OBJ_COORD_USE_LOCXYZ;
+  obj.holder_kind = "none";
+  obj.holder_id = "";
+  obj.holder_key = "";
+  persistPatchedObject(state, obj);
 }
 
 /** Every object nested inside `container` at any depth: the Link-chain walk of Encumbrance (C_155D_0707). */

@@ -75,6 +75,12 @@ const {
   isU6RuneTypeRuntime, u6RuneUseRuntime, U6_GARGOYLE_EGG_CONTENTS, U6_GARGOYLE_EGG_RANGE, U6_MANTRA_MAX_CHARS,
   U6_OBJ_EGG, U6_OBJ_FORCE_FIELD, U6_OBJ_MOONSTONE
 }: typeof import("./use_rune_runtime.ts") = require("./use_rune_runtime.ts");
+const { u6MoonsRuntime }: typeof import("../common/u6_moons.ts") = require("../common/u6_moons.ts");
+const {
+  isU6MoonstoneBuriedRuntime, isU6MoonstoneBurialTileRuntime, u6MoongatesOpenRuntime, u6MoonstonesFromObjlistRuntime,
+  U6_MOONGATE_FRAME, U6_OBJ_MOONGATE, U6_OBJ_RED_MOONGATE
+}: typeof import("./moongate_runtime.ts") = require("./moongate_runtime.ts");
+const { u6LevelChangeRuntime, u6StepTriggerRuntime, U6_OBJ_LADDER }: typeof import("./step_trigger_runtime.ts") = require("./step_trigger_runtime.ts");
 const { u6DropHowManyCountRuntime, u6SplitStackAmountsRuntime }: typeof import("../common/u6_drop_quantity.ts") = require("../common/u6_drop_quantity.ts");
 const { u6QuanTypeRuntime }: typeof import("../common/u6_object_constants.ts") = require("../common/u6_object_constants.ts");
 const {
@@ -144,6 +150,7 @@ const {
   spawnMapObjectRuntime,
   lookSearchWorldObjectRuntime,
   spillContainerContentsRuntime,
+  moveObjectToMapRuntime,
   worldObjectMeta: buildWorldObjectMeta
 }: typeof import("./world_object_state_runtime.ts") = require("./world_object_state_runtime.ts");
 const {
@@ -256,13 +263,21 @@ const OBJECT_BASELINE_DIR = process.env.VM_NET_OBJECT_BASELINE_DIR || path.join(
 const MAX_BODY = 1024 * 1024;
 
 /** WindDir from the saved game's OBJLIST: the wind a new world starts with. */
-function savedGameWindDir(): number {
+/** The saved game's OBJLIST, whose D_2C4A block holds the wind and the moonstones. */
+function savedGameObjlist(): Buffer | null {
   try {
     const name = fs.readdirSync(OBJECT_BASELINE_DIR).find((entry: string) => /^objlist$/i.test(entry));
-    return u6WindFromObjlistRuntime(name ? fs.readFileSync(path.join(OBJECT_BASELINE_DIR, name)) : null);
+    return name ? fs.readFileSync(path.join(OBJECT_BASELINE_DIR, name)) : null;
   } catch {
-    return u6WindFromObjlistRuntime(null);
+    return null;
   }
+}
+/** A new world clock: the saved game's wind and moonstones. */
+function savedGameClock(nowMs: number, raw?: unknown): WorldClockRuntime {
+  const objlist = savedGameObjlist();
+  const wind = u6WindFromObjlistRuntime(objlist);
+  const moonstones = u6MoonstonesFromObjlistRuntime(objlist);
+  return raw === undefined ? defaultWorldClockRuntime(nowMs, wind, moonstones) : normalizeWorldClockRuntime(raw, nowMs, wind, moonstones);
 }
 const SERVER_TICK_MS = Math.max(50, Number.parseInt(process.env.VM_NET_TICK_MS || "100", 10) || 100);
 // Ultima VI Online documents this schedule cadence as one in-game day per real hour.
@@ -538,7 +553,7 @@ function advanceWorldClockMinute(clock: Parameters<typeof advanceWorldClockMinut
 function updateAuthoritativeClock(state: ServerState): { clock: WorldClockRuntime; advanced: boolean } {
   const nowMs = requestTimeMs();
   if (!state.worldClock) {
-    state.worldClock = defaultWorldClockRuntime(Date.now(), savedGameWindDir());
+    state.worldClock = savedGameClock(Date.now());
   }
   const clock = state.worldClock;
   let deltaMs = nowMs - Number(clock.last_advanced_at_ms || 0);
@@ -555,7 +570,9 @@ function updateAuthoritativeClock(state: ServerState): { clock: WorldClockRuntim
   for (let i = 0; i < steps; i += 1) {
     clock.tick = (clock.tick + 1) >>> 0;
     if ((clock.tick % SERVER_TICKS_PER_MINUTE) === 0) {
+      const hour = clock.time_h;
       advanceWorldClockMinute(clock);
+      if (clock.time_h !== hour) syncMoongates();
       // C_0A33_1355 runs C_0A33_12F6(0) as time passes.
       clock.wind_dir = u6WindStepRuntime(clock.wind_dir, clockOsiRand);
       runStatusMinute();
@@ -585,7 +602,7 @@ function loadState(): ServerState {
     characters: readStateRecord(FILES.characters, [], normalizeServerCharactersRuntime),
     worldSnapshot: readStateRecord(FILES.worldSnapshot, defaultWorldSnapshot(), (raw: unknown) => normalizeWorldSnapshotRuntime(raw, nowIso())),
     presence: readStateRecord(FILES.presence, [], normalizePresenceRowsRuntime),
-    worldClock: readStateRecord(FILES.worldClock, defaultWorldClockRuntime(Date.now(), savedGameWindDir()), (raw: unknown) => normalizeWorldClockRuntime(raw, Date.now(), savedGameWindDir())),
+    worldClock: readStateRecord(FILES.worldClock, savedGameClock(Date.now()), (raw: unknown) => savedGameClock(Date.now(), raw)),
     npcBaseline,
     scheduleRuntime,
     npcRuntimePersist: readStateRecord(FILES.npcRuntime, defaultNpcRuntimeStateRuntime(npcBaseline), (raw: unknown) => normalizeNpcRuntimeStateRuntime(raw, npcBaseline)),
@@ -672,6 +689,11 @@ function requireCharacter(user: ServerUserRuntime, requested: unknown, res: Serv
   return character;
 }
 
+/** GetQual: the high byte of an object's Amount. */
+function qualityOf(obj: WorldObject): number {
+  return (Number(obj.amount) >> 8) & 0xff;
+}
+
 type CellRuntime = { x: number; y: number; z: number };
 
 /**
@@ -752,12 +774,11 @@ function lookAtWorldObject(target: WorldObject, onMap: boolean, actor: CellRunti
     + u6EncumbranceRuntime(containedObjectsDeepRuntime(state, target), typeWeights);
   const anchor = onMap ? nearestFootprintCell(target, actor) : actor;
   const withinReach = Math.abs(anchor.x - actor.x) <= 1 && Math.abs(anchor.y - actor.y) <= 1;
-  const quality = (obj: WorldObject) => (Number(obj.amount) >> 8) & 0xff;
   let readable: number[] | null = null;
   if (u6LookCanReadRuntime(target.type, { carried: !onMap, withinReach })) {
     // Carried, the object's own text; on the map, the text of every object on the cell.
     const sources = onMap ? activeObjectsAnchoredAt(state, target.x, target.y, target.z) : [target];
-    readable = sources.map(quality).filter((q: number) => q !== 0);
+    readable = sources.map(qualityOf).filter((q: number) => q !== 0);
   }
   // The original searches only when nothing was read, and only within reach.
   const search = onMap && withinReach && !readable?.length ? lookSearchWorldObjectRuntime(state, target) : null;
@@ -796,8 +817,8 @@ function useKeyOnWorldObject(tool: WorldObject, target: WorldObject, progress: A
   }
   const targetOnMap = onMap(target);
   const decision = applyCanonicalWorldUseKey({
-    toolType: Number(tool.type), toolQuality: (Number(tool.amount) >> 8) & 0xff,
-    type, frame: Number(target.frame), quality: (Number(target.amount) >> 8) & 0xff, onMap: targetOnMap,
+    toolType: Number(tool.type), toolQuality: qualityOf(tool),
+    type, frame: Number(target.frame), quality: qualityOf(target), onMap: targetOnMap,
     dex: u6GetDexRuntime(progress.stats), roll: osiRand(1, 30),
     actor, anchor: targetOnMap ? nearestFootprintCell(target, actor) : actor
   });
@@ -846,7 +867,7 @@ function useHouseholdObject(target: WorldObject, character: ServerCharacterRunti
     : u6ObjectWeightRuntime(obj, typeWeights) + u6EncumbranceRuntime(containedObjectsDeepRuntime(state, obj), typeWeights)), 0);
   const plan = u6HouseholdUseRuntime({
     type: Number(target.type), target,
-    findInvType: (type) => inventory.find((obj) => (Number(obj.type) & 0x3ff) === type && ((Number(obj.amount) >> 8) & 0xff) === 0) ?? null,
+    findInvType: (type) => inventory.find((obj) => (Number(obj.type) & 0x3ff) === type && qualityOf(obj) === 0) ?? null,
     strength: progress.stats.str, carriedWeight,
     fishing: {
       wetAt: (dx, dy) => ((state.worldObjects.terrainType?.[(state.mapRuntime?.tileAt(actor.x + dx, actor.y + dy, actor.z) || 0) & 0x7ff] ?? 0) & 0x01) !== 0,
@@ -924,16 +945,9 @@ function useHouseholdObject(target: WorldObject, character: ServerCharacterRunti
 function useRune(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, mantra: string | undefined) {
   const actor = (character.progress as AvatarProgressRuntime).position;
   const revision = () => (stateCheckpoint?.seq || 0) + 1;
-  const idle = {
-    target: { ...target }, search: false, found: [], trap: null, consumed: false, used_up: false,
-    inventory_changed: false, added: [] as WorldObject[], removed: [] as WorldObject[], changed: false
-  };
-  if (onMap) {
-    const anchor = nearestFootprintCell(target, actor);
-    if (anchor.z !== actor.z || Math.abs(anchor.x - actor.x) > 1 || Math.abs(anchor.y - actor.y) > 1) {
-      return { ...idle, ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", object_revision: revision() };
-    }
-  }
+  const idle = idleUseResult(target);
+  const refused = useOutOfRange(target, actor, onMap);
+  if (refused) return refused;
   const plan = u6RuneUseRuntime({
     type: Number(target.type), mantra,
     moonstoneFrameAt: (dx, dy) => {
@@ -966,6 +980,67 @@ function useRune(target: WorldObject, character: ServerCharacterRuntime, onMap: 
   return {
     ...idle, ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text, shrine: plan.shrines.length > 0,
     removed, changed: removed.length > 0, object_revision: revision()
+  };
+}
+
+/** The fields of a Use result that a handler leaves alone. */
+function idleUseResult(target: WorldObject) {
+  return {
+    target: { ...target }, search: false, found: [], trap: null, consumed: false, used_up: false,
+    inventory_changed: false, added: [] as WorldObject[], removed: [] as WorldObject[], changed: false
+  };
+}
+
+/** "Out of range!" for an object on the map more than a step from the user, or null. */
+function useOutOfRange(target: WorldObject, actor: CellRuntime, onMap: boolean) {
+  if (!onMap) return null;
+  const anchor = nearestFootprintCell(target, actor);
+  if (anchor.z === actor.z && Math.abs(anchor.x - actor.x) <= 1 && Math.abs(anchor.y - actor.y) <= 1) return null;
+  return {
+    ...idleUseResult(target), ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!",
+    object_revision: (stateCheckpoint?.seq || 0) + 1
+  };
+}
+
+/**
+ * A ladder (C_101C_089E): the user climbs to the level above (frame 1, and
+ * always from the Gargoyle lands) or below, coming out at the ladder's place
+ * there. The original refuses outside party mode; a player always climbs.
+ */
+function useLadder(target: WorldObject, character: ServerCharacterRuntime) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const refused = useOutOfRange(target, progress.position, true);
+  if (refused) return refused;
+  progress.position = u6LevelChangeRuntime({
+    x: Number(target.x) | 0, y: Number(target.y) | 0, z: progress.position.z,
+    upLadder: (Number(target.frame) & 0x3f) === 1, quality: qualityOf(target)
+  });
+  return {
+    ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: "",
+    position: { ...progress.position }, changed: true, object_revision: (stateCheckpoint?.seq || 0) + 1
+  };
+}
+
+/**
+ * A moonstone (C_27A1_3425): on open ground it is buried where the user
+ * stands, "buried.", and its moongate will rise there (D_2C74); elsewhere
+ * "Cannot be buried here!". Either follows the name directly.
+ */
+function useMoonstone(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const refused = useOutOfRange(target, actor, onMap);
+  if (refused) return refused;
+  const result = { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_directly: true };
+  if (!isU6MoonstoneBurialTileRuntime(state.mapRuntime.tileAt(actor.x, actor.y, actor.z))) {
+    return { ...result, message_text: "Cannot be buried here!", object_revision: (stateCheckpoint?.seq || 0) + 1 };
+  }
+  state.worldClock.moonstones[Number(target.frame) & 7] = { x: actor.x, y: actor.y, z: actor.z };
+  moveObjectToMapRuntime(state, target, actor);
+  state.worldObjects.active.sort(compareLegacyWorldObjectOrder);
+  refreshWorldObjectIndexes(state);
+  return {
+    ...result, message_text: "buried.", target: { ...target }, inventory_changed: !onMap, moved: [{ ...target }], changed: true,
+    object_revision: (stateCheckpoint?.seq || 0) + 1
   };
 }
 
@@ -1187,7 +1262,7 @@ function unreadyHeldObject(target: WorldObject, character: ServerCharacterRuntim
     type: Number(target.type), frame: Number(target.frame),
     // FindInvType(actor, OBJ_05A, 0): a quality-0 torch held directly, this one included.
     torchInInventory: state.worldObjects.active.some((obj) => heldByCharacter(obj, characterId)
-      && (Number(obj.type) & 0x3ff) === U6_OBJ_TORCH && ((Number(obj.amount) >> 8) & 0xff) === 0)
+      && (Number(obj.type) & 0x3ff) === U6_OBJ_TORCH && qualityOf(obj) === 0)
   });
   const revision = (stateCheckpoint?.seq || 0) + 1;
   switch (plan.kind) {
@@ -1215,10 +1290,6 @@ function unreadyHeldObject(target: WorldObject, character: ServerCharacterRuntim
   };
 }
 
-/**
- * The landing cell of a drop as C_27A1_14DA reads it: FindLoc's first object
- * (the one on top) and C_27A1_1330's surface test, going down from the top.
- */
 /** FindLoc(x, y, z) .. NextLoc(): the objects lying on a cell, top first. */
 function findLocObjects(x: number, y: number, z: number): WorldObject[] {
   return activeObjectsAnchoredAt(state, x, y, z)
@@ -1230,6 +1301,82 @@ function findLocObjects(x: number, y: number, z: number): WorldObject[] {
 /** __SearchTypeAt (C_27A1_3E21): the first object of a type on a cell. */
 function searchTypeAt(x: number, y: number, z: number, type: number): WorldObject | null {
   return findLocObjects(x, y, z).find((obj) => (Number(obj.type) & 0x3ff) === type) ?? null;
+}
+
+/**
+ * FindLoc(x, y, z) .. NextLoc() with the objects that reach over the cell
+ * from the right or below (D_0658 nonzero): a double-width tile anchored at
+ * x + 1, a double-height one at y + 1, a double one at both. Top first within
+ * each row, the cell's row before the one below.
+ */
+function findLocCoveringObjects(x: number, y: number, z: number): Array<{ obj: WorldObject; anchored: boolean }> {
+  const flags = state.worldObjects.tileFlags;
+  const reaches = (obj: WorldObject, bits: number) => ((flags?.[Number(obj.tile_id) & 0x7ff] ?? 0) & bits) === bits;
+  const row = (y0: number, wanted: Array<{ dx: number; bits: number }>) => wanted
+    .flatMap(({ dx, bits }) => activeObjectsAnchoredAt(state, x + dx, y0, z)
+      .filter((obj: WorldObject) => coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && (bits === 0 || reaches(obj, bits)))
+      .map((obj: WorldObject) => ({ obj, anchored: bits === 0 })))
+    .sort((a, b) => compareLegacyWorldObjectOrder(b.obj, a.obj));
+  return [...row(y, [{ dx: 0, bits: 0 }, { dx: 1, bits: 0x80 }]), ...row(y + 1, [{ dx: 0, bits: 0x40 }, { dx: 1, bits: 0xc0 }])];
+}
+
+/**
+ * C_0A33_121A for the whole world rather than the party's area: as an hour
+ * begins, a blue moongate stands on each buried moonstone's place while a
+ * moon is up, and the gates go when both moons are down. A gate whose
+ * moonstone has been dug up goes too, as the original's does once its area
+ * is left. The original would also raise one at 0, 0, 0 for a stone not
+ * buried, when the party's area reaches that corner of the sea; none is.
+ */
+function syncMoongates(): void {
+  const clock = state.worldClock;
+  const open = u6MoongatesOpenRuntime(u6MoonsRuntime(clock.date_d, clock.time_h));
+  const places = open ? clock.moonstones.filter(isU6MoonstoneBuriedRuntime) : [];
+  const ours = (obj: WorldObject) => String(obj.object_key).startsWith("moongate:");
+  let changed = false;
+  for (const gate of state.worldObjects.active.filter((obj: WorldObject) => ours(obj) && (Number(obj.type) & 0x3ff) === U6_OBJ_MOONGATE)) {
+    if (places.some((p) => p.x === Number(gate.x) && p.y === Number(gate.y) && p.z === Number(gate.z))) continue;
+    deleteWorldObjectRuntime(state, gate);
+    changed = true;
+  }
+  if (changed) refreshWorldObjectIndexes(state);
+  for (const p of places) {
+    if (searchTypeAt(p.x, p.y, p.z, U6_OBJ_MOONGATE)) continue;
+    spawnMapObjectRuntime(state, {
+      type: U6_OBJ_MOONGATE, frame: U6_MOONGATE_FRAME, x: p.x, y: p.y, z: p.z,
+      objectKey: `moongate:${p.x}:${p.y}:${p.z}`, baseTiles: worldBaseTiles()
+    });
+    refreshWorldObjectIndexes(state);
+    changed = true;
+  }
+}
+
+/**
+ * C_1E0F_184D after a step (`step_trigger_runtime.ts`): a moongate takes the
+ * character away (PartyTeleport, which also closes a red gate it stood in),
+ * an entrance or hole takes it a level down or up (C_101C_089E).
+ */
+function stepTrigger(character: ServerCharacterRuntime): boolean {
+  const progress = character.progress as AvatarProgressRuntime;
+  const at = { ...progress.position };
+  const clock = state.worldClock;
+  const trigger = u6StepTriggerRuntime({
+    at,
+    objects: findLocCoveringObjects(at.x, at.y, at.z).map(({ obj, anchored }) => ({
+      type: Number(obj.type), frame: Number(obj.frame), quality: qualityOf(obj), x: Number(obj.x), y: Number(obj.y), anchored
+    })),
+    hour: clock.time_h, minute: clock.time_m, moons: u6MoonsRuntime(clock.date_d, clock.time_h), moonstones: clock.moonstones
+  });
+  if (!trigger) return false;
+  if (trigger.kind === "gate") {
+    const red = searchTypeAt(at.x, at.y, at.z, U6_OBJ_RED_MOONGATE);
+    if (red) {
+      deleteWorldObjectRuntime(state, red);
+      refreshWorldObjectIndexes(state);
+    }
+  }
+  progress.position = { ...trigger.to };
+  return true;
 }
 
 function dropCellAt(x: number, y: number, z: number): { top: WorldObject | null; surface: boolean } {
@@ -1292,11 +1439,11 @@ function useLeverObject(
   revision: () => number
 ) {
   const z = Number(target.z) | 0;
-  const quality = (Number(target.amount) >> 8) & 0xff;
+  const quality = qualityOf(target);
   // SearchArea(0, 0, 0x3ff, 0x3ff) walks every object on the level in Link order.
   const markers = state.worldObjects.active
     .filter((obj) => (Number(obj.type) & 0x3ff) === U6_OBJ_MECHANISM_MARKER && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ
-      && (Number(obj.z) | 0) === z && ((Number(obj.amount) >> 8) & 0xff) === quality)
+      && (Number(obj.z) | 0) === z && qualityOf(obj) === quality)
     .sort(compareLegacyWorldObjectOrder)
     .map((obj) => ({ x: Number(obj.x) | 0, y: Number(obj.y) | 0, frame: Number(obj.frame) | 0 }));
   const plan = u6LeverUseRuntime<WorldObject>({
@@ -1340,11 +1487,11 @@ function useCrankObject(
   const z = Number(target.z) | 0;
   const cx = Number(target.x) | 0;
   const cy = Number(target.y) | 0;
-  const quality = (Number(target.amount) >> 8) & 0xff;
+  const quality = qualityOf(target);
   const isBridge = (obj: WorldObject) => (Number(obj.type) & 0x3ff) === U6_OBJ_DRAWBRIDGE;
   const found = state.worldObjects.active
     .filter((obj) => isBridge(obj) && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && (Number(obj.z) | 0) === z
-      && ((Number(obj.amount) >> 8) & 0xff) === quality
+      && qualityOf(obj) === quality
       && Math.max(Math.abs((Number(obj.x) | 0) - cx), Math.abs((Number(obj.y) | 0) - cy)) <= CRANK_REACH)
     .sort((a, b) => ((Number(a.y) | 0) - (Number(b.y) | 0)) || ((Number(a.x) | 0) - (Number(b.x) | 0)))[0];
   const result = { ...idle, target: { ...target }, message: WORLD_USE_MESSAGE.TEXT, object_revision: revision() };
@@ -1512,7 +1659,7 @@ function springWorldTrap(target: WorldObject, character: ServerCharacterRuntime,
     })
   });
   const trapObject = containedObjectsInFindInvOrderRuntime(state, target)
-    .find((obj) => (Number(obj.type) & 0x3ff) === 0x151 && ((Number(obj.amount) >> 8) & 0xff) === 0x16);
+    .find((obj) => (Number(obj.type) & 0x3ff) === 0x151 && qualityOf(obj) === 0x16);
   if (trapObject) deleteWorldObjectRuntime(state, trapObject);
   return {
     kind: sprung.kind,
@@ -1615,6 +1762,7 @@ function runCriticalItemMaintenance(state: Pick<ServerState, "criticalPolicy">, 
 }
 
 const state = loadState();
+syncMoongates();
 prunePresence(state);
 persistState(state);
 
@@ -2020,6 +2168,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       if (payload.changed) persistState(state);
       sendJson(res, 200, payload); return;
     }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_MOONSTONE || (onMap && (Number(target.type) & 0x3ff) === U6_OBJ_LADDER)) {
+      const payload = (Number(target.type) & 0x3ff) === U6_OBJ_MOONSTONE ? useMoonstone(target, character, onMap) : useLadder(target, character);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
     if (isU6DigToolTypeRuntime(target.type)) {
       const dir = Number(body.direction);
       const payload = useDigTool(target, character, onMap, body.direction === undefined ? undefined : Number.isInteger(dir) && dir >= 0 && dir <= 7 ? dir : null);
@@ -2139,6 +2293,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         progress.stats = terrain.stats;
         for (const line of terrain.lines) pushAvatarConsoleLineRuntime(progress, line);
       }
+      stepTrigger(character);
     }
     updateAuthoritativeClock(state);
     persistState(state);
@@ -2610,6 +2765,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
 
     state.worldObjects.active.sort(compareLegacyWorldObjectOrder);
     refreshWorldObjectIndexes(state);
+    // C_27A1_18F5: a moonstone taken up is no longer buried (D_2C74).
+    if (verb === "take" && (Number(responseTarget.type) & 0x3ff) === U6_OBJ_MOONSTONE) {
+      state.worldClock.moonstones[Number(responseTarget.frame) & 7] = { x: 0, y: 0, z: 0 };
+    }
     commitInteraction({
       ok: true,
       verb,

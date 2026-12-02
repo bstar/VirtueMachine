@@ -431,14 +431,10 @@ import {
   sleepFrameOffsetForBedAtCellRuntime,
   type FurniturePoseObjectRuntime
 } from "./sim/furniture_pose_runtime.ts";
-import {
-  isImplicitSolidObjectTileRuntime,
-  objectFootprintTilesRuntime
-} from "./sim/object_footprint_runtime.ts";
+import { objectFootprintTilesRuntime } from "./sim/object_footprint_runtime.ts";
 import { isBlockedAtRuntime } from "./sim/collision_runtime.ts";
 import {
   clearLocalDoorOverrideRuntime,
-  isDoorFrameOpenRuntime,
   resolveDoorTileIdRuntime,
   resolvedDoorFrameRuntime,
   toggleDoorAtCellRuntime
@@ -453,9 +449,7 @@ import {
 import {
   isBedObjectRuntime,
   isChairObjectRuntime,
-  isCloseableDoorObjectRuntime,
-  isLikelyPickupObjectTypeRuntime,
-  isSolidEnvObjectRuntime
+  isLikelyPickupObjectTypeRuntime
 } from "./sim/object_types_runtime.ts";
 import {
   legacyDropAsyncFailurePresentationRuntime,
@@ -539,6 +533,7 @@ import {
 import { u6DateLineRuntime } from "../common/u6_date_line.ts";
 import { U6_DIRECTION_NAMES, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
 import { u6CarriesLitTorchRuntime, u6InventoryClickReadiesRuntime, u6ReadyLedgerLinesRuntime, u6UnreadyPlanRuntime } from "../common/u6_equipment.ts";
+import { isU6MoonUpRuntime, u6MoonsRuntime } from "../common/u6_moons.ts";
 import { U6_HOW_MANY_MAX_CHARS, U6_HOW_MANY_TEXT, u6DropHowManyCountRuntime, u6HowManyAnswerRuntime } from "../common/u6_drop_quantity.ts";
 import { WISH_PROMPT_TEXT, consoleLineKeyRuntime, isSilentConsoleKeyRuntime, wishPromptKeyRuntime, type WishPromptRuntime } from "./ui/wish_prompt_runtime.ts";
 import {
@@ -1326,12 +1321,6 @@ const LEGACY_UI_TILE = Object.freeze({
 });
 /* C_2FC1_19C5: sun/moons Y arc used by top strip "vista". */
 const LEGACY_VISTA_ARC_Y = Object.freeze([10, 7, 5, 3, 2, 1, 0, 0, 0, 1, 2, 3, 5, 7, 10]);
-/* seg_0A33:D_036A moon phase pairs by day-of-month (1..28). */
-const LEGACY_MOON_PHASE_BY_DAY = Object.freeze([
-  [0, 0], [7, 0], [7, 7], [6, 6], [6, 5], [5, 4], [5, 3], [4, 2], [3, 1], [3, 0],
-  [2, 0], [2, 7], [1, 6], [1, 5], [0, 4], [7, 3], [7, 2], [6, 1], [6, 0], [5, 0],
-  [5, 7], [4, 6], [3, 5], [3, 4], [2, 3], [2, 2], [1, 1], [1, 0]
-]);
 const LEGACY_POSTURE_ICONS = Object.freeze([0x183, 0x180, 0x181, 0x184, 0x187]);
 const LEGACY_HUD_TEXT_COLOR = "#8b3f24";
 const LEGACY_AVATAR_PORTRAIT_INDEX = 0;
@@ -2549,17 +2538,10 @@ function renderLegacyHudStubOnBackdrop(): void {
       if (!isEclipse && renderState.objectLayer?.baseTiles) {
         const moonBase = Number(renderState.objectLayer.baseTiles[0x49]) | 0;
         if (moonBase > 0) {
-          const phasePair = LEGACY_MOON_PHASE_BY_DAY[(dateD - 1) % LEGACY_MOON_PHASE_BY_DAY.length];
-          const phase1 = phasePair[0] | 0;
-          const phase2 = phasePair[1] | 0;
-          const pos1 = ((phase1 * 3 + 18 - (hour | 0)) % 24 + 24) % 24;
-          const pos2 = ((phase2 * 3 + 20 - (hour | 0)) % 24 + 24) % 24;
-          if (pos1 >= 0 && pos1 <= 14) {
-            drawTilePx(moonBase + phase1, pos1 << 3, LEGACY_VISTA_ARC_Y[pos1]);
-          }
-          if (pos2 >= 0 && pos2 <= 14) {
-            drawTilePx(moonBase + phase2, pos2 << 3, LEGACY_VISTA_ARC_Y[pos2]);
-          }
+          const moons = u6MoonsRuntime(dateD, hour | 0);
+          moons.places.forEach((place, i) => {
+            if (isU6MoonUpRuntime(place)) drawTilePx(moonBase + moons.phases[i], place << 3, LEGACY_VISTA_ARC_Y[place]);
+          });
         }
       }
     } else {
@@ -5649,20 +5631,13 @@ function isBlockedAt(sim: AppSimState, wx: number, wy: number, wz: number): bool
   return isBlockedAtRuntime<U6ObjectEntryRuntime>(wx, wy, wz, {
     avatarEntityId: AVATAR_ENTITY_ID,
     entities: interactionState.entityLayer?.entries ?? null,
-    isDoorObject: isCloseableDoorObjectRuntime,
-    isDoorOpen: (o) => isDoorFrameOpenRuntime(
-      o?.type,
-      resolvedDoorFrameRuntime(sim, o as Parameters<typeof resolvedDoorFrameRuntime>[1])
-    ),
-    isImplicitSolidObjectTile: (objType, tileId) => isImplicitSolidObjectTileRuntime(objType, tileId, tileFlagsForTile),
-    isSolidEnvObject: isSolidEnvObjectRuntime,
     mapTileAt: (x, y, z) => mapCtx.tileAt(x, y, z),
     objectFootprintTiles: (o, ox, oy) => objectFootprintTiles(sim, o, ox, oy),
+    // FindLoc: top first.
     objectsAt: interactionState.objectLayer && interactionState.tileFlags
-      ? (x, y, z) => interactionState.objectLayer?.objectsAt(x, y, z) ?? []
+      ? (x, y, z) => [...(interactionState.objectLayer?.objectsAt(x, y, z) ?? [])].sort((a, b) => (Number(b.order) | 0) - (Number(a.order) | 0))
       : null,
     terrainFlagsForTile: (tileId) => interactionState.terrainType ? (interactionState.terrainType[tileId & 0x07ff] ?? 0) : 0,
-    tileFlagsForTile,
     tileFlags2ForTile: (tileId) => state.tileFlags2?.[tileId & 0x07ff] ?? 0
   });
 }
@@ -5889,7 +5864,11 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
     ) : "";
     const trap = parseWorldTrapResultRuntime(out.trap);
     const result = trap ? worldTrapLinesRuntime(trap) : out.message_text;
-    for (const line of worldUseLedgerLinesRuntime(name, result, searchLine)) pushLedgerMessage(line);
+    for (const line of worldUseLedgerLinesRuntime(name, result, searchLine, out.message_directly === true)) pushLedgerMessage(line);
+    // A ladder took the user to another level (C_101C_089E): follow the server's place.
+    if (out.position && typeof out.position === "object") await syncAuthoritativeAvatar();
+    // A moonstone was buried: it left the pack and lies on the map.
+    if (Array.isArray(out.moved) && out.moved.length) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
     if (typeof out.speaks_gargish === "boolean") state.speaksGargish = out.speaks_gargish;
     // Food and drink used up: the last of it leaves the map, and the inventory refreshes (C_155D_0CF5).
     if (out.used_up === true && state.objectLayer) state.objectLayer.removeRuntimeEntryByAuthoritativeKey(targetKey);

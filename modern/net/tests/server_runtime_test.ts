@@ -50,6 +50,7 @@ import {
   upsertPresenceRowRuntime,
   runCriticalItemMaintenanceRuntime
 } from "../server_runtime.ts";
+import { U6_DEFAULT_MOONSTONES } from "../moongate_runtime.ts";
 
 assert.deepEqual(defaultWorldClockRuntime(1234), {
   tick: 0,
@@ -59,9 +60,18 @@ assert.deepEqual(defaultWorldClockRuntime(1234), {
   date_m: 1,
   date_y: 1,
   wind_dir: -1,
+  moonstones: U6_DEFAULT_MOONSTONES,
   last_advanced_at_ms: 1234
 });
 assert.equal(defaultWorldClockRuntime(1234, 2).wind_dir, 2, "the saved game's wind");
+{
+  const saved = U6_DEFAULT_MOONSTONES.map((p, i) => (i === 0 ? { x: 0, y: 0, z: 0 } : p));
+  assert.deepEqual(defaultWorldClockRuntime(0, -1, saved).moonstones[0], { x: 0, y: 0, z: 0 }, "the saved game's moonstones");
+  assert.deepEqual(normalizeWorldClockRuntime({}, 0, -1, saved).moonstones, saved, "a clock saved without them takes the saved game's");
+  const kept = saved.map((p) => ({ ...p, x: 7 }));
+  assert.deepEqual(normalizeWorldClockRuntime({ moonstones: kept }, 0, -1, saved).moonstones, kept, "kept moonstones stay");
+  assert.deepEqual(normalizeWorldClockRuntime({ moonstones: [{ x: 1 }] }, 0, -1, saved).moonstones, saved, "a damaged table is replaced");
+}
 
 assert.deepEqual(runtimeContractFromHeadersRuntime({
   "x-vm-runtime-profile": "canonical_strict",
@@ -115,6 +125,7 @@ assert.deepEqual(normalizeWorldClockRuntime({
   date_m: 13,
   date_y: 5,
   wind_dir: -1,
+  moonstones: U6_DEFAULT_MOONSTONES,
   last_advanced_at_ms: 999
 });
 assert.equal(normalizeWorldClockRuntime({ wind_dir: 6 }, 0, 2).wind_dir, 6, "a kept wind stays");
@@ -292,6 +303,7 @@ assert.deepEqual(worldClockPayloadRuntime({
     date_m: 2,
     date_y: 3,
     wind_dir: 2,
+    moonstones: [],
     last_advanced_at_ms: 0
   },
   introState: { phase: "post_intro" },
@@ -353,6 +365,7 @@ const clock = {
   date_m: 13,
   date_y: 1,
   wind_dir: -1,
+  moonstones: [],
   last_advanced_at_ms: 0
 };
 advanceWorldClockMinuteRuntime(clock, {
@@ -369,6 +382,7 @@ assert.deepEqual(clock, {
   date_m: 1,
   date_y: 2,
   wind_dir: -1,
+  moonstones: [],
   last_advanced_at_ms: 0
 });
 

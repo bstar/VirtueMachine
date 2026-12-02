@@ -33,6 +33,7 @@ assert.equal(worldUseMessageTextRuntime(WORLD_USE_MESSAGE.NONE, 0x14e), "", "sec
 
 assert.deepEqual(worldUseLedgerLinesRuntime("door", "opened!"), ["Use-door", "", "opened!"]);
 assert.deepEqual(worldUseLedgerLinesRuntime(" stone ", ""), ["Use-stone"]);
+assert.deepEqual(worldUseLedgerLinesRuntime("moonstone", "buried.", "", true), ["Use-moonstone", "buried."]);
 assert.deepEqual(
   worldUseLedgerLinesRuntime("chest", "opened!", "Searching here, you find nothing."),
   ["Use-chest", "", "opened!", "", "Searching here, you find nothing."]

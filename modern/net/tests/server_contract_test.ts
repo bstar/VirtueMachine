@@ -1005,6 +1005,29 @@ async function main() {
     await placeDoorTestActor(250, 100);
     assert.equal((await useRune("rune-away", "Beh")).body?.message_text, "No effect", "no moonstone beside the user");
 
+    // A ladder (C_101C_089E): down from the surface the world folds by its 32-tile blocks into level 1.
+    await placeDoorTestActor(930, 211);
+    const climbed = await rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, { actor_id: aliasCharacterId, target_key: "a0fi001", request_id: "ladder-down" }));
+    assert.equal(climbed.status, 200, JSON.stringify(climbed.body));
+    assert.deepEqual(climbed.body?.position, { x: 234, y: 50, z: 1 }, JSON.stringify(climbed.body));
+    // A cave entrance (C_1E0F_184D): stepping onto it goes down too.
+    await placeDoorTestActor(366, 265);
+    const intoCave = await rawJsonFetch(baseUrl, "/api/world/avatar/move", jsonPost(authHeaders, { actor_id: aliasCharacterId, seq: 1, dx: -1, dy: 0 }));
+    assert.equal(intoCave.status, 200, JSON.stringify(intoCave.body));
+    assert.deepEqual(intoCave.body?.progress?.position ?? intoCave.body?.position, { x: 93, y: 65, z: 1 }, JSON.stringify(intoCave.body));
+    // A moonstone (C_27A1_3425): buried where the user stands, its gate rises there; "buried." follows the name directly.
+    const moonstone = surfaceRows.find((obj) => (Number(obj.type) & 0x3ff) === 0x049 && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
+    assert.ok(moonstone, "a moonstone lies on the surface");
+    const moonstoneKey = await takeAt(moonstone);
+    const buried = await rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, { actor_id: aliasCharacterId, target_key: moonstoneKey, request_id: "moonstone-bury" }));
+    assert.equal(buried.status, 200, JSON.stringify(buried.body));
+    assert.equal(buried.body?.message_directly, true);
+    assert.ok(["buried.", "Cannot be buried here!"].includes(String(buried.body?.message_text)), JSON.stringify(buried.body));
+    if (String(buried.body?.message_text) === "buried.") {
+      assert.deepEqual([buried.body?.target?.x, buried.body?.target?.y, coordUseOfStatus(buried.body?.target?.status)],
+        [Number(moonstone.x), Number(moonstone.y), OBJ_COORD_USE_LOCXYZ], "it lies where the user stands");
+    }
+
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");
 
     await placeDoorTestActor(310, 360);

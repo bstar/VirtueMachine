@@ -1,5 +1,6 @@
 import nodeCrypto from "node:crypto";
 import { U6_WIND_CALM, normalizeU6WindRuntime } from "./wind_runtime.ts";
+import { U6_DEFAULT_MOONSTONES, normalizeU6MoonstonesRuntime, type U6PlaceRuntime } from "./moongate_runtime.ts";
 import {
   RUNTIME_PROFILE_CANONICAL_STRICT,
   RUNTIME_PROFILES,
@@ -25,6 +26,8 @@ export type WorldClockRuntime = {
   time_m: number;
   /** WindDir for the surface (`wind_runtime.ts`): -1 calm, 0..7 from N round to NW. */
   wind_dir: number;
+  /** D_2C74: where each moonstone is buried, by phase; 0, 0, 0 when it is not (`moongate_runtime.ts`). */
+  moonstones: U6PlaceRuntime[];
 };
 
 export type WorldInteractionEventRuntime = {
@@ -310,7 +313,9 @@ export type CriticalRecoveryEventRuntime = {
   tick: number | null;
 };
 
-export function defaultWorldClockRuntime(nowMs = Date.now(), windDir = U6_WIND_CALM): WorldClockRuntime {
+export function defaultWorldClockRuntime(
+  nowMs = Date.now(), windDir = U6_WIND_CALM, moonstones: readonly U6PlaceRuntime[] = U6_DEFAULT_MOONSTONES
+): WorldClockRuntime {
   return {
     tick: 0,
     time_m: 0,
@@ -319,6 +324,7 @@ export function defaultWorldClockRuntime(nowMs = Date.now(), windDir = U6_WIND_C
     date_m: 1,
     date_y: 1,
     wind_dir: normalizeU6WindRuntime(windDir),
+    moonstones: normalizeU6MoonstonesRuntime(moonstones, U6_DEFAULT_MOONSTONES),
     last_advanced_at_ms: nowMs
   };
 }
@@ -373,8 +379,10 @@ export function normalizeWorldSnapshotRuntime(raw: unknown, nowIso = new Date().
   };
 }
 
-export function normalizeWorldClockRuntime(raw: unknown, nowMs = Date.now(), windDir = U6_WIND_CALM): WorldClockRuntime {
-  const base = defaultWorldClockRuntime(nowMs, windDir);
+export function normalizeWorldClockRuntime(
+  raw: unknown, nowMs = Date.now(), windDir = U6_WIND_CALM, moonstones: readonly U6PlaceRuntime[] = U6_DEFAULT_MOONSTONES
+): WorldClockRuntime {
+  const base = defaultWorldClockRuntime(nowMs, windDir, moonstones);
   if (!raw || typeof raw !== "object") {
     return base;
   }
@@ -388,6 +396,8 @@ export function normalizeWorldClockRuntime(raw: unknown, nowMs = Date.now(), win
     date_y: Number(row.date_y) >>> 0 || 1,
     // A clock saved before the wind was kept starts from the saved game's.
     wind_dir: row.wind_dir === undefined ? base.wind_dir : normalizeU6WindRuntime(row.wind_dir),
+    // Likewise the moonstones.
+    moonstones: normalizeU6MoonstonesRuntime(row.moonstones, base.moonstones),
     last_advanced_at_ms: Number(row.last_advanced_at_ms) || nowMs
   };
 }

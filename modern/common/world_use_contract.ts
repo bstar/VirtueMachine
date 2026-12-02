@@ -84,6 +84,8 @@ export const WORLD_USE_PORTED_TYPES: ReadonlySet<number> = new Set([
   0x113, // potion
   0x0f2, 0x0f3, 0x0f4, 0x0f5, 0x0f6, 0x0f7, 0x0f8, 0x0f9, // runes (C_27A1_4B98)
   0x05a, // torch
+  0x049, // moonstone (C_27A1_3425)
+  0x131, // ladder (C_101C_089E)
   0x129, 0x12a, 0x12b, 0x12c, // doors
   0x14e // secret door
 ]);
@@ -132,13 +134,15 @@ export function worldUseMessageTextRuntime(message: unknown, type: unknown): str
  * Ledger lines for a Use command, following the original character stream:
  * "Use-" + object name, then a blank line and the handler's result line, then
  * a blank line and the search result when the handler searched (C_27A1_09A1).
+ * A handler that prints straight after the name (`directly`, such as the
+ * moonstone's "buried.") has no blank line before its result.
  */
-export function worldUseLedgerLinesRuntime(objectName: unknown, messageText: unknown, searchLine: unknown = ""): string[] {
+export function worldUseLedgerLinesRuntime(objectName: unknown, messageText: unknown, searchLine: unknown = "", directly = false): string[] {
   const name = String(objectName || "").trim();
   const lines = [`Use-${name}`];
   // A trap's several lines stand in for the single result line.
   const result = Array.isArray(messageText) ? messageText.map(String) : [String(messageText || "")].filter(Boolean);
-  if (result.length) lines.push("", ...result);
+  if (result.length) lines.push(...(directly ? [] : [""]), ...result);
   const search = String(searchLine || "");
   if (search) lines.push("", search);
   return lines;
