@@ -53,6 +53,7 @@ const door: WorldObject = { object_key: "a00i003", coord_use: OBJ_COORD_USE_LOCX
 assert.equal(objectBlocksCell(door, 70, 80, 0, flags), true, "a closed door blocks");
 assert.equal(objectBlocksCell(door, 70, 80, 0, flags, { opensDoors: true }), false, "a human NPC passes a closed door");
 assert.equal(objectBlocksCell({ ...door, frame: 9 }, 70, 80, 0, flags, { opensDoors: true }), true, "but not a locked one");
+assert.equal(objectBlocksCell({ ...door, type: 0x116, frame: 0 }, 70, 80, 0, flags, { opensDoors: true }), false, "a human NPC walks into a passthrough");
 assert.equal(objectBlocksCell({ ...door, type: 0x14e, frame: 0 }, 70, 80, 0, flags, { opensDoors: true }), true, "nor a secret door");
 // C_1E0F_2001 keeps the facing in the low two bits.
 assert.equal(npcDoorFrameRuntime(5, false), 1);

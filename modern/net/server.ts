@@ -517,12 +517,27 @@ function scheduledNpcStepRules(state: ServerState): ScheduledNpcBuildOptionsRunt
   };
 }
 
-/** C_1E0F_2001: the first door found at the NPC's place takes the closed or open frame. */
+/**
+ * C_1E0F_2001 at the NPC's place, in FindLoc order: a passthrough slides
+ * (C_27A1_5DF2, its text off), and the first door takes the closed or open
+ * frame and ends the search.
+ */
 function setNpcDoorAt(state: ServerState, place: { x: number; y: number; z: number }, closing: boolean): void {
-  const door = activeObjectsAnchoredAt(state, place.x, place.y, place.z).find((obj: WorldObject) => isNpcDoorTypeRuntime(obj.type));
-  if (!door) return;
-  const frame = npcDoorFrameRuntime(door.frame, closing);
-  if (frame !== (Number(door.frame) | 0)) persistObjectFrameRuntime(state, door, frame);
+  const found = activeObjectsAnchoredAt(state, place.x, place.y, place.z).slice().sort(compareLegacyWorldObjectOrder);
+  for (const obj of found) {
+    if (isNpcDoorTypeRuntime(obj.type)) {
+      const frame = npcDoorFrameRuntime(obj.frame, closing);
+      if (frame !== (Number(obj.frame) | 0)) persistObjectFrameRuntime(state, obj, frame);
+      return;
+    }
+    if (isU6PassthroughTypeRuntime(obj.type)) slidePassthrough(obj, (x, y) => npcOrAvatarStandsAt(x, y, place.z));
+  }
+}
+
+/** FindLoc finds an actor at the cell: a scheduled NPC, or a player character in the world. */
+function npcOrAvatarStandsAt(x: number, y: number, z: number): boolean {
+  const at = (p: { x?: unknown; y?: unknown; z?: unknown } | null | undefined) => !!p && Number(p.x) === x && Number(p.y) === y && Number(p.z) === z;
+  return (state.npcStates || []).some(npc => at(npc)) || (state.presence || []).some(row => at({ x: row.map_x, y: row.map_y, z: row.map_z }));
 }
 
 function updateNpcScheduleStates(state: ServerState, elapsedTicks: number): void {
@@ -1653,9 +1668,17 @@ function useMechanismObject(target: WorldObject, character: ServerCharacterRunti
   const z = Number(target.z) | 0;
   if ((Number(target.type) & 0x3ff) === U6_OBJ_CRANK) return useCrankObject(target, character, idle, revision);
   if (!isU6PassthroughTypeRuntime(target.type)) return useLeverObject(target, character, idle, revision);
+  const plan = slidePassthrough(target, (x, y) => actorStandsAt(character, x, y, z));
+  return {
+    ...idle, ok: plan.change !== null, target: { ...target }, message: plan.change ? WORLD_USE_MESSAGE.TEXT : WORLD_USE_MESSAGE.NOT_NOW, message_text: plan.text,
+    changed: plan.change !== null, object_revision: revision()
+  };
+}
+
+/** C_27A1_5DF2: the passthrough slides open or shut, moving and changing frame. */
+function slidePassthrough(target: WorldObject, actorAt: (x: number, y: number) => boolean) {
   const plan = u6PassthroughUseRuntime({
-    type: Number(target.type), frame: Number(target.frame), x: Number(target.x) | 0, y: Number(target.y) | 0,
-    actorAt: (x, y) => actorStandsAt(character, x, y, z)
+    type: Number(target.type), frame: Number(target.frame), x: Number(target.x) | 0, y: Number(target.y) | 0, actorAt
   });
   if (plan.change) {
     target.x = plan.change.x & 0x3ff;
@@ -1663,10 +1686,7 @@ function useMechanismObject(target: WorldObject, character: ServerCharacterRunti
     persistObjectFrameRuntime(state, target, plan.change.frame);
     refreshWorldObjectIndexes(state);
   }
-  return {
-    ...idle, ok: plan.change !== null, target: { ...target }, message: plan.change ? WORLD_USE_MESSAGE.TEXT : WORLD_USE_MESSAGE.NOT_NOW, message_text: plan.text,
-    changed: plan.change !== null, object_revision: revision()
-  };
+  return plan;
 }
 
 /** C_27A1_4479 / C_27A1_4672: a lever or switch raises or lowers every barrier at its markers on the level. */

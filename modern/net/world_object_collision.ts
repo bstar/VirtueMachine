@@ -117,10 +117,13 @@ function isImplicitSolidObjectTile(obj: WorldObject, tileId: unknown, tileFlags:
 /** Doors a scheduled NPC walks through (C_1E0F_000F: OBJ_129-OBJ_12C), and opens and closes (C_1E0F_2001). */
 const NPC_DOOR_TYPES: ReadonlySet<number> = new Set([0x129, 0x12a, 0x12b, 0x12c]);
 
+/** Passthroughs, which C_1E0F_000F also lets a human NPC walk into. */
+const NPC_PASSTHROUGH_TYPES: ReadonlySet<number> = new Set([0x116, 0x118]);
+
 export type NpcStepRulesRuntime = {
   /**
    * A human NPC (MONSTER_4000, not player-controlled) is not stopped by a door
-   * that is not locked (frame < 8): C_1E0F_000F skips it.
+   * that is not locked (frame < 8) or by a passthrough: C_1E0F_000F skips them.
    */
   opensDoors?: boolean;
 };
@@ -142,7 +145,7 @@ export function objectBlocksCell(obj: WorldObject, tx: number, ty: number, tz: n
   if (!obj || objectCoordUse(obj) !== OBJ_COORD_USE_LOCXYZ || (Number(obj.z) | 0) !== (tz | 0)) {
     return false;
   }
-  if (rules.opensDoors && isNpcDoorTypeRuntime(obj.type) && (Number(obj.frame) | 0) < 8) {
+  if (rules.opensDoors && ((isNpcDoorTypeRuntime(obj.type) && (Number(obj.frame) | 0) < 8) || NPC_PASSTHROUGH_TYPES.has(Number(obj.type) & 0x3ff))) {
     return false;
   }
   const isDoor = OBJECT_TYPES_DOOR.has(Number(obj.type) & 0x03ff);
