@@ -1116,6 +1116,11 @@ async function main() {
       assert.ok(String(gazed.body?.message_text).length > 0, JSON.stringify(gazed.body));
     }
 
+    // Five ropes from the surface, to become the balloon plans and their parts below.
+    const ropeRows = surfaceRows.filter((obj) => (Number(obj.type) & 0x3ff) === 0x11c && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
+    assert.ok(ropeRows.length >= 5, "five ropes lie on the surface");
+    const ropeKeys: string[] = [];
+    for (const rope of ropeRows.slice(0, 5)) ropeKeys.push(await takeAt(rope));
     // A peer gem (C_27A1_319F): the orb, carried, becomes a pair of gems. Use shows the peer map round the user and uses one up.
     await stopServer();
     {
@@ -1125,6 +1130,12 @@ async function main() {
       const clone = rawDeltas.spawned?.find((obj) => String(obj.object_key) === orbKey);
       assert.ok(clone, "the orb is still carried");
       Object.assign(clone, { type: 0x04d, frame: 0, shape_type: 0x04d, amount: 2 });
+      // Plans, a mammoth silk bag, a balloon basket and a cauldron; the fifth stays the rope.
+      for (const [i, type] of [0x10e, 0x1a5, 0x1a6, 0x093].entries()) {
+        const part = rawDeltas.spawned?.find((obj) => String(obj.object_key) === ropeKeys[i]);
+        assert.ok(part, "the carried rope is persisted");
+        Object.assign(part, { type, frame: 0, shape_type: type, source_area: 0, source_index: 0 });
+      }
       db.prepare("UPDATE records SET json=? WHERE name='world_object_deltas.json'").run(JSON.stringify(rawDeltas));
       db.close();
     }
@@ -1133,12 +1144,27 @@ async function main() {
       actor_id: aliasCharacterId, target_key: orbKey, request_id: requestId
     }));
     const firstPeer = await usePeerGem("peer-gem-first");
-    const actorAt = { x: Number(crystalBall.x) + 1, y: Number(crystalBall.y), z: 0 };
+    // The user stands where the last rope was taken.
+    const actorAt = { x: Number(ropeRows[4].x), y: Number(ropeRows[4].y), z: 0 };
     assert.deepEqual([firstPeer.status, firstPeer.body?.message_text, firstPeer.body?.peer, firstPeer.body?.used_up],
       [200, "", actorAt, false], JSON.stringify(firstPeer.body));
     const lastPeer = await usePeerGem("peer-gem-last");
     assert.deepEqual([lastPeer.body?.peer, lastPeer.body?.used_up], [actorAt, true], JSON.stringify(lastPeer.body));
     assert.equal((await usePeerGem("peer-gem-gone")).status, 404, "the last gem is gone");
+
+    // The balloon plans (C_27A1_47F3): with all four parts carried, they become a balloon where the user stands.
+    const builtBalloon = await rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: ropeKeys[0], request_id: "balloon-plans-build"
+    }));
+    assert.deepEqual([builtBalloon.status, builtBalloon.body?.message_text], [200, ["Done!"]], JSON.stringify(builtBalloon.body));
+    const balloonRows = (Array.isArray(builtBalloon.body?.added) ? builtBalloon.body.added : []) as ContractWorldObjectRow[];
+    assert.deepEqual(balloonRows.map((obj) => [Number(obj.type) & 0x3ff, Number(obj.x), Number(obj.y), Number(obj.z)]),
+      [[0x1a4, actorAt.x, actorAt.y, 0]], JSON.stringify(builtBalloon.body));
+    const missingParts = await rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: ropeKeys[0], request_id: "balloon-plans-again"
+    }));
+    assert.deepEqual(missingParts.body?.message_text,
+      ["Missing a mammoth silk bag.", "Missing a balloon basket.", "Missing a cauldron.", "Missing a rope."], "the four parts are used up; the plans stay");
 
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");
 

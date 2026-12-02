@@ -65,6 +65,7 @@ const osiRand = createOsiRandRuntime(serverRngSeedFromEnvRuntime(process.env));
 /** OSI_rand for the rolls the passing of time makes (see clockRngSeedRuntime). */
 const clockOsiRand = createOsiRandRuntime(clockRngSeedRuntime(serverRngSeedFromEnvRuntime(process.env)));
 const { u6ExplosionHitsRuntime, u6LooseHpRuntime, u6SeverityLineRuntime, u6SpringTrapRuntime }: typeof import("./trap_runtime.ts") = require("./trap_runtime.ts");
+const { U6_OBJ_BALLOON, U6_OBJ_BALLOON_PLANS, u6BalloonPlansUseRuntime }: typeof import("./use_balloon_plans_runtime.ts") = require("./use_balloon_plans_runtime.ts");
 const { U6_OBJ_PEER_GEM }: typeof import("../common/u6_peer.ts") = require("../common/u6_peer.ts");
 const { U6_CRYSTAL_BALL_INSTRUCTIONS, U6_CRYSTAL_BALL_LATITUDE_TEXT, U6_OBJ_CRYSTAL_BALL, u6CrystalBallHurtsRuntime }: typeof import("../common/u6_crystal_ball.ts") = require("../common/u6_crystal_ball.ts");
 const { u6WindAtLevelRuntime, u6WindFromObjlistRuntime, u6WindStepRuntime }: typeof import("./wind_runtime.ts") = require("./wind_runtime.ts");
@@ -1104,6 +1105,30 @@ function useCrystalBall(target: WorldObject, character: ServerCharacterRuntime, 
     ...result, message_text: u6SeverityLineRuntime(String(character.name || ""), progress.stats),
     hp: progress.stats.hp, npc_status: progress.stats.npc_status, changed: true
   };
+}
+
+/** C_1944_0A43's walk: what a character carries, each container followed by what it holds. */
+function carriedObjectsInLinkOrder(characterId: string): WorldObject[] {
+  return state.worldObjects.active.filter((obj) => heldByCharacter(obj, characterId))
+    .flatMap((obj) => [obj, ...containedObjectsDeepRuntime(state, obj)]);
+}
+
+/** The balloon plans (C_27A1_47F3): the four parts carried make a balloon where the user stands. */
+function useBalloonPlans(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const refused = useOutOfRange(target, actor, onMap);
+  if (refused) return refused;
+  const carried = carriedObjectsInLinkOrder(String(character.character_id));
+  const plan = u6BalloonPlansUseRuntime((type) => carried.find((obj) => (Number(obj.type) & 0x3ff) === type) ?? null);
+  const result = { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.lines, object_revision: (stateCheckpoint?.seq || 0) + 1 };
+  if (plan.kind === "missing") return result;
+  for (const part of plan.parts) deleteWorldObjectRuntime(state, part);
+  const balloon = spawnMapObjectRuntime(state, {
+    type: U6_OBJ_BALLOON, frame: 0, x: actor.x, y: actor.y, z: actor.z,
+    objectKey: `use:${U6_OBJ_BALLOON}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
+  });
+  refreshWorldObjectIndexes(state);
+  return { ...result, inventory_changed: true, added: [{ ...balloon }], changed: true };
 }
 
 /**
@@ -2287,6 +2312,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     if ((Number(target.type) & 0x3ff) === U6_OBJ_CRYSTAL_BALL) {
       const payload = useCrystalBall(target, character, onMap);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_BALLOON_PLANS) {
+      const payload = useBalloonPlans(target, character, onMap);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
       sendJson(res, 200, payload); return;
