@@ -1128,6 +1128,18 @@ async function main() {
     const rung = await useBell("bell-rung-near");
     assert.deepEqual([rung.status, rung.body?.message_text, rung.body?.bell], [200, "", true], JSON.stringify(rung.body));
 
+    // An instrument (C_27A1_335A): beside it, nothing printed and the client takes digits as notes.
+    const instrument = surfaceRows.find((obj) => [0x099, 0x09c, 0x09d, 0x09e, 0x128].includes(Number(obj.type) & 0x3ff) && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
+    assert.ok(instrument, "an instrument lies on the surface");
+    const play = (requestId: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: String(instrument.object_key), request_id: requestId
+    }));
+    await placeDoorTestActor(Number(instrument.x) + 5, Number(instrument.y));
+    assert.equal((await play("instrument-far-away")).body?.message_text, "Out of range!");
+    await placeDoorTestActor(Number(instrument.x), Number(instrument.y) + 1);
+    const played = await play("instrument-played-near");
+    assert.deepEqual([played.status, played.body?.message_text, played.body?.prompt, typeof played.body?.instrument], [200, "", "notes", "number"], JSON.stringify(played.body));
+
     // Five ropes from the surface, to become the balloon plans and their parts below.
     const ropeRows = surfaceRows.filter((obj) => (Number(obj.type) & 0x3ff) === 0x11c && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
     assert.ok(ropeRows.length >= 5, "five ropes lie on the surface");

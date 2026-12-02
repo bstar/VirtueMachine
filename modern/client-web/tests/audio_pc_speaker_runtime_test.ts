@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildPcSpeakerAmbientSfxRuntime, buildPcSpeakerSfxRuntime, PC_SPEAKER_OUTPUT_RATE } from "../audio/pc_speaker_sfx_runtime.ts";
+import { buildPcSpeakerAmbientSfxRuntime, buildPcSpeakerInstrumentNoteRuntime, buildPcSpeakerSfxRuntime, PC_SPEAKER_OUTPUT_RATE } from "../audio/pc_speaker_sfx_runtime.ts";
 import { U6_SFX } from "../audio/sfx_ids_runtime.ts";
 
 const blocked = buildPcSpeakerSfxRuntime(U6_SFX.BLOCKED);
@@ -47,5 +47,14 @@ assert.equal(buildPcSpeakerAmbientSfxRuntime(U6_SFX.CLOCK, { distance: 0, tickPh
 
 const unknown = buildPcSpeakerSfxRuntime(9999);
 assert.equal(unknown, null, "unknown SFX should return null");
+
+// MUS_0065: each instrument's sound renders a note; other sounds do not.
+for (const sound of [2, 3, 0x12, 0x13, 0x14]) {
+  const note = buildPcSpeakerInstrumentNoteRuntime(sound, 0x103f);
+  assert.ok(note && note.channelData.length > 0 && note.durationMs > 0, `instrument sound ${sound} should render`);
+}
+assert.equal(buildPcSpeakerInstrumentNoteRuntime(1, 0x103f), null, "only instrument sounds render as notes");
+// OSI_playNote(di >> 2, 200): 200 units at 1255 a second.
+assert.ok(Math.abs(buildPcSpeakerInstrumentNoteRuntime(0x13, 0x103f)!.durationMs - 200 / 1255 * 1000) < 1, "the 0x13 note holds 200 units");
 
 console.log("audio_pc_speaker_runtime_test: ok");

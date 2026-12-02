@@ -215,6 +215,25 @@ export function buildPcSpeakerAmbientSfxRuntime(sfxId: number, options: PcSpeake
   return buildPcSpeakerSfxRuntime(id);
 }
 
+/**
+ * One instrument note (MUS_0065 with an instrument's sound and a D_1CEE
+ * frequency): OSI_playWavedNote(a8, a6, a4, a2, a0) is a stutter segment.
+ */
+export function buildPcSpeakerInstrumentNoteRuntime(sound: number, freq: number): PcSpeakerSample | null {
+  const di = freq | 0;
+  switch (sound | 0) {
+    case 2: return renderQueued([{ kind: "stutter", a8: di >> 1, a6: 1, a4: 6000, a2: 30000, a0: -5 }]);
+    case 3: return renderQueued([{ kind: "stutter", a8: di, a6: 1, a4: 4000, a2: 15000, a0: -3 }]);
+    case 0x12: return renderQueued([{ kind: "stutter", a8: di >> 1, a6: 1, a4: 2000, a2: 20000, a0: -20 }]);
+    case 0x13: return renderQueued([{ kind: "tone", freq: di >> 2, units: 200 }]);
+    case 0x14: return renderQueued([
+      { kind: "tone", freq: di, units: 6 },
+      { kind: "stutter", a8: di, a6: 1, a4: 700, a2: 30000, a0: -25 }
+    ]);
+    default: return null;
+  }
+}
+
 export function buildPcSpeakerSfxRuntime(sfxId: number): PcSpeakerSample | null {
   const id = sfxId | 0;
   if (id === U6_SFX.BLOCKED) return renderQueued([{ kind: "tone", freq: 311, units: 0x0a }]);

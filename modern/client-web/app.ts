@@ -544,6 +544,7 @@ import {
 import { u6CarriesLitTorchRuntime, u6InventoryClickReadiesRuntime, u6ReadyLedgerLinesRuntime, u6UnreadyPlanRuntime } from "../common/u6_equipment.ts";
 import { isU6MoonUpRuntime, u6MoonsRuntime } from "../common/u6_moons.ts";
 import { U6_HOW_MANY_MAX_CHARS, U6_HOW_MANY_TEXT, u6DropHowManyCountRuntime, u6HowManyAnswerRuntime } from "../common/u6_drop_quantity.ts";
+import { u6InstrumentNoteRuntime } from "../common/u6_instrument.ts";
 import { WISH_PROMPT_TEXT, consoleLineKeyRuntime, isSilentConsoleKeyRuntime, wishPromptKeyRuntime, type WishPromptRuntime } from "./ui/wish_prompt_runtime.ts";
 import {
   applyStartupMenuIndexRuntime,
@@ -5893,6 +5894,13 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
       pendingConsolePrompt = { kind: "degrees", axis: "latitude", latitude: 0, typed: "", lines: 1 };
       return;
     }
+    if (out.prompt === "notes") {
+      // C_27A1_335A: nothing after the name; each digit plays a note until another key.
+      pushLedgerMessage(`Use-${name.trim()}`);
+      state.legacyLedgerPrompt = false;
+      pendingConsolePrompt = { kind: "notes", sound: Number(out.instrument) | 0, lines: 0 };
+      return;
+    }
     if (out.prompt === "where") {
       beginPotionWhom(targetKey, name, String(out.message_text || "Where: "), "where");
       return;
@@ -5969,7 +5977,9 @@ type PendingConsolePromptRuntime =
   /** The crystal ball's "At latitude=" and "  longitude=" lines (C_27A1_5935). */
   | { kind: "degrees"; axis: U6CrystalBallAxisRuntime; latitude: number; typed: string; lines: number }
   /** Wizard Eye (C_1944_39A1): the view waits for direction keys or Esc. */
-  | { kind: "eye"; movesLeft: number; z: number; lines: number };
+  | { kind: "eye"; movesLeft: number; z: number; lines: number }
+  /** An instrument (C_27A1_335A): digits play notes, anything else ends it. */
+  | { kind: "notes"; sound: number; lines: number };
 let pendingConsolePrompt: PendingConsolePromptRuntime | null = null;
 
 function setPromptLedgerLine(pending: PendingConsolePromptRuntime, line: string): void {
@@ -6129,6 +6139,29 @@ function handleWizardEyeKey(pending: Extract<PendingConsolePromptRuntime, { kind
   if (!wizardEyeWaits(pending)) endWizardEye();
 }
 
+/** The instrument notes still to sound: OSI_playNote holds the keyboard until a note ends, so notes follow one another. */
+let instrumentNotes: Promise<void> = Promise.resolve();
+
+function handleInstrumentKey(pending: Extract<PendingConsolePromptRuntime, { kind: "notes" }>, key: string): void {
+  if (isSilentConsoleKeyRuntime(key)) return;
+  const freq = u6InstrumentNoteRuntime(key);
+  if (freq === null) {
+    pendingConsolePrompt = null;
+    showLegacyLedgerPrompt();
+    return;
+  }
+  instrumentNotes = instrumentNotes.then(() => new Promise<void>((resolve) => {
+    const audio = state.audio;
+    let ms = 0;
+    try {
+      ms = audio && state.sim?.world?.sound_enabled ? audio.playInstrumentNote(pending.sound, freq) : 0;
+    } catch (err) {
+      console.warn("instrument note failed", err);
+    }
+    setTimeout(resolve, ms);
+  }));
+}
+
 /** A key while a Use handler waits; every key goes to the prompt. */
 function handleConsolePromptKeydown(key: string, code: string): void {
   const pending = pendingConsolePrompt;
@@ -6139,6 +6172,10 @@ function handleConsolePromptKeydown(key: string, code: string): void {
   }
   if (pending.kind === "eye") {
     handleWizardEyeKey(pending, key, code);
+    return;
+  }
+  if (pending.kind === "notes") {
+    handleInstrumentKey(pending, key);
     return;
   }
   if (pending.kind === "how_many") {

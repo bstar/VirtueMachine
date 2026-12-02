@@ -67,6 +67,7 @@ const clockOsiRand = createOsiRandRuntime(clockRngSeedRuntime(serverRngSeedFromE
 const { u6ExplosionHitsRuntime, u6LooseHpRuntime, u6SeverityLineRuntime, u6SpringTrapRuntime }: typeof import("./trap_runtime.ts") = require("./trap_runtime.ts");
 const { U6_OBJ_BALLOON, U6_OBJ_BALLOON_PLANS, u6BalloonPlansUseRuntime }: typeof import("./use_balloon_plans_runtime.ts") = require("./use_balloon_plans_runtime.ts");
 const { U6_OBJ_BELL, U6_OBJ_BELL_PULL }: typeof import("../common/u6_bell.ts") = require("../common/u6_bell.ts");
+const { u6InstrumentSoundRuntime }: typeof import("../common/u6_instrument.ts") = require("../common/u6_instrument.ts");
 const { U6_OBJ_PEER_GEM }: typeof import("../common/u6_peer.ts") = require("../common/u6_peer.ts");
 const { U6_CRYSTAL_BALL_INSTRUCTIONS, U6_CRYSTAL_BALL_LATITUDE_TEXT, U6_OBJ_CRYSTAL_BALL, u6CrystalBallHurtsRuntime }: typeof import("../common/u6_crystal_ball.ts") = require("../common/u6_crystal_ball.ts");
 const { u6WindAtLevelRuntime, u6WindFromObjlistRuntime, u6WindStepRuntime }: typeof import("./wind_runtime.ts") = require("./wind_runtime.ts");
@@ -1137,6 +1138,16 @@ function useBell(target: WorldObject, character: ServerCharacterRuntime, onMap: 
   const refused = useOutOfRange(target, (character.progress as AvatarProgressRuntime).position, onMap);
   if (refused) return refused;
   return { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: "", bell: true, object_revision: (stateCheckpoint?.seq || 0) + 1 };
+}
+
+/**
+ * An instrument (C_27A1_335A): the client plays a note for each digit typed
+ * until another key, with the instrument's sound (`common/u6_instrument.ts`).
+ */
+function useInstrument(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, sound: number) {
+  const refused = useOutOfRange(target, (character.progress as AvatarProgressRuntime).position, onMap);
+  if (refused) return refused;
+  return { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: "", prompt: "notes", instrument: sound, object_revision: (stateCheckpoint?.seq || 0) + 1 };
 }
 
 /**
@@ -2322,6 +2333,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const payload = useCrystalBall(target, character, onMap);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    const instrument = u6InstrumentSoundRuntime(Number(target.type));
+    if (instrument !== null) {
+      const payload = useInstrument(target, character, onMap, instrument);
+      receipt.commit(payload);
       sendJson(res, 200, payload); return;
     }
     if ([U6_OBJ_BELL, U6_OBJ_BELL_PULL].includes(Number(target.type) & 0x3ff)) {

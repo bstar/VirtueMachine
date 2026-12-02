@@ -92,6 +92,7 @@ export const WORLD_USE_PORTED_TYPES: ReadonlySet<number> = new Set([
   0x04d, // peer gem (C_27A1_319F)
   0x10e, // balloon plans (C_27A1_47F3)
   0x0ec, 0x1a3, // bell, and its pull chain (C_27A1_338D)
+  0x099, 0x09c, 0x09d, 0x09e, 0x128, // instruments (C_27A1_335A)
   0x129, 0x12a, 0x12b, 0x12c, // doors
   0x14e // secret door
 ]);
