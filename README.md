@@ -1,11 +1,11 @@
 # VirtueMachine
 
-VirtueMachine is a canonical-fidelity Ultima VI engine project with a modern web runtime.
+VirtueMachine is a canonical-fidelity Ultima VI engine project with a modern web runtime and account-based multiplayer.
 
 At a high level, this project is trying to do two things at once:
 
 - preserve original Ultima VI gameplay semantics (rendering, interaction, world behavior),
-- modernize architecture so the game is deterministic, inspectable, and eventually MMO-capable.
+- modernize architecture so the game is deterministic, inspectable, and multiplayer-capable from the foundation.
 
 This is not a “quick remake” and not a generic UI modernization pass.  
 The core direction is fidelity-first engineering with explicit documentation for every material behavior decision.
@@ -20,7 +20,7 @@ The core direction is fidelity-first engineering with explicit documentation for
 ## What This Project Is Not
 
 - Not a visual “close enough” port.
-- Not a finished MMO today.
+- Not a finished MMO today; basic multiplayer already works.
 - Not a replacement for projects that prioritize broader interface modernization.
 
 If you want a more modernized presentation layer today, projects like Nuvie/ScummVM and **Ultima VI Online** are often better immediate fits.  
@@ -28,10 +28,20 @@ Ultima VI Online is a major inspiration here, and the team behind it are the rea
 
 ## Current Status (Short Version)
 
-- Navigation-only single-player slice is in place (world traversal and rendering baseline).
+- World traversal, rendering, basic shared play, object interactions, and server-owned conversation are implemented.
 - Rendering/interaction parity work is active and ongoing.
 - Server-backed persistence and realtime sync foundations are implemented.
-- MMO-direction design exists, but full multiplayer product scope is still evolving.
+- Canonical gameplay completion proceeds on the multiplayer foundation; quest progression belongs to each avatar.
+
+## Multiplayer gameplay contract
+
+Accounts and persistent characters are foundational. Players share the physical world, while quest progression, dialogue flags, inventories, and grant eligibility belong to each avatar.
+
+- Taking an original world item creates an inventory clone and restores its baseline source after **five minutes**, including runes, gold, and chests.
+- NPC scripts evaluate the receiving avatar's eligibility and grant independent clones without a shared respawn cooldown.
+- Completing canonical Ultima VI gameplay is the priority; each mechanic must work with these multiplayer ownership rules as it lands.
+
+The implementation and migration contract is [multiplayer authority](docs/architecture/new/multiplayer-authority.md). Existing browser snapshot routes remain compatibility surfaces; authoritative positions and inventories come from the server.
 
 ## Layout
 
@@ -66,7 +76,7 @@ Next:
 - `R1-R4` Rendering Layer Parity plan (`next`, current 90-day execution focus)
 - `R5` Startup/Menu parity (`next`, implementation landed; screenshot-pair validation pending)
 - `R6` Legacy cursor parity (`next`, implementation landed; mode mapping polish pending)
-- `M5` Multiplayer Prototype (`next`, after rendering parity stabilization)
+- `M5` Multiplayer Foundation (`in progress`, accounts and shared play already implemented)
 
 ## Next Ambitious Slices (Digestible)
 
@@ -158,7 +168,7 @@ This repo includes a Nix flake for reproducible tooling.
 nix develop
 ```
 
-Included tools: `clang`, `cmake`, `ninja`, `pkg-config`, `python3`, `nodejs`, `ripgrep`, shell tooling.
+Included tools: `clang`, `cmake`, `ninja`, `pkg-config`, `python3`, `nodejs`, `bun`, `ripgrep`, shell tooling.
 
 Build and run the first `sim-core` test:
 
@@ -216,6 +226,8 @@ Direct script form (equivalent):
 ```bash
 ./modern/tools/dev_stack.sh
 ```
+
+The dev stack builds the native bridges and generates missing local OPL recordings, preserving the full OPL music path on fresh installs.
 
 Force-stop stale frontend/backend dev processes (useful after a stuck Vite/esbuild run):
 

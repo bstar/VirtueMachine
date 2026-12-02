@@ -1,4 +1,8 @@
+import { randomBytes, scryptSync, timingSafeEqual, createHash } from "node:crypto";
+import type { AvatarProgressRuntime } from "./avatar_runtime.ts";
+
 export type ServerCharacterRuntime = {
+  progress?: AvatarProgressRuntime;
   character_id?: unknown;
   created_at?: unknown;
   name?: unknown;
@@ -17,6 +21,8 @@ export type ServerUserRuntime = {
     expires_at_ms: number;
     issued_at: string;
   } | null;
+  password_hash?: unknown;
+  password_reset?: { hash: string; expires_at_ms: number } | null;
   password_plaintext?: unknown;
   user_id?: unknown;
   username?: unknown;
@@ -43,8 +49,8 @@ export type LoginAccountResultRuntime =
     user: ServerUserRuntime;
   }
   | {
-    code: "bad_username" | "bad_password" | "auth_invalid";
-    http: 400 | 401;
+    code: "bad_username" | "bad_password" | "auth_invalid" | "username_taken";
+    http: 400 | 401 | 409;
     message: string;
     ok: false;
   };
@@ -105,6 +111,8 @@ type ServerUserSourceRuntime = {
   email?: unknown;
   email_verified?: unknown;
   email_verification?: unknown;
+  password_hash?: unknown;
+  password_reset?: { hash: string; expires_at_ms: number } | null;
   password_plaintext?: unknown;
   user_id?: unknown;
   username?: unknown;
@@ -129,6 +137,7 @@ type ServerCharacterSourceRuntime = {
   snapshot_meta?: unknown;
   updated_at?: unknown;
   user_id?: unknown;
+  progress?: AvatarProgressRuntime;
 };
 
 function isObjectSourceRuntime(value: unknown): value is object {
@@ -193,7 +202,8 @@ export function normalizeServerUsersRuntime(raw: unknown): ServerUserRuntime[] {
     const user: ServerUserRuntime = {
       user_id: userId,
       username,
-      password_plaintext: String(row.password_plaintext || ""),
+      ...(row.password_hash ? { password_hash: String(row.password_hash) } : { password_plaintext: String(row.password_plaintext || "") }),
+      ...(row.password_reset && typeof row.password_reset === "object" ? { password_reset: row.password_reset } : {}),
       email: normalizeEmailRuntime(row.email),
       email_verified: row.email_verified === true,
       email_verification: normalizeEmailVerificationRuntime(row.email_verification)
@@ -259,7 +269,8 @@ export function normalizeServerCharactersRuntime(raw: unknown): ServerCharacterR
       created_at: String(row.created_at || ""),
       updated_at: String(row.updated_at || ""),
       snapshot_meta: snapshotMetaSourceOrNullRuntime(row.snapshot_meta),
-      snapshot_base64: row.snapshot_base64 == null ? null : String(row.snapshot_base64 || "")
+      snapshot_base64: row.snapshot_base64 == null ? null : String(row.snapshot_base64 || ""),
+      ...(row.progress ? { progress: row.progress } : {})
     });
   }
   return out;
@@ -415,7 +426,7 @@ export function publicUserPayloadRuntime(
 
 export function loginAccountRuntime(
   args: {
-    body: { password?: unknown; username?: unknown } | null | undefined;
+    body: { create?: unknown; password?: unknown; username?: unknown } | null | undefined;
     nowIso: string;
     nowMs: number;
     randomHex: (bytes: number) => string;
@@ -442,12 +453,30 @@ export function loginAccountRuntime(
     };
   }
 
+  // Account creation is explicit: a mistyped username must not silently become a new account.
+  const create = args.body?.create === true;
   let user = findUserByUsernameRuntime(args.users, username);
+  if (create && user) {
+    return {
+      ok: false,
+      http: 409,
+      code: "username_taken",
+      message: "username is already registered"
+    };
+  }
+  if (!user && !create) {
+    return {
+      ok: false,
+      http: 401,
+      code: "auth_invalid",
+      message: "invalid username/password"
+    };
+  }
   if (!user) {
     const newUser: ServerUserRuntime = {
       user_id: newUserIdRuntime(args.users, args.randomHex),
       username,
-      password_plaintext: password,
+      password_hash: hashPasswordRuntime(password),
       email: "",
       email_verified: false,
       email_verification: null,
@@ -455,9 +484,7 @@ export function loginAccountRuntime(
     };
     user = newUser;
     args.users.push(user);
-  } else if (!user.password_plaintext) {
-    user.password_plaintext = password;
-  } else if (user.password_plaintext !== password) {
+  } else if (!verifyPasswordRuntime(user, password)) {
     return {
       ok: false,
       http: 401,
@@ -466,6 +493,7 @@ export function loginAccountRuntime(
     };
   }
 
+  migratePasswordRuntime(user);
   return {
     ok: true,
     user,
@@ -568,7 +596,7 @@ export function changeAccountPasswordRuntime(
       message: "new_password is required"
     };
   }
-  if (String(user.password_plaintext || "") !== oldPassword) {
+  if (!verifyPasswordRuntime(user, oldPassword)) {
     return {
       ok: false,
       http: 401,
@@ -584,7 +612,9 @@ export function changeAccountPasswordRuntime(
       message: "new password must differ from old password"
     };
   }
-  user.password_plaintext = newPassword;
+  user.password_hash = hashPasswordRuntime(newPassword);
+  delete user.password_plaintext;
+  user.password_reset = null;
   return { ok: true };
 }
 
@@ -720,4 +750,42 @@ export function characterSnapshotPayloadRuntime(
     payload.snapshot_base64 = snapshotBase64;
   }
   return payload;
+}
+
+export function hashPasswordRuntime(password: string): string {
+  const salt = randomBytes(16).toString("hex");
+  return `scrypt$${salt}$${scryptSync(password, salt, 64).toString("hex")}`;
+}
+
+export function verifyPasswordRuntime(user: ServerUserRuntime, password: string): boolean {
+  if (user.password_hash) {
+    const [scheme, salt, digest] = String(user.password_hash).split("$");
+    if (scheme !== "scrypt" || !/^[a-f0-9]{32}$/.test(salt || "") || !/^[a-f0-9]{128}$/.test(digest || "")) return false;
+    return timingSafeEqual(scryptSync(password, salt, 64), Buffer.from(digest, "hex"));
+  }
+  return typeof user.password_plaintext === "string" && user.password_plaintext.length > 0 && user.password_plaintext === password;
+}
+
+export function migratePasswordRuntime(user: ServerUserRuntime): void {
+  if (!user.password_hash && typeof user.password_plaintext === "string" && user.password_plaintext) {
+    user.password_hash = hashPasswordRuntime(user.password_plaintext);
+  }
+  delete user.password_plaintext;
+}
+
+export function issuePasswordResetRuntime(user: ServerUserRuntime, nowMs: number): string {
+  const token = randomBytes(32).toString("hex");
+  user.password_reset = { hash: createHash("sha256").update(token).digest("hex"), expires_at_ms: nowMs + 15 * 60 * 1000 };
+  return token;
+}
+
+export function resetAccountPasswordRuntime(user: ServerUserRuntime, token: string, password: string, nowMs: number): boolean {
+  const pending = user.password_reset;
+  if (!password || !pending || nowMs >= pending.expires_at_ms || !/^[a-f0-9]{64}$/.test(token)) return false;
+  const hash = createHash("sha256").update(token).digest();
+  if (!/^[a-f0-9]{64}$/.test(pending.hash) || !timingSafeEqual(hash, Buffer.from(pending.hash, "hex"))) return false;
+  user.password_hash = hashPasswordRuntime(password);
+  delete user.password_plaintext;
+  user.password_reset = null;
+  return true;
 }

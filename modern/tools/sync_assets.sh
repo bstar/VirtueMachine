@@ -6,7 +6,6 @@ MANIFEST="$ROOT_DIR/modern/assets/manifest.required.txt"
 OPTIONAL_MANIFEST="$ROOT_DIR/modern/assets/manifest.optional.txt"
 DEST_DIR="${U6_ASSET_DEST:-$ROOT_DIR/modern/assets/runtime}"
 PRISTINE_DIR="${U6_ASSET_PRISTINE_DEST:-$ROOT_DIR/modern/assets/pristine/savegame}"
-PRISTINE_ROOT="$(cd "$PRISTINE_DIR/.." && pwd)"
 SRC_DIR="${1:-${U6_ASSET_SRC:-$ROOT_DIR/../ultima6}}"
 
 if [[ ! -d "$SRC_DIR" ]]; then
@@ -23,6 +22,7 @@ fi
 mkdir -p "$DEST_DIR"
 mkdir -p "$DEST_DIR/savegame"
 mkdir -p "$PRISTINE_DIR"
+PRISTINE_ROOT="$(cd "$PRISTINE_DIR/.." && pwd)"
 
 copied=0
 missing=0

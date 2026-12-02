@@ -490,6 +490,7 @@ assert.deepEqual(worldObjectInteractionPayload(payloadObject, {
   sourceObject: { object_key: "src_1" }
 }), {
   object_key: "obj_1",
+  amount: 17,
   source_object_key: "src_1",
   status: 0x10,
   coord_use: 0x10,

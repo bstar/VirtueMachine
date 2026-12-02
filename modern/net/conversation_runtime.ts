@@ -170,6 +170,7 @@ function startAuthoritativeConversation(
   const targetName = canonicalTargetName(resolved.header, npcId);
   const desc = String(resolved.header?.desc || "").trim();
   const vmContext = buildVmContext(state, targetName, npcId, input?.playerName);
+  vmContext.giveObject = (pc: number, owner: number, type: number, quality: number, quantity: number) => state.grantItem?.(npcId, pc, owner, type, quality, quantity);
   const openingResult = resolved.valid
     ? decodeConversationOpeningResult(resolved.script, Number(resolved.header?.mainPc) | 0, vmContext)
     : { lines: [], stopOpcode: 0, stopPc: -1, nextPc: -1 };
@@ -182,8 +183,9 @@ function startAuthoritativeConversation(
   const openingLines = canonicalizeOpeningLines(npcId, openingLinesRaw, fallback)
     .map((line: unknown) => renderConversationMacrosWithContext(String(line || "").trim(), vmContext))
     .filter(Boolean);
-  const sessionId = nodeCrypto.randomUUID();
+  const sessionId = state.nextSessionId ? state.nextSessionId() : nodeCrypto.randomUUID();
   const session: ConversationSessionRuntime = {
+    ownerId: input.ownerId,
     sessionId,
     npcId,
     targetName,
@@ -227,6 +229,10 @@ function replyAuthoritativeConversation(
   if (!sessions || !session) {
     return { ok: false, http: 404, code: "conversation_session_not_found", message: "conversation session not found" };
   }
+  if (session.ownerId && session.ownerId !== input.ownerId) {
+    return { ok: false, http: 403, code: "conversation_not_owned", message: "Conversation belongs to another character" };
+  }
+  session.vmContext.giveObject = (pc, owner, type, quality, quantity) => state.grantItem?.(session.npcId, pc, owner, type, quality, quantity);
   const query = typed || "bye";
   if (String(query).toLowerCase() === "bye" || String(query).toLowerCase() === "farewell") {
     delete sessions[sessionId];

@@ -1397,3 +1397,23 @@ assert.deepEqual(inventorySyncFailureDiagRuntime("offline"), {
 });
 
 console.log("net_world_runtime_test: ok");
+
+{
+  // C_155D_0CF5: readied objects (coord use EQUIP) are on the paperdoll, not in the bag grid.
+  const carried = (object_key: string, status: number, type: number, amount = 1) => ({
+    amount, frame: 0, holder_id: "avatar", holder_key: "", holder_kind: "npc", inventory_key: "",
+    object_key, source_kind: "spawned", source_object_key: "", status, tile_id: 0x200 + type, type, x: 0, y: 0, z: 0
+  });
+  const objects = [
+    carried("readied-torch", 0x18, 0x5a),
+    carried("bag-torches", 0x10, 0x5a, 3),
+    carried("readied-sword", 0x18 | 1, 0x43),
+    carried("bag-shovel", 0x10, 0x68)
+  ];
+  const entries = inventoryDisplayEntriesFromObjectsRuntime(objects);
+  assert.deepEqual(entries.map((entry) => [entry.type, entry.count]), [[0x5a, 3], [0x68, 1]]);
+  assert.equal(inventoryObjectForDropSelectionRuntime(objects, { kind: "inventory", index: 0 })?.object_key, "bag-torches",
+    "a bag stack never resolves to the readied object of its type");
+  assert.equal(inventoryObjectForDropSelectionRuntime(objects, { kind: "object", object_key: "readied-sword" })?.object_key, "readied-sword");
+  assert.equal(inventoryObjectForDropSelectionRuntime(objects, { kind: "object", object_key: "gone" }), null);
+}

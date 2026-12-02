@@ -104,17 +104,19 @@ Side effects:
 ## `POST /api/auth/login`
 
 - Auth: no
-- Purpose: login or implicit account creation.
+- Purpose: login, or explicit account creation with `create: true`.
 
 Request body:
 
 - `username` string (min length 2)
 - `password` string (required)
+- `create` boolean (optional): register a new account
 
 Behavior:
 
-- creates user if username not found.
-- validates plaintext password for existing user.
+- without `create`, an unknown username is `401 auth_invalid`, the same response as a wrong password.
+- with `create`, an existing username is `409 username_taken`; otherwise the account is created with a salted scrypt hash.
+- validates the scrypt password hash for an existing user.
 - issues bearer token.
 - prunes old presence entries for same user.
 
@@ -439,6 +441,9 @@ Success response:
 - `date_d`
 - `date_m`
 - `date_y`
+- `wind_dir` the wind where the caller stands (`WindDir`): -1 calm, 0..7 the direction it blows from, N round to NW. Calm on dungeon levels 1 to 4. The client prints it on the date line under the map
+- `console` the lines the world printed to the caller's character (`x-vm-character-id`) as time passed, `[{seq, text}]` oldest first, the newest 32 kept: "A torch burned out.", "A ring has vanished!", "A cloak has vanished!". The client prints those numbered above the last it printed, then the prompt; on its first poll of a session the log is history and nothing prints
+- `world_objects_revision` bumps whenever any world object is added, deleted or moved; the client refetches the objects around it when it changes
 
 Side effects:
 
@@ -505,6 +510,135 @@ Success response:
 Errors:
 
 - `401 auth_required/auth_invalid`
+
+---
+
+## `POST /api/world/objects/look`
+
+- Auth: yes
+- Purpose: the server half of Look (`C_27A1_0C67`): an object's weight, the books it reads, and the search a Look within reach makes.
+
+Request body:
+
+- `actor_id` the caller's own avatar
+- `target_key` an object on the map, or one held by the caller's character
+- `request_id` optional, replays the stored receipt
+
+Success response:
+
+- `target` the looked-at object
+- `weight` `GetWeight + Encumbrance`, in tenths of a stone
+- `readable` `BOOK.DAT` qualities read, or `null`
+- `search` `{secret_door, found[]}`, or `null` when no search ran
+- `added[]`, `removed[]` the objects a lever, switch or crank (`C_27A1_4479`, `C_27A1_4672`, `C_27A1_433D`) put on the map, and the keys of those it deleted
+- `changed`, `object_revision`
+
+Errors:
+
+- `401 auth_required/auth_invalid`
+- `404` when the target is neither on the map nor held by the caller
+
+---
+
+## `POST /api/world/objects/use`
+
+- Auth: yes
+- Purpose: the original Use verb for doors, secret doors, chests, barrels, crates, light sources and food (sim-core `u6_world_use`, `seg_27a1`), and on the server for drinks, the rubber duck, the Gargish scroll, beehives, butter churns, wells, fishing poles and fountains (`net/use_household_runtime.ts`) and passthroughs, levers, switches and drawbridge cranks (`net/use_mechanism_runtime.ts`), picks and shovels (`net/use_dig_runtime.ts`), potions (`net/use_potion_runtime.ts`) and torches (`net/use_torch_runtime.ts`).
+
+Request body:
+
+- `actor_id` the caller's own avatar
+- `target_key` an object on the map, or one held by the caller's character
+- `request_id` optional, replays the stored receipt
+- `wish` optional, a fountain's wish: what was typed at "Wish for: " after a Y, at most 9 characters. Without it a fountain asks
+- `direction` optional, a pick's or shovel's answer to "Direction:", 0 North round clockwise to 7 Northwest. Without it a readied tool asks; anything else is `400 bad_direction`
+- `whom` optional, a potion's answer to "On whom: ": the cell `{x, y}` chosen, on the drinker's level and at most 7 cells away in each axis (`SelectRange`). Without it a potion asks; anything else is `400 bad_whom`
+
+Success response (HTTP 200, also for "Not now!" and "Out of range!" with `ok: false`):
+
+- `target` the object after the use
+- `message`, `message_text` the console result ("opened!", "closed!", "<name> is lit.", …); `message` 15 means a trap sprang, 17 that the server wrote the line itself ("You drink it.", "Done", "You need a bucket.", …)
+- `search`, `found[]` whether the original searched (`C_27A1_09A1`) and what spilled onto the cell
+- `trap` `{kind: "acid"|"poison"|"bomb"|"gas", hits: [{character_id, name, damage, poisoned, killed, hp, severity}]}` when a trapped chest or door opened (`C_27A1_28A3`), otherwise `null`
+- `consumed`, `used_up` food was eaten (`C_27A1_5F43`), and the last of it deleted
+- `inventory_changed` the caller's inventory gained, lost or changed an object (churn, well, beehive, fountain)
+- `prompt` `"wish"` when a fountain asks "Make a wish?" (`message_text`); nothing changed. The client waits for a key and, after a Y, the line typed at "Wish for: ", then sends the Use again with `wish`
+- `prompt` `"direction"` when a readied pick or shovel asks "Direction:" (`C_27A1_4FC6`); nothing changed. The client waits for an arrow or keypad key (anything else prints "nowhere." and ends the Use), then sends the Use again with `direction`. The answer's response carries `direction` (`"East."`), the end of the prompt's line, and `message_text`: "Not readied.", "You dig a hole.", "You find a gold nugget.", "You find a water fountain.", "Failed" or "No effect"; what a dig turned up is in `added[]`
+- `prompt` `"whom"` when a potion asks "On whom: " (`C_27A1_3832`); nothing changed. The client opens the Use cursor and sends the Use again with `whom`; Esc prints "nothing". The answer's `whom` is `{character_id, name, hp, npc_status, invisible}` for the character standing in the cell, who gets the potion by its frame (awaken, cure, heal 1..30, poison, sleep, protection, invisibility, x-ray), with `lines` the console lines after "On whom: <name>" (`["", "No effect"]`, `["", "Done"]` or none), `show_hit`, `halo`, `xray`, and `consumed` (the potion is deleted). `whom` is `null` when no character stands there; nothing changes, and the client prints the name of the NPC or object it selected and "No effect", or "nothing"
+- A torch (`C_27A1_2FD1`): a lit one is deleted with "A torch burned out."; an unlit one, with a hand free, is lit (frame 1, ObjStatus `LIT`, 200 minutes in its quantity) with "Torch is lit.", and readied in a free hand when it came from the bag. Of a stack, one torch is split off first: on the map it is a new lit object in `added` beside the stack, carried it is readied lit. `torch` is the torch lit; `lines` is `["", text]`. With both hands full: "No free hand to hold the torch." and nothing changes
+- `wind_dir` the wind where the caller stands after the use, as in the clock; a fan turns it
+- `speaks_gargish` true once the character has studied the Gargish scroll; Look then shows Gargish text
+- `changed`, `object_revision`
+
+Errors:
+
+- `401 auth_required/auth_invalid`
+- `403` when `actor_id` is not the caller's
+- `404` when the target is neither on the map nor held by the caller
+- `422 use_not_ported` for object types whose handler is not ported
+
+---
+
+## `POST /api/world/objects/ready`
+
+- Auth: yes
+- Purpose: Ready (`C_155D_144B`) a bag object onto the paperdoll, or Unready (`C_155D_1738`) a readied one back into the bag. The client sends it for a click on a bag object (not a container) or a paperdoll slot with no command waiting, as `seg_0C9C` does.
+
+Request body (`contracts/world_ready_request.schema.json`):
+
+- `actor_id` the caller's own avatar
+- `target_key` with `ready: true`, an object in the caller's bag (coord use INVEN); with `ready: false`, one the caller has readied (EQUIP)
+- `ready` `true` for Ready, `false` for Unready
+- `request_id` optional, replays the stored receipt
+
+Success response (HTTP 200, also for a refusal with `ok: false`):
+
+- `ok` false when nothing changed
+- `message_text` the line after the "Ready-"/"Unready-" one, following a blank line, or `""`. Ready: "Can't be readied!" (fits no slot), "Too heavy!" (its weight and what is readied pass ten times STR), "No place to put!" (the slot is full); the amulet of submission is refused silently. Unready: "Magical energy prevents you from removing the amulet." (it stays), "A torch burned out." (a lit torch is deleted)
+- `halo` `true` when the invisibility ring or storm cloak went on or came off (the original plays its halo effect); readying the ring makes the character invisible, and unreadying it ends that
+- `inventory_changed`, `changed`, `object_revision`
+
+A torch is split off its stack when readied, and goes back onto the bag's torches when unreadied.
+
+Errors:
+
+- `400 bad_ready` when `ready` is not a boolean
+- `401 auth_required/auth_invalid`, `403` when `actor_id` is not the caller's
+- `404 object_not_found` when the target is not in the caller's bag (Ready) or not readied by the caller (Unready)
+
+The older `equip` verb of `/api/world/objects/interact` keeps the same rules: an object Ready would refuse, or a torch, is `409 ready_refused` with the console text as the message. A readied amulet of submission cannot be dropped or put away (`409 object_stuck`). Dropping a readied lit torch deletes it instead (`C_155D_1666`): the response has `burned_out: true` and `message_text` "A torch burned out.".
+
+A `drop` may carry `quantity`, the answer to "How many?" (`C_27A1_13BE`) for a counted stack in the bag: 1 to the stack's count, else `400 bad_quantity` (also for an object that is not counted). Less than the whole count splits the stack: `target` is a new object holding the part dropped, with the quality byte kept (QualQuan), and the rest stays held. Interaction responses carry the object's `amount`.
+
+---
+
+## `POST /api/world/objects/use-on`
+
+- Auth: yes
+- Purpose: use a key or lock pick on a door or chest (`C_27A1_2D8E`).
+
+Request body:
+
+- `actor_id` the caller's own avatar
+- `tool_key` a key (`0x040`) or lock pick (`0x03F`), on the map within one tile or held by the caller's character
+- `target_key` an object on the map, or one held by the caller's character
+- `request_id` optional, replays the stored receipt
+
+Success response (HTTP 200, also for "Out of range!" with `ok: false`):
+
+- `stage` `"tool"` when the tool itself was out of reach, otherwise `"target"`
+- `tool`, `target` the objects after the use
+- `tool_used_up` true when the last lock pick of a stack broke
+- `message`, `message_text` the console result ("locked!", "unlocked!", "Key broke.", "No effect", …)
+- `newline` whether the original prints a blank line before the result
+- `changed`, `object_revision`
+
+Errors:
+
+- `400 use_not_key` when the tool is not a key or lock pick
+- `401 auth_required/auth_invalid`
+- `403` when `actor_id` is not the caller's
+- `404 object_not_found` when either object is neither on the map nor held by the caller
 
 ---
 

@@ -28,10 +28,14 @@ import type {
   EmailDeliveryMetaRuntime
 } from "./email_runtime.ts";
 import type { U6MapRuntime as U6MapRuntimeType } from "./world_map_runtime.ts";
-import type { WorldObject, WorldObjectState } from "./world_object_types.ts";
+import type { WorldObject, WorldObjectState, WorldObjectDeltas } from "./world_object_types.ts";
 import type { ConversationSessionMapRuntime } from "./conversation_runtime_types.ts";
 import type { WorldObjectInteractionVerb, WorldRouteInteractionVerb } from "../common/world_interaction_contract.ts";
 
+const { grantNpcItemRuntime }: typeof import("./npc_grant_runtime.ts") = require("./npc_grant_runtime.ts");
+const { ServerStateStore, authoritativeStateHashRuntime }: typeof import("./server_state_store.ts") = require("./server_state_store.ts");
+const { applyAvatarMoveRuntime, normalizeAvatarProgressRuntime, migrateLegacyAvatarRuntime, ownedCharacterRuntime, pushAvatarConsoleLineRuntime, rememberReceiptRuntime, u6GameHourRuntime }: typeof import("./avatar_runtime.ts") = require("./avatar_runtime.ts");
+import type { AvatarProgressRuntime } from "./avatar_runtime.ts";
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -44,8 +48,39 @@ const {
   OBJ_COORD_USE_INVEN,
   OBJ_COORD_USE_EQUIP,
   coordUseOfStatus,
-  applyCanonicalWorldInteractionCommand
+  applyCanonicalWorldInteractionCommand,
+  applyCanonicalDoorState,
+  applyCanonicalWorldUse,
+  applyCanonicalWorldUseKey
 } = require("./world_interaction_bridge.ts");
+const { u6EncumbranceRuntime, u6LookCanReadRuntime, u6ObjectWeightRuntime }: typeof import("../common/u6_object_stats.ts") = require("../common/u6_object_stats.ts");
+const { WORLD_USE_MESSAGE, isWorldUseKeyTypeRuntime, isWorldUsePortedTypeRuntime, worldUseMessageTextRuntime }: typeof import("../common/world_use_contract.ts") = require("../common/world_use_contract.ts");
+const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6GetDexRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
+import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
+const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
+const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
+
+/** OSI_rand for every server-side roll a command makes; VM_SERVER_RNG_SEED makes it repeatable. */
+const osiRand = createOsiRandRuntime(serverRngSeedFromEnvRuntime(process.env));
+/** OSI_rand for the rolls the passing of time makes (see clockRngSeedRuntime). */
+const clockOsiRand = createOsiRandRuntime(clockRngSeedRuntime(serverRngSeedFromEnvRuntime(process.env)));
+const { u6ExplosionHitsRuntime, u6SpringTrapRuntime }: typeof import("./trap_runtime.ts") = require("./trap_runtime.ts");
+const { u6WindAtLevelRuntime, u6WindFromObjlistRuntime, u6WindStepRuntime }: typeof import("./wind_runtime.ts") = require("./wind_runtime.ts");
+const {
+  u6EquipmentLayoutRuntime, u6ReadyPlanRuntime, u6UnreadyPlanRuntime, u6WornMagicEffectRuntime, U6_OBJ_AMULET_OF_SUBMISSION, U6_OBJ_TORCH,
+  U6_SLOT_LEFT_HAND, U6_SLOT_RIGHT_HAND
+}: typeof import("../common/u6_equipment.ts") = require("../common/u6_equipment.ts");
+const { isU6DigToolTypeRuntime, u6DigUseRuntime, U6_OBJ_DUG_HOLE }: typeof import("./use_dig_runtime.ts") = require("./use_dig_runtime.ts");
+const { u6DropHowManyCountRuntime, u6SplitStackAmountsRuntime }: typeof import("../common/u6_drop_quantity.ts") = require("../common/u6_drop_quantity.ts");
+const {
+  U6_OBJ_STATUS_LIT, U6_TORCH_LIT_FRAME, isU6TorchTypeRuntime, u6LitTorchAmountRuntime, u6TorchUsePlanRuntime
+}: typeof import("./use_torch_runtime.ts") = require("./use_torch_runtime.ts");
+const { isU6PotionTypeRuntime, u6PotionUseRuntime, U6_POTION_PROMPT_TEXT }: typeof import("./use_potion_runtime.ts") = require("./use_potion_runtime.ts");
+const { isU6HouseholdUseTypeRuntime, u6HouseholdUseRuntime, U6_FOUNTAIN_WISH_MAX_CHARS }: typeof import("./use_household_runtime.ts") = require("./use_household_runtime.ts");
+const {
+  isU6MechanismUseTypeRuntime, isU6PassthroughTypeRuntime, u6DrawbridgeUseRuntime, u6LeverUseRuntime, u6PassthroughUseRuntime,
+  U6_NO_DRAWBRIDGE_TEXT, U6_OBJ_CRANK, U6_OBJ_DRAWBRIDGE, U6_OBJ_MECHANISM_MARKER
+}: typeof import("./use_mechanism_runtime.ts") = require("./use_mechanism_runtime.ts");
 const {
   normalizeWorldRouteInteractionVerbRuntime,
   worldObjectInteractionVerbListRuntime
@@ -57,7 +92,9 @@ const { analyzeContainmentChainViaSimCore, analyzeContainmentChainsBatchViaSimCo
 const { selectWorldObjectsViaSimCore } = require("./world_objects_query_bridge.ts");
 const { U6MapRuntime } = require("./world_map_runtime.ts");
 const {
+  activeObjectsAnchoredAt,
   canNpcStepInto,
+  canAvatarStepInto,
   objectFootprintCells,
   refreshWorldObjectIndexes
 } = require("./world_object_collision.ts");
@@ -77,10 +114,27 @@ const {
   findActiveObjectByKey,
   normalizeWorldObjectDeltas,
   persistPatchedObject,
+  persistObjectFrameRuntime,
+  containerHasTrapRuntime,
+  containedObjectsDeepRuntime,
+  containedObjectsInFindInvOrderRuntime,
+  consumeOneOfStackRuntime,
+  useUpOneRuntime,
+  giveInventoryObjectRuntime,
+  addInventoryObjectRuntime,
+  persistObjectCoordUseRuntime,
+  persistObjectAmountRuntime,
+  persistObjectTypeRuntime,
+  deleteWorldObjectRuntime,
+  splitStackRuntime,
+  spawnMapObjectRuntime,
+  lookSearchWorldObjectRuntime,
+  spillContainerContentsRuntime,
   worldObjectMeta: buildWorldObjectMeta
-} = require("./world_object_state_runtime.ts");
+}: typeof import("./world_object_state_runtime.ts") = require("./world_object_state_runtime.ts");
 const {
-  buildWorldObjectStateFromBaselineRuntime
+  buildWorldObjectStateFromBaselineRuntime,
+  loadBaseTileMapForWorldObjectsRuntime
 } = require("./world_object_baseline_runtime.ts");
 const {
   INTRO_PHASE_POST_RUNTIME,
@@ -109,6 +163,9 @@ const {
   isValidEmailRuntime,
   listUserCharactersRuntime,
   loginAccountRuntime,
+  migratePasswordRuntime,
+  issuePasswordResetRuntime,
+  resetAccountPasswordRuntime,
   normalizeEmailRuntime,
   normalizeServerCharactersRuntime,
   normalizeServerTokensRuntime,
@@ -166,16 +223,16 @@ const {
 const {
   appendJsonLineRuntime,
   ensureServerDataDirRuntime,
-  readJsonFileValidatedRuntime,
-  readJsonLinesRuntime,
-  writeJsonFileRuntime
+  readJsonLinesRuntime
 } = require("./server_file_store.ts");
 const {
+  bufferRequestBodyRuntime,
   readJsonBodyOrErrorRuntime,
   sendCorsPreflightRuntime,
   sendErrorRuntime: sendError,
   sendJsonRuntime: sendJson
-} = require("./server_http_runtime.ts");
+}: typeof import("./server_http_runtime.ts") = require("./server_http_runtime.ts");
+import type { BufferedRequestBodyRuntime } from "./server_http_runtime.ts";
 
 const HOST = process.env.VM_NET_HOST || "127.0.0.1";
 const PORT = Number.parseInt(process.env.VM_NET_PORT || "8081", 10);
@@ -183,10 +240,26 @@ const DATA_DIR = process.env.VM_NET_DATA_DIR || path.join(__dirname, "data");
 const RUNTIME_DIR = process.env.VM_NET_RUNTIME_DIR || path.join(__dirname, "..", "assets", "runtime");
 const OBJECT_BASELINE_DIR = process.env.VM_NET_OBJECT_BASELINE_DIR || path.join(__dirname, "..", "assets", "runtime", "savegame");
 const MAX_BODY = 1024 * 1024;
+
+/** WindDir from the saved game's OBJLIST: the wind a new world starts with. */
+function savedGameWindDir(): number {
+  try {
+    const name = fs.readdirSync(OBJECT_BASELINE_DIR).find((entry: string) => /^objlist$/i.test(entry));
+    return u6WindFromObjlistRuntime(name ? fs.readFileSync(path.join(OBJECT_BASELINE_DIR, name)) : null);
+  } catch {
+    return u6WindFromObjlistRuntime(null);
+  }
+}
 const SERVER_TICK_MS = Math.max(50, Number.parseInt(process.env.VM_NET_TICK_MS || "100", 10) || 100);
 // Ultima VI Online documents this schedule cadence as one in-game day per real hour.
 const SERVER_TICKS_PER_MINUTE = Math.max(1, Number.parseInt(process.env.VM_NET_TICKS_PER_MINUTE || "25", 10) || 25);
 const SERVER_CLOCK_CATCHUP_MAX_MS = Math.max(0, Number.parseInt(process.env.VM_NET_CLOCK_CATCHUP_MAX_MS || "5000", 10) || 5000);
+// Clock-only progress is checkpointed at most this often. Keeping it within the catch-up window lets
+// a rollback or restart replay the unsaved ticks from wall time instead of losing them.
+const SERVER_CLOCK_PERSIST_MS = Math.min(
+  SERVER_CLOCK_CATCHUP_MAX_MS || 5000,
+  Math.max(0, Number.parseInt(process.env.VM_NET_CLOCK_PERSIST_MS || "5000", 10) || 5000)
+);
 const SERVER_MINUTES_PER_HOUR = 60;
 const SERVER_HOURS_PER_DAY = 24;
 const SERVER_DAYS_PER_MONTH = 28;
@@ -213,11 +286,20 @@ const FILES = {
   presence: path.join(DATA_DIR, "presence.json"),
   worldClock: path.join(DATA_DIR, "world_clock.json"),
   npcRuntime: path.join(DATA_DIR, "world_npc_runtime.json"),
+  npcStates: path.join(DATA_DIR, "world_npc_states.json"),
   criticalPolicy: path.join(DATA_DIR, "critical_item_policy.json"),
   recoveriesLog: path.join(DATA_DIR, "critical_item_recoveries.log"),
   worldObjectDeltas: path.join(DATA_DIR, "world_object_deltas.json"),
   worldInteractionLog: path.join(DATA_DIR, "world_interaction_log.json")
 };
+const stateStore = new ServerStateStore(DATA_DIR, Object.values(FILES).filter((file: string) => file.endsWith(".json")));
+let activeRequestNowMs: number | null = null;
+function requestTimeMs(): number { return activeRequestNowMs ?? Date.now(); }
+let activeCommand: { method: string; route: string; now_ms: number; body?: unknown } | null = null;
+let stateCheckpoint: { seq: number; hash: string } | null = null;
+function readStateRecord<T>(file: string, fallback: T, validate: (raw: unknown) => T | null | undefined): T {
+  return stateStore.read(file, fallback, validate);
+}
 const INTRO_PHASE_PRE = INTRO_PHASE_PRE_RUNTIME;
 const INTRO_PHASE_POST = INTRO_PHASE_POST_RUNTIME;
 
@@ -248,6 +330,14 @@ type ServerState = {
 };
 
 type ServerRequestBody = {
+  character_id?: unknown;
+  dx?: unknown;
+  dy?: unknown;
+  seq?: unknown;
+  open?: unknown;
+  ready?: unknown;
+  reset_token?: unknown;
+  request_id?: unknown;
   actor_id?: unknown;
   actor_x?: unknown;
   actor_y?: unknown;
@@ -272,9 +362,14 @@ type ServerRequestBody = {
   sim_core_version?: unknown;
   snapshot_base64?: unknown;
   target_key?: unknown;
+  tool_key?: unknown;
   typed?: unknown;
   username?: unknown;
   verb?: unknown;
+  wish?: unknown;
+  direction?: unknown;
+  whom?: unknown;
+  quantity?: unknown;
 };
 
 function nowIso() {
@@ -296,54 +391,17 @@ function asServerRequestBody(raw: unknown): ServerRequestBody {
   return raw as ServerRequestBody;
 }
 
-function characterIdsForUser(state: ServerState, userId: unknown): Set<string> {
-  const uid = String(userId || "").trim();
-  const out = new Set<string>();
-  if (!uid) {
-    return out;
-  }
-  for (const character of state.characters || []) {
-    if (String(character?.user_id || "") !== uid) {
-      continue;
-    }
-    const id = String(character?.character_id || "").trim();
-    if (id) {
-      out.add(id);
-    }
-  }
-  return out;
-}
-
-function resolveHeldWorldObjectActorIdRuntime(args: {
-  actorId: string;
-  state: ServerState;
-  target: WorldObject;
-  userId: string;
-  verb: WorldRouteInteractionVerb;
-}): string {
-  const verb = args.verb;
-  const actorId = String(args.actorId || "").trim();
-  if (actorId !== String(args.userId || "").trim()) {
-    return actorId;
-  }
-  if (verb !== "drop" && verb !== "put" && verb !== "equip") {
-    return actorId;
-  }
-  const holderId = String(args.target?.holder_id || "").trim();
-  if (!holderId) {
-    return actorId;
-  }
-  return characterIdsForUser(args.state, args.userId).has(holderId) ? holderId : actorId;
-}
-
 async function readBodyOrBadJson(req: IncomingMessage, res: ServerResponse): Promise<{ ok: true; body: ServerRequestBody } | { ok: false }> {
-  return readJsonBodyOrErrorRuntime({
+  const result = await readJsonBodyOrErrorRuntime({
     req,
     res,
+    buffered: bufferedRequestBodies.get(req),
     maxBodyBytes: MAX_BODY,
     coerce: asServerRequestBody,
     errorMessage
   });
+  if (activeCommand && result.ok) activeCommand.body = result.body;
+  return result;
 }
 
 function defaultWorldSnapshot(): WorldSnapshotRuntime {
@@ -414,7 +472,7 @@ function updateNpcScheduleStates(state: ServerState, elapsedTicks: number): void
 function buildWorldObjectState(runtimeDir: string, rawDeltas: unknown): WorldObjectState {
   return buildWorldObjectStateFromBaselineRuntime({
     nowIso,
-    nowMs: () => Date.now(),
+    nowMs: () => requestTimeMs(),
     objectBaselineDir: OBJECT_BASELINE_DIR,
     rawDeltas,
     runtimeDir
@@ -430,14 +488,16 @@ function worldObjectMeta(state: Pick<ServerState, "worldObjects">) {
   };
 }
 
-function expireDueWorldObjectLifecycles(state: ServerState, nowMs = Date.now()): boolean {
+function expireDueWorldObjectLifecycles(state: ServerState, nowMs = requestTimeMs()): boolean {
   state.recentExpiredWorldObjectKeys = [];
   const expiration = expireDueWorldObjectLifecycleDeltasRuntime(state, nowMs);
   if (!expiration.changed) {
     return false;
   }
   state.recentExpiredWorldObjectKeys = expiration.expired_object_keys;
+  const revision = state.worldObjects.revision;
   state.worldObjects = buildWorldObjectState(RUNTIME_DIR, state.worldObjects.deltas);
+  state.worldObjects.revision = revision;
   refreshWorldObjectIndexes(state);
   return true;
 }
@@ -445,9 +505,9 @@ function expireDueWorldObjectLifecycles(state: ServerState, nowMs = Date.now()):
 function reloadWorldObjectBaseline(state: ServerState): void {
   state.worldObjects = buildWorldObjectState(RUNTIME_DIR, null);
   state.mapRuntime = new U6MapRuntime(RUNTIME_DIR);
-  writeJsonFileRuntime(FILES.worldObjectDeltas, []);
+
   state.worldInteractionLog = defaultWorldInteractionLogRuntime();
-  writeJsonFileRuntime(FILES.worldInteractionLog, state.worldInteractionLog);
+
 }
 
 function advanceWorldClockMinute(clock: Parameters<typeof advanceWorldClockMinuteRuntime>[0]): void {
@@ -459,10 +519,11 @@ function advanceWorldClockMinute(clock: Parameters<typeof advanceWorldClockMinut
   });
 }
 
-function updateAuthoritativeClock(state: ServerState): WorldClockRuntime {
-  const nowMs = Date.now();
+/** Advances the clock to wall time; reports whether any tick elapsed. */
+function updateAuthoritativeClock(state: ServerState): { clock: WorldClockRuntime; advanced: boolean } {
+  const nowMs = requestTimeMs();
   if (!state.worldClock) {
-    state.worldClock = defaultWorldClockRuntime();
+    state.worldClock = defaultWorldClockRuntime(Date.now(), savedGameWindDir());
   }
   const clock = state.worldClock;
   let deltaMs = nowMs - Number(clock.last_advanced_at_ms || 0);
@@ -474,85 +535,841 @@ function updateAuthoritativeClock(state: ServerState): WorldClockRuntime {
   }
   const steps = Math.floor(deltaMs / SERVER_TICK_MS);
   if (steps <= 0) {
-    return clock;
+    return { clock, advanced: false };
   }
   for (let i = 0; i < steps; i += 1) {
     clock.tick = (clock.tick + 1) >>> 0;
     if ((clock.tick % SERVER_TICKS_PER_MINUTE) === 0) {
       advanceWorldClockMinute(clock);
+      // C_0A33_1355 runs C_0A33_12F6(0) as time passes.
+      clock.wind_dir = u6WindStepRuntime(clock.wind_dir, clockOsiRand);
+      runStatusMinute();
     }
   }
   clock.last_advanced_at_ms = nowMs - (deltaMs % SERVER_TICK_MS);
   rebuildNpcRuntimeState(state);
   updateNpcScheduleStates(state, steps);
-  return clock;
+  return { clock, advanced: true };
 }
 
 function loadState(): ServerState {
   ensureDataDir();
-  const rawWorldObjectDeltas = readJsonFileValidatedRuntime(FILES.worldObjectDeltas, null, normalizeWorldObjectDeltas);
+  const rawWorldObjectDeltas = readStateRecord<WorldObjectDeltas | null>(FILES.worldObjectDeltas, null, normalizeWorldObjectDeltas);
+  if (rawWorldObjectDeltas) for (const respawn of Object.values(rawWorldObjectDeltas.respawns)) {
+    if (respawn.respawn_ms !== 300000) {
+      respawn.respawn_ms = 300000;
+      respawn.due_at_ms = respawn.taken_at_ms + 300000;
+    }
+  }
   const worldObjects = buildWorldObjectState(RUNTIME_DIR, rawWorldObjectDeltas);
   const npcBaseline = loadNpcBaselineRuntime(RUNTIME_DIR);
   const scheduleRuntime = loadScheduleRuntime(RUNTIME_DIR);
   const state: ServerState = {
-    users: readJsonFileValidatedRuntime(FILES.users, [], normalizeServerUsersRuntime),
-    tokens: readJsonFileValidatedRuntime(FILES.tokens, [], normalizeServerTokensRuntime),
-    characters: readJsonFileValidatedRuntime(FILES.characters, [], normalizeServerCharactersRuntime),
-    worldSnapshot: readJsonFileValidatedRuntime(FILES.worldSnapshot, defaultWorldSnapshot(), (raw: unknown) => normalizeWorldSnapshotRuntime(raw, nowIso())),
-    presence: readJsonFileValidatedRuntime(FILES.presence, [], normalizePresenceRowsRuntime),
-    worldClock: readJsonFileValidatedRuntime(FILES.worldClock, defaultWorldClockRuntime(), normalizeWorldClockRuntime),
+    users: readStateRecord(FILES.users, [], normalizeServerUsersRuntime),
+    tokens: readStateRecord(FILES.tokens, [], normalizeServerTokensRuntime),
+    characters: readStateRecord(FILES.characters, [], normalizeServerCharactersRuntime),
+    worldSnapshot: readStateRecord(FILES.worldSnapshot, defaultWorldSnapshot(), (raw: unknown) => normalizeWorldSnapshotRuntime(raw, nowIso())),
+    presence: readStateRecord(FILES.presence, [], normalizePresenceRowsRuntime),
+    worldClock: readStateRecord(FILES.worldClock, defaultWorldClockRuntime(Date.now(), savedGameWindDir()), (raw: unknown) => normalizeWorldClockRuntime(raw, Date.now(), savedGameWindDir())),
     npcBaseline,
     scheduleRuntime,
-    npcRuntimePersist: readJsonFileValidatedRuntime(FILES.npcRuntime, defaultNpcRuntimeStateRuntime(npcBaseline), (raw: unknown) => normalizeNpcRuntimeStateRuntime(raw, npcBaseline)),
+    npcRuntimePersist: readStateRecord(FILES.npcRuntime, defaultNpcRuntimeStateRuntime(npcBaseline), (raw: unknown) => normalizeNpcRuntimeStateRuntime(raw, npcBaseline)),
     introState: {
       phase: INTRO_PHASE_POST
     },
     npcRuntime: null,
     npcRuntimeById: new Map<number, NpcRenderableEntry>(),
-    npcStates: [],
+    npcStates: readStateRecord(FILES.npcStates, [], (raw: unknown) => {
+      if (!Array.isArray(raw) || !raw.every(row => row && typeof row === "object" && Number.isInteger(row.npc_id) && Number.isInteger(row.x) && Number.isInteger(row.y) && Number.isInteger(row.z))) return null;
+      return raw as ScheduledNpcStateRuntime[];
+    }),
     npcScheduleById: new Map<number, ScheduledNpcStateRuntime>(),
     npcPilot: [],
     npcPilotById: new Map<number, ScheduledNpcStateRuntime>(),
     conversationArchives: null,
     conversationSessions: Object.create(null),
-    criticalPolicy: readJsonFileValidatedRuntime(FILES.criticalPolicy, defaultCriticalPolicyRuntime(), normalizeCriticalPolicyRuntime),
+    criticalPolicy: readStateRecord(FILES.criticalPolicy, defaultCriticalPolicyRuntime(), normalizeCriticalPolicyRuntime),
     worldObjects,
     mapRuntime: new U6MapRuntime(RUNTIME_DIR),
     recentExpiredWorldObjectKeys: [],
-    worldInteractionLog: readJsonFileValidatedRuntime(FILES.worldInteractionLog, defaultWorldInteractionLogRuntime(), normalizeWorldInteractionLogRuntime)
+    worldInteractionLog: readStateRecord(FILES.worldInteractionLog, defaultWorldInteractionLogRuntime(), normalizeWorldInteractionLogRuntime)
   };
   if (!Array.isArray(state.presence)) {
     state.presence = [];
   }
   for (const user of state.users) {
     ensureUserSchemaRuntime(user);
+    migratePasswordRuntime(user);
+  }
+  for (const character of state.characters) {
+    character.progress = character.progress ? normalizeAvatarProgressRuntime(character.progress, npcBaseline.talkFlags || [], avatarBaselineStats(npcBaseline))
+      : migrateLegacyAvatarRuntime(character.snapshot_base64, npcBaseline.talkFlags || [], npcBaseline.party.slice(0, npcBaseline.partySize), avatarBaselineStats(npcBaseline));
   }
   rebuildNpcRuntimeState(state);
   ensureConversationRuntimeState(state, RUNTIME_DIR);
   return state;
 }
 
-function persistState(state: ServerState): void {
-  writeJsonFileRuntime(FILES.users, state.users);
-  writeJsonFileRuntime(FILES.tokens, state.tokens);
-  writeJsonFileRuntime(FILES.characters, state.characters);
-  writeJsonFileRuntime(FILES.worldSnapshot, state.worldSnapshot);
-  writeJsonFileRuntime(FILES.presence, state.presence);
-  writeJsonFileRuntime(FILES.worldClock, state.worldClock);
-  writeJsonFileRuntime(FILES.npcRuntime, state.npcRuntimePersist || defaultNpcRuntimeStateRuntime(state.npcBaseline));
-  writeJsonFileRuntime(FILES.criticalPolicy, state.criticalPolicy);
-  writeJsonFileRuntime(FILES.worldObjectDeltas, state.worldObjects.deltas);
-  writeJsonFileRuntime(FILES.worldInteractionLog, state.worldInteractionLog || defaultWorldInteractionLogRuntime());
+/** Every character starts with the attributes of the save's avatar, Party[0]. */
+function avatarBaselineStats(baseline: NpcBaselineRuntime): U6ActorStatsRuntime {
+  return baseline.actorStats?.[baseline.party?.[0] || 1] ?? U6_DEFAULT_ACTOR_STATS;
 }
 
-function prunePresence(state: ServerState, nowMs = Date.now()): void {
+let lastPersistAtMs = 0;
+
+/**
+ * Checkpoints clock and presence progress from polling routes at most every SERVER_CLOCK_PERSIST_MS.
+ * Commands that change authoritative state still call persistState directly.
+ */
+function persistPeriodicProgress(): void {
+  if (Date.now() - lastPersistAtMs >= SERVER_CLOCK_PERSIST_MS) persistState(state);
+}
+
+function persistState(state: ServerState): void {
+  lastPersistAtMs = Date.now();
+  const records = {
+    [FILES.users]: state.users,
+    [FILES.tokens]: state.tokens,
+    [FILES.characters]: state.characters,
+    [FILES.worldSnapshot]: state.worldSnapshot,
+    [FILES.presence]: state.presence,
+    [FILES.worldClock]: state.worldClock,
+    [FILES.npcRuntime]: state.npcRuntimePersist,
+    [FILES.npcStates]: state.npcStates,
+    [FILES.criticalPolicy]: state.criticalPolicy,
+    [FILES.worldObjectDeltas]: state.worldObjects.deltas,
+    [FILES.worldInteractionLog]: state.worldInteractionLog
+  };
+  const { last_advanced_at_ms: _wallClock, ...clock } = state.worldClock;
+  stateCheckpoint = stateStore.commit(records, {
+    clock,
+    avatars: state.characters.map(c => ({ character_id: c.character_id, user_id: c.user_id, progress: c.progress })),
+    objects: state.worldObjects.deltas,
+    npcs: state.npcStates,
+    interaction_log: state.worldInteractionLog
+  }, state.worldClock.tick, activeCommand);
+}
+
+function requireCharacter(user: ServerUserRuntime, requested: unknown, res: ServerResponse): ServerCharacterRuntime | null {
+  const character = ownedCharacterRuntime(state.characters, String(user.user_id), requested);
+  if (!character) sendError(res, 403, "character_not_owned", "Select a character belonging to this account");
+  else character.progress ??= normalizeAvatarProgressRuntime(null, state.npcBaseline.talkFlags || [], avatarBaselineStats(state.npcBaseline));
+  return character;
+}
+
+type CellRuntime = { x: number; y: number; z: number };
+
+/**
+ * Idempotent personal interaction receipts. Returns null after replying, either with the
+ * cached payload for a retried request or with an error for a reused/invalid request ID.
+ */
+function beginInteractionReceipt(res: ServerResponse, progress: AvatarProgressRuntime, rawRequestId: unknown, fingerprintInput: unknown) {
+  const requestId = String(rawRequestId || nodeCrypto.randomUUID());
+  if (!/^[a-zA-Z0-9:_-]{8,180}$/.test(requestId)) { sendError(res, 400, "bad_request_id", "Invalid interaction request ID"); return null; }
+  const fingerprint = authoritativeStateHashRuntime(fingerprintInput);
+  const existing = Object.hasOwn(progress.interaction_receipts, requestId) ? progress.interaction_receipts[requestId] : null;
+  if (existing) {
+    if (existing.fingerprint !== fingerprint) sendError(res, 409, "request_id_conflict", "Request ID was used for a different interaction");
+    else sendJson(res, 200, existing.payload);
+    return null;
+  }
+  return {
+    requestId,
+    commit: (payload: Record<string, unknown>) => { rememberReceiptRuntime(progress.interaction_receipts, requestId, { fingerprint, payload }); }
+  };
+}
+
+/** Range is measured to the footprint cell nearest the actor, as for multi-tile doors. */
+function nearestFootprintCell(target: WorldObject, actor: CellRuntime): CellRuntime {
+  const distance = (cell: CellRuntime) => Math.max(Math.abs(cell.x - actor.x), Math.abs(cell.y - actor.y));
+  const anchor = { x: Number(target.x) | 0, y: Number(target.y) | 0, z: Number(target.z) | 0 };
+  return objectFootprintCells(target, state.worldObjects.tileFlags)
+    .reduce((best: CellRuntime, cell: CellRuntime) => (distance(cell) < distance(best) ? cell : best), anchor);
+}
+
+function heldByCharacter(target: WorldObject, characterId: string): boolean {
+  return target.holder_kind === "npc" && String(target.holder_key || target.holder_id || "") === characterId;
+}
+
+/**
+ * Approximates the original FindLoc() top-object test of the Use verb ("Not now!").
+ * The port does not yet model the original location-chain order, so baseline objects that
+ * share a door cell (floor tiles, wall decor) never block; anything placed there at runtime,
+ * an NPC, or an avatar does.
+ */
+function useBlockerAt(target: WorldObject, character: ServerCharacterRuntime): { type: number; ignorable: boolean } | null {
+  const x = Number(target.x) | 0;
+  const y = Number(target.y) | 0;
+  const z = Number(target.z) | 0;
+  const tileFlags = state.worldObjects.tileFlags;
+  for (const obj of activeObjectsAnchoredAt(state, x, y, z)) {
+    const kind = String(obj.source_kind || "baseline");
+    if (obj === target || kind === "baseline" || kind === "") continue;
+    return { type: Number(obj.type) & 0x3ff, ignorable: !!tileFlags && (tileFlags[Number(obj.tile_id) & 0x7ff] & 0x10) !== 0 };
+  }
+  return actorStandsAt(character, x, y, z) ? { type: 0, ignorable: false } : null;
+}
+
+/**
+ * The authoritative half of Look (C_27A1_0C67): the object's total weight, the
+ * book qualities it would read, and the search, which can spill a container or
+ * reveal a secret door. The client words the result.
+ */
+function lookAtWorldObject(target: WorldObject, onMap: boolean, actor: CellRuntime) {
+  const typeWeights = state.worldObjects.typeWeights;
+  const weight = u6ObjectWeightRuntime(target, typeWeights)
+    + u6EncumbranceRuntime(containedObjectsDeepRuntime(state, target), typeWeights);
+  const anchor = onMap ? nearestFootprintCell(target, actor) : actor;
+  const withinReach = Math.abs(anchor.x - actor.x) <= 1 && Math.abs(anchor.y - actor.y) <= 1;
+  const quality = (obj: WorldObject) => (Number(obj.amount) >> 8) & 0xff;
+  let readable: number[] | null = null;
+  if (u6LookCanReadRuntime(target.type, { carried: !onMap, withinReach })) {
+    // Carried, the object's own text; on the map, the text of every object on the cell.
+    const sources = onMap ? activeObjectsAnchoredAt(state, target.x, target.y, target.z) : [target];
+    readable = sources.map(quality).filter((q: number) => q !== 0);
+  }
+  // The original searches only when nothing was read, and only within reach.
+  const search = onMap && withinReach && !readable?.length ? lookSearchWorldObjectRuntime(state, target) : null;
+  const changed = !!search && (search.secretDoor || search.found.length > 0);
+  if (changed) refreshWorldObjectIndexes(state);
+  return {
+    ok: true,
+    target: { ...target },
+    weight,
+    readable,
+    search: search ? { secret_door: search.secretDoor, found: search.found.map((obj) => ({ ...obj })) } : null,
+    changed,
+    object_revision: (stateCheckpoint?.seq || 0) + 1
+  };
+}
+
+/**
+ * C_27A1_2D8E: a key or lock pick used "On" a door or chest. The tool itself
+ * must be in reach first, as for any Use; a broken lock pick is used up.
+ */
+function useKeyOnWorldObject(tool: WorldObject, target: WorldObject, progress: AvatarProgressRuntime) {
+  const actor = progress.position;
+  const type = Number(target.type) & 0x3ff;
+  const onMap = (obj: WorldObject) => coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ;
+  const result = (fields: { ok: boolean; stage: "tool" | "target"; message: number; newline: boolean; toolUsedUp?: boolean; changed?: boolean }) => ({
+    ok: fields.ok, stage: fields.stage, tool: { ...tool }, tool_used_up: !!fields.toolUsedUp, target: { ...target },
+    message: fields.message, message_text: worldUseMessageTextRuntime(fields.message, type), newline: fields.newline,
+    changed: !!fields.changed, object_revision: (stateCheckpoint?.seq || 0) + 1
+  });
+  if (onMap(tool)) {
+    // C_27A1_6179 checks the tool's own reach and stops before the key asks "On ".
+    const cell = nearestFootprintCell(tool, actor);
+    if (cell.z !== actor.z || Math.abs(cell.x - actor.x) > 1 || Math.abs(cell.y - actor.y) > 1) {
+      return result({ ok: false, stage: "tool", message: WORLD_USE_MESSAGE.OUT_OF_RANGE, newline: true });
+    }
+  }
+  const targetOnMap = onMap(target);
+  const decision = applyCanonicalWorldUseKey({
+    toolType: Number(tool.type), toolQuality: (Number(tool.amount) >> 8) & 0xff,
+    type, frame: Number(target.frame), quality: (Number(target.amount) >> 8) & 0xff, onMap: targetOnMap,
+    dex: u6GetDexRuntime(progress.stats), roll: osiRand(1, 30),
+    actor, anchor: targetOnMap ? nearestFootprintCell(target, actor) : actor
+  });
+  if (!decision.ok) {
+    if (decision.code !== "interaction_out_of_range") return { error: decision };
+    return result({ ok: false, stage: "target", message: decision.useMessage, newline: false });
+  }
+  const frameChanged = decision.frame !== Number(target.frame);
+  if (frameChanged) persistObjectFrameRuntime(state, target, decision.frame);
+  const toolUsedUp = decision.toolBroke && !consumeOneOfStackRuntime(state, tool);
+  const changed = frameChanged || decision.toolBroke;
+  if (changed) refreshWorldObjectIndexes(state);
+  return result({ ok: true, stage: "target", message: decision.message, newline: decision.newline, toolUsedUp, changed });
+}
+
+let baseTilesCache: Uint16Array | null = null;
+/** The basetile table: an object's tile is its type's base tile plus its frame. */
+function worldBaseTiles(): Uint16Array {
+  baseTilesCache ??= loadBaseTileMapForWorldObjectsRuntime(RUNTIME_DIR) as Uint16Array;
+  return baseTilesCache;
+}
+
+/**
+ * Use handlers that work on the user's own inventory (`use_household_runtime`):
+ * drinks, the rubber duck, the Gargish scroll, the beehive, the churn, the well,
+ * the fishing pole, the fountain and the fan.
+ * C_27A1_6179 has already printed the name; an on-map object must be within one tile.
+ */
+function useHouseholdObject(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, wish?: string) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const actor = progress.position;
+  const characterId = String(character.character_id);
+  const revision = () => (stateCheckpoint?.seq || 0) + 1;
+  const idle = { target: { ...target }, search: false, found: [], trap: null, consumed: false, used_up: false, inventory_changed: false };
+  if (onMap) {
+    const anchor = nearestFootprintCell(target, actor);
+    if (anchor.z !== actor.z || Math.abs(anchor.x - actor.x) > 1 || Math.abs(anchor.y - actor.y) > 1) {
+      return { ...idle, ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", changed: false, object_revision: revision() };
+    }
+  }
+  const typeWeights = state.worldObjects.typeWeights;
+  // FindInv(actor): the character's own inventory, equipped or not.
+  const inventory = state.worldObjects.active.filter((obj) => heldByCharacter(obj, characterId));
+  const carriedWeight = inventory.reduce((sum, obj) => sum + (coordUseOfStatus(obj.status) === OBJ_COORD_USE_EQUIP
+    ? Number(typeWeights?.[Number(obj.type) & 0x3ff]) || 0
+    : u6ObjectWeightRuntime(obj, typeWeights) + u6EncumbranceRuntime(containedObjectsDeepRuntime(state, obj), typeWeights)), 0);
+  const plan = u6HouseholdUseRuntime({
+    type: Number(target.type), target,
+    findInvType: (type) => inventory.find((obj) => (Number(obj.type) & 0x3ff) === type && ((Number(obj.amount) >> 8) & 0xff) === 0) ?? null,
+    strength: progress.stats.str, carriedWeight,
+    fishing: {
+      wetAt: (dx, dy) => ((state.worldObjects.terrainType?.[(state.mapRuntime?.tileAt(actor.x + dx, actor.y + dy, actor.z) || 0) & 0x7ff] ?? 0) & 0x01) !== 0,
+      caughtFish: progress.fish_caught_hour === u6GameHourRuntime(state.worldClock),
+      rand: osiRand
+    },
+    wish, rand: osiRand,
+    wind: { dir: state.worldClock.wind_dir, z: actor.z }
+  });
+  if (!plan) throw new Error("not a household Use type");
+  let usedUp = false;
+  let objectsChanged = false;
+  let inventoryChanged = false;
+  for (const effect of plan.effects) {
+    switch (effect.kind) {
+      case "delete":
+        deleteWorldObjectRuntime(state, effect.obj);
+        usedUp ||= effect.obj === target;
+        inventoryChanged ||= effect.obj !== target || !onMap;
+        objectsChanged = true;
+        break;
+      case "set_type":
+        persistObjectTypeRuntime(state, effect.obj, effect.type, worldBaseTiles());
+        objectsChanged = inventoryChanged = true;
+        break;
+      case "give":
+        giveInventoryObjectRuntime(state, {
+          characterId, type: effect.type, baseTiles: worldBaseTiles(),
+          objectKey: `inv:use-${effect.type}:${characterId}:${nodeCrypto.randomUUID()}`
+        });
+        objectsChanged = inventoryChanged = true;
+        break;
+      case "drunk":
+        progress.drunk_counter = Math.min(0xffff, progress.drunk_counter + 1);
+        break;
+      case "speaks_gargish":
+        progress.speaks_gargish = true;
+        break;
+      case "catch_fish":
+        giveInventoryObjectRuntime(state, {
+          characterId, type: effect.type, baseTiles: worldBaseTiles(),
+          objectKey: `inv:use-${effect.type}:${characterId}:${nodeCrypto.randomUUID()}`
+        });
+        progress.fish_caught_hour = u6GameHourRuntime(state.worldClock);
+        objectsChanged = inventoryChanged = true;
+        break;
+      case "wind":
+        state.worldClock.wind_dir = effect.dir;
+        break;
+    }
+  }
+  if (objectsChanged) refreshWorldObjectIndexes(state);
+  return {
+    ...idle, ok: true, target: { ...target }, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text,
+    consumed: usedUp, used_up: usedUp, inventory_changed: inventoryChanged,
+    speaks_gargish: progress.speaks_gargish, changed: objectsChanged, object_revision: revision(),
+    ...(plan.prompt ? { prompt: plan.prompt } : {}),
+    wind_dir: u6WindAtLevelRuntime(state.worldClock.wind_dir, actor.z)
+  };
+}
+
+/**
+ * C_27A1_4FC6: a readied pick or shovel. Without a direction it asks
+ * "Direction:"; with one it digs the cell that way (`use_dig_runtime.ts`).
+ * Null for a direction that is not 0..7.
+ */
+function useDigTool(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, dir: number | null | undefined) {
+  if (dir === null) return null;
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const revision = () => (stateCheckpoint?.seq || 0) + 1;
+  const idle = { target: { ...target }, search: false, found: [], trap: null, consumed: false, used_up: false, inventory_changed: false };
+  if (onMap) {
+    const anchor = nearestFootprintCell(target, actor);
+    if (anchor.z !== actor.z || Math.abs(anchor.x - actor.x) > 1 || Math.abs(anchor.y - actor.y) > 1) {
+      return { ...idle, ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", changed: false, object_revision: revision() };
+    }
+  }
+  const plan = u6DigUseRuntime({
+    readied: !onMap && coordUseOfStatus(target.status) === OBJ_COORD_USE_EQUIP,
+    dir, x: actor.x, y: actor.y, z: actor.z,
+    tileAt: (x, y, z) => state.mapRuntime?.tileAt(x, y, z) || 0,
+    holeAt: (x, y, z) => activeObjectsAnchoredAt(state, x, y, z).some((obj: WorldObject) => (Number(obj.type) & 0x3ff) === U6_OBJ_DUG_HOLE),
+    rand: osiRand
+  });
+  const result = { ...idle, ok: true, message: WORLD_USE_MESSAGE.TEXT, changed: false, object_revision: revision() };
+  if (plan.kind === "text") return { ...result, message_text: plan.text };
+  if (plan.kind === "prompt") return { ...result, message_text: plan.text, prompt: "direction" as const };
+  const added: WorldObject[] = [];
+  if (plan.spawn) {
+    added.push(spawnMapObjectRuntime(state, {
+      type: plan.spawn.type, frame: 0, x: plan.spawn.x, y: plan.spawn.y, z: plan.spawn.z, amount: plan.spawn.amount,
+      objectKey: `dig:${plan.spawn.type}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
+    }));
+    refreshWorldObjectIndexes(state);
+  }
+  return {
+    ...result, message_text: plan.text, direction: plan.direction,
+    added: added.map((obj) => ({ ...obj })), removed: [], changed: added.length > 0
+  };
+}
+
+/** C_27A1_3832's SelectRange: how far "On whom: " may reach. */
+const POTION_SELECT_RANGE = 7;
+
+/**
+ * C_27A1_3832: a potion. Without `whom` it asks "On whom: "; `whom` is the
+ * cell chosen, on the drinker's level. A character standing there gets the
+ * effect (every player character is under player control, so other players'
+ * characters count, as party members do in the original); with none there
+ * `whom` comes back null and nothing changes: the client names what it
+ * selected and prints the original's "nothing" or "No effect". Null for a
+ * `whom` that is not a cell within reach.
+ */
+function usePotion(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, whom: unknown) {
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const revision = () => (stateCheckpoint?.seq || 0) + 1;
+  const idle = {
+    target: { ...target }, search: false, found: [], trap: null, consumed: false, used_up: false, inventory_changed: false,
+    removed: [] as WorldObject[], changed: false
+  };
+  if (onMap) {
+    const anchor = nearestFootprintCell(target, actor);
+    if (anchor.z !== actor.z || Math.abs(anchor.x - actor.x) > 1 || Math.abs(anchor.y - actor.y) > 1) {
+      return { ...idle, ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", object_revision: revision() };
+    }
+  }
+  const result = { ...idle, ok: true, message: WORLD_USE_MESSAGE.TEXT, object_revision: revision() };
+  if (whom === undefined) return { ...result, message_text: U6_POTION_PROMPT_TEXT, prompt: "whom" as const };
+  const cell = whom && typeof whom === "object" ? whom as { x?: unknown; y?: unknown } : null;
+  const x = Number(cell?.x);
+  const y = Number(cell?.y);
+  if (!Number.isInteger(x) || !Number.isInteger(y)
+    || Math.abs(x - actor.x) > POTION_SELECT_RANGE || Math.abs(y - actor.y) > POTION_SELECT_RANGE) return null;
+  const drinker = charactersInWorld(character).find((c) => {
+    const at = (c.progress as AvatarProgressRuntime).position;
+    return at.x === x && at.y === y && at.z === actor.z;
+  });
+  if (!drinker) return { ...result, whom: null, message_text: "" };
+  const progress = drinker.progress as AvatarProgressRuntime;
+  const outcome = u6PotionUseRuntime({ frame: Number(target.frame), whom: { name: String(drinker.name || ""), stats: progress.stats }, rand: osiRand });
+  if (outcome.stats) progress.stats = outcome.stats;
+  if (outcome.consumed) {
+    deleteWorldObjectRuntime(state, target);
+    refreshWorldObjectIndexes(state);
+  }
+  return {
+    ...result,
+    whom: { character_id: String(drinker.character_id), name: outcome.whomText, hp: progress.stats.hp, npc_status: progress.stats.npc_status, invisible: progress.stats.invisible },
+    message_text: outcome.lines.at(-1) ?? "", lines: outcome.lines,
+    show_hit: outcome.showHit, halo: outcome.halo, xray: outcome.xray,
+    consumed: outcome.consumed, used_up: outcome.consumed, inventory_changed: outcome.consumed && !onMap,
+    removed: outcome.consumed && onMap ? [{ ...target }] : [], changed: outcome.consumed || !!outcome.stats
+  };
+}
+
+/**
+ * C_27A1_2FD1: Use on a torch. A lit one burns out; an unlit one is lit and,
+ * from the bag, readied in a free hand. Of a stack, one torch is split off:
+ * on the map it is lit where the stack lies, carried it is readied lit.
+ */
+function useTorch(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const characterId = String(character.character_id);
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const revision = () => (stateCheckpoint?.seq || 0) + 1;
+  const idle = {
+    target: { ...target }, search: false, found: [], trap: null, consumed: false, used_up: false,
+    inventory_changed: false, added: [] as WorldObject[], removed: [] as WorldObject[], changed: false
+  };
+  if (onMap) {
+    const anchor = nearestFootprintCell(target, actor);
+    if (anchor.z !== actor.z || Math.abs(anchor.x - actor.x) > 1 || Math.abs(anchor.y - actor.y) > 1) {
+      return { ...idle, ok: false, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", object_revision: revision() };
+    }
+  }
+  const equipment = u6EquipmentLayoutRuntime(readiedObjectsOf(characterId), (obj) => Number(obj.tile_id) & 0xffff);
+  const plan = u6TorchUsePlanRuntime({
+    status: target.status, amount: target.amount,
+    handsFull: equipment[U6_SLOT_RIGHT_HAND] !== null && equipment[U6_SLOT_LEFT_HAND] !== null
+  });
+  const result = { ...idle, ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.lines[1], lines: plan.lines, object_revision: revision() };
+  if (plan.kind === "no_free_hand") return result;
+  if (plan.kind === "burned_out") {
+    deleteWorldObjectRuntime(state, target);
+    refreshWorldObjectIndexes(state);
+    return { ...result, inventory_changed: !onMap, removed: onMap ? [{ ...target }] : [], changed: true };
+  }
+  let torch = target;
+  const added: WorldObject[] = [];
+  if (plan.split) {
+    // SetQuan(stack, quan - 1), then one torch: AddObj at the stack's cell, or AddInvObj(OBJ_05A, EQUIP, 1, actor).
+    const amount = Number(target.amount) & 0xffff;
+    persistObjectAmountRuntime(state, target, (amount & 0xff00) | (((amount & 0xff) - 1) & 0xff));
+    torch = onMap
+      ? spawnMapObjectRuntime(state, {
+        type: U6_OBJ_TORCH, frame: Number(target.frame) & 0x3f, x: Number(target.x), y: Number(target.y), z: Number(target.z),
+        amount: (amount & 0xff00) | 1, objectKey: `use:${U6_OBJ_TORCH}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
+      })
+      : addInventoryObjectRuntime(state, {
+        characterId, type: U6_OBJ_TORCH, coordUse: OBJ_COORD_USE_EQUIP, amount: 1, baseTiles: worldBaseTiles(),
+        objectKey: `inv:use-${U6_OBJ_TORCH}:${characterId}:${nodeCrypto.randomUUID()}`
+      });
+    if (onMap) added.push(torch);
+  } else if (plan.ready) {
+    persistObjectCoordUseRuntime(state, torch, OBJ_COORD_USE_EQUIP);
+  }
+  // SetLit, SetFrame(1), SetQuan(200).
+  torch.status = (Number(torch.status) | U6_OBJ_STATUS_LIT) & 0xff;
+  persistObjectAmountRuntime(state, torch, u6LitTorchAmountRuntime(torch.amount));
+  persistObjectFrameRuntime(state, torch, U6_TORCH_LIT_FRAME);
+  refreshWorldObjectIndexes(state);
+  return {
+    ...result, target: { ...target }, torch: { ...torch },
+    added: added.map((obj) => ({ ...obj })), inventory_changed: !onMap, changed: true
+  };
+}
+
+/** What a character has readied, in inventory order (the order C_155D_07E0 fills the slots in). */
+function readiedObjectsOf(characterId: string): WorldObject[] {
+  return state.worldObjects.active
+    .filter((obj) => heldByCharacter(obj, characterId) && coordUseOfStatus(obj.status) === OBJ_COORD_USE_EQUIP)
+    .sort(compareLegacyWorldObjectOrder);
+}
+
+/**
+ * C_155D_144B, "Ready-": a bag object goes to its paperdoll slot. A torch is
+ * split off its stack. `message_text` is the line after the name, or "".
+ */
+function readyHeldObject(target: WorldObject, character: ServerCharacterRuntime) {
+  const characterId = String(character.character_id);
+  const plan = readyPlanFor(target, character);
+  const revision = (stateCheckpoint?.seq || 0) + 1;
+  if (!plan.ok) return { ok: false, message_text: plan.text, inventory_changed: false, changed: false, object_revision: revision };
+  if (plan.splitTorch) {
+    // SubQuan(obj, 1), DeleteObj at 0, then AddInvObj(OBJ_05A, EQUIP, 1, actor).
+    const amount = Number(target.amount) & 0xffff;
+    if ((amount & 0xff) <= 1) deleteWorldObjectRuntime(state, target);
+    else persistObjectAmountRuntime(state, target, (amount & 0xff00) | ((amount & 0xff) - 1));
+    addInventoryObjectRuntime(state, {
+      characterId, type: U6_OBJ_TORCH, coordUse: OBJ_COORD_USE_EQUIP, amount: 1, baseTiles: worldBaseTiles(),
+      objectKey: `inv:ready-${U6_OBJ_TORCH}:${characterId}:${nodeCrypto.randomUUID()}`
+    });
+  } else {
+    persistObjectCoordUseRuntime(state, target, OBJ_COORD_USE_EQUIP);
+  }
+  refreshWorldObjectIndexes(state);
+  const halo = applyWornMagicEffect(target, character, true);
+  return { ok: true, message_text: "", inventory_changed: true, changed: true, object_revision: revision, ...(halo ? { halo } : {}) };
+}
+
+/**
+ * C_155D_144B / C_155D_16E7: readying the invisibility ring makes the wearer
+ * invisible, and taking it off (unready, drop, give) ends that. The storm
+ * cloak's SpellFx[13] is not modelled. Returns whether the halo plays.
+ */
+function applyWornMagicEffect(target: WorldObject, character: ServerCharacterRuntime, readied: boolean): boolean {
+  const effect = u6WornMagicEffectRuntime(target.type, readied);
+  if (!effect) return false;
+  const progress = character.progress as AvatarProgressRuntime;
+  if (effect.invisible !== null) progress.stats = { ...progress.stats, invisible: effect.invisible };
+  return effect.halo;
+}
+
+/** C_155D_144B's checks for readying `target` from the character's bag. */
+function readyPlanFor(target: WorldObject, character: ServerCharacterRuntime) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const typeWeights = state.worldObjects.typeWeights;
+  const readied = readiedObjectsOf(String(character.character_id));
+  const type = Number(target.type) & 0x3ff;
+  return u6ReadyPlanRuntime({
+    type, tile: Number(target.tile_id) & 0xffff,
+    typeWeight: Number(typeWeights?.[type]) || 0,
+    weightEquip: readied.reduce((sum, obj) => sum + (Number(typeWeights?.[Number(obj.type) & 0x3ff]) || 0), 0),
+    strength: progress.stats.str,
+    equipment: u6EquipmentLayoutRuntime(readied, (obj) => Number(obj.tile_id) & 0xffff)
+  });
+}
+
+/** C_155D_1738, "Unready-": a readied object goes back to the bag. */
+function unreadyHeldObject(target: WorldObject, character: ServerCharacterRuntime) {
+  const characterId = String(character.character_id);
+  const plan = u6UnreadyPlanRuntime({
+    type: Number(target.type), frame: Number(target.frame),
+    // FindInvType(actor, OBJ_05A, 0): a quality-0 torch held directly, this one included.
+    torchInInventory: state.worldObjects.active.some((obj) => heldByCharacter(obj, characterId)
+      && (Number(obj.type) & 0x3ff) === U6_OBJ_TORCH && ((Number(obj.amount) >> 8) & 0xff) === 0)
+  });
+  const revision = (stateCheckpoint?.seq || 0) + 1;
+  switch (plan.kind) {
+    case "stuck":
+      return { ok: false, message_text: plan.text, inventory_changed: false, changed: false, object_revision: revision };
+    case "burned_out":
+      deleteWorldObjectRuntime(state, target);
+      break;
+    case "restack_torch":
+      deleteWorldObjectRuntime(state, target);
+      giveInventoryObjectRuntime(state, {
+        characterId, type: U6_OBJ_TORCH, baseTiles: worldBaseTiles(),
+        objectKey: `inv:unready-${U6_OBJ_TORCH}:${characterId}:${nodeCrypto.randomUUID()}`
+      });
+      break;
+    case "to_bag":
+      persistObjectCoordUseRuntime(state, target, OBJ_COORD_USE_INVEN);
+      break;
+  }
+  refreshWorldObjectIndexes(state);
+  const halo = plan.kind === "to_bag" && applyWornMagicEffect(target, character, false);
+  return {
+    ok: true, message_text: plan.kind === "burned_out" ? plan.text : "", inventory_changed: true, changed: true, object_revision: revision,
+    ...(halo ? { halo } : {})
+  };
+}
+
+/** An actor (the caller, an NPC or a present player) stands on the cell: FindLoc's `< 0x100` test. */
+function actorStandsAt(character: ServerCharacterRuntime, x: number, y: number, z: number): boolean {
+  const at = (p: { x?: unknown; y?: unknown; z?: unknown } | null | undefined) => !!p && Number(p.x) === x && Number(p.y) === y && Number(p.z) === z;
+  return at((character.progress as AvatarProgressRuntime).position)
+    || state.npcStates.some(npc => at(npc))
+    || state.presence.some(row => at({ x: row.map_x, y: row.map_y, z: row.map_z }));
+}
+
+/** Use of a map mechanism (`use_mechanism_runtime.ts`): the passthroughs. */
+/** The Use response fields a mechanism never sets. */
+type MechanismUseIdleRuntime = { search: false; found: never[]; trap: null; consumed: false; used_up: false; inventory_changed: false };
+
+function useMechanismObject(target: WorldObject, character: ServerCharacterRuntime) {
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const revision = () => (stateCheckpoint?.seq || 0) + 1;
+  const idle: MechanismUseIdleRuntime = { search: false, found: [], trap: null, consumed: false, used_up: false, inventory_changed: false };
+  const anchor = nearestFootprintCell(target, actor);
+  if (anchor.z !== actor.z || Math.abs(anchor.x - actor.x) > 1 || Math.abs(anchor.y - actor.y) > 1) {
+    return { ...idle, ok: false, target: { ...target }, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!", changed: false, object_revision: revision() };
+  }
+  const z = Number(target.z) | 0;
+  if ((Number(target.type) & 0x3ff) === U6_OBJ_CRANK) return useCrankObject(target, character, idle, revision);
+  if (!isU6PassthroughTypeRuntime(target.type)) return useLeverObject(target, character, idle, revision);
+  const plan = u6PassthroughUseRuntime({
+    type: Number(target.type), frame: Number(target.frame), x: Number(target.x) | 0, y: Number(target.y) | 0,
+    actorAt: (x, y) => actorStandsAt(character, x, y, z)
+  });
+  if (plan.change) {
+    target.x = plan.change.x & 0x3ff;
+    target.y = plan.change.y & 0x3ff;
+    persistObjectFrameRuntime(state, target, plan.change.frame);
+    refreshWorldObjectIndexes(state);
+  }
+  return {
+    ...idle, ok: plan.change !== null, target: { ...target }, message: plan.change ? WORLD_USE_MESSAGE.TEXT : WORLD_USE_MESSAGE.NOT_NOW, message_text: plan.text,
+    changed: plan.change !== null, object_revision: revision()
+  };
+}
+
+/** C_27A1_4479 / C_27A1_4672: a lever or switch raises or lowers every barrier at its markers on the level. */
+function useLeverObject(
+  target: WorldObject, character: ServerCharacterRuntime,
+  idle: MechanismUseIdleRuntime,
+  revision: () => number
+) {
+  const z = Number(target.z) | 0;
+  const quality = (Number(target.amount) >> 8) & 0xff;
+  // SearchArea(0, 0, 0x3ff, 0x3ff) walks every object on the level in Link order.
+  const markers = state.worldObjects.active
+    .filter((obj) => (Number(obj.type) & 0x3ff) === U6_OBJ_MECHANISM_MARKER && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ
+      && (Number(obj.z) | 0) === z && ((Number(obj.amount) >> 8) & 0xff) === quality)
+    .sort(compareLegacyWorldObjectOrder)
+    .map((obj) => ({ x: Number(obj.x) | 0, y: Number(obj.y) | 0, frame: Number(obj.frame) | 0 }));
+  const plan = u6LeverUseRuntime<WorldObject>({
+    type: Number(target.type), quality, markers,
+    findAt: (x, y, type) => activeObjectsAnchoredAt(state, x, y, z).find((obj: WorldObject) => (Number(obj.type) & 0x3ff) === type) ?? null,
+    actorAt: (x, y) => actorStandsAt(character, x, y, z)
+  });
+  persistObjectFrameRuntime(state, target, (Number(target.frame) ^ 1) & 0x3f);
+  const added: WorldObject[] = [];
+  const removed: string[] = [];
+  for (const change of plan.changes) {
+    if (change.kind === "delete") {
+      removed.push(String(change.obj.object_key || ""));
+      deleteWorldObjectRuntime(state, change.obj);
+    } else {
+      added.push(spawnMapObjectRuntime(state, {
+        type: change.type, frame: change.frame, x: change.x, y: change.y, z,
+        objectKey: `mech:${change.type}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
+      }));
+    }
+  }
+  refreshWorldObjectIndexes(state);
+  return {
+    ...idle, ok: true, target: { ...target }, message: WORLD_USE_MESSAGE.TEXT, message_text: plan.text,
+    added: added.map((obj) => ({ ...obj })), removed, changed: true, object_revision: revision()
+  };
+}
+
+/** How far from its crank a drawbridge tile may be (ScummVM looks one tile aside and up to five down). */
+const CRANK_REACH = 8;
+
+/**
+ * C_27A1_433D: a crank lowers or raises its drawbridge (C_27A1_3F47). The
+ * original takes the first bridge tile of the crank's quality anywhere on the
+ * level, and every bridge has quality 0, so a second bridge's crank would work
+ * the first one; as in ScummVM, the server takes the bridge next to the crank.
+ */
+function useCrankObject(
+  target: WorldObject, character: ServerCharacterRuntime, idle: MechanismUseIdleRuntime, revision: () => number
+) {
+  const z = Number(target.z) | 0;
+  const cx = Number(target.x) | 0;
+  const cy = Number(target.y) | 0;
+  const quality = (Number(target.amount) >> 8) & 0xff;
+  const isBridge = (obj: WorldObject) => (Number(obj.type) & 0x3ff) === U6_OBJ_DRAWBRIDGE;
+  const found = state.worldObjects.active
+    .filter((obj) => isBridge(obj) && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && (Number(obj.z) | 0) === z
+      && ((Number(obj.amount) >> 8) & 0xff) === quality
+      && Math.max(Math.abs((Number(obj.x) | 0) - cx), Math.abs((Number(obj.y) | 0) - cy)) <= CRANK_REACH)
+    .sort((a, b) => ((Number(a.y) | 0) - (Number(b.y) | 0)) || ((Number(a.x) | 0) - (Number(b.x) | 0)))[0];
+  const result = { ...idle, target: { ...target }, message: WORLD_USE_MESSAGE.TEXT, object_revision: revision() };
+  if (!found) return { ...result, ok: false, message_text: U6_NO_DRAWBRIDGE_TEXT, added: [], removed: [], changed: false };
+  const bridgeAt = (x: number, y: number) => activeObjectsAnchoredAt(state, x, y, z).find(isBridge) ?? null;
+  const plan = u6DrawbridgeUseRuntime({
+    piece: { x: Number(found.x) | 0, y: Number(found.y) | 0, frame: Number(found.frame) | 0, quality },
+    pieceAt: (x, y) => bridgeAt(x, y) !== null,
+    occupiedAt: (x, y) => activeObjectsAnchoredAt(state, x, y, z).some((obj: WorldObject) => !isBridge(obj)) || actorStandsAt(character, x, y, z),
+    tileAt: (x, y) => state.mapRuntime?.tileAt(x, y, z) ?? 0
+  });
+  const removed: string[] = [];
+  for (const cell of plan.deletes) {
+    const piece = bridgeAt(cell.x, cell.y);
+    if (!piece) continue;
+    removed.push(String(piece.object_key || ""));
+    deleteWorldObjectRuntime(state, piece);
+  }
+  const added = plan.adds.map((piece) => spawnMapObjectRuntime(state, {
+    type: U6_OBJ_DRAWBRIDGE, frame: piece.frame, x: piece.x, y: piece.y, z, amount: (piece.quality & 0xff) << 8,
+    objectKey: `mech:${U6_OBJ_DRAWBRIDGE}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
+  }));
+  const changed = added.length > 0 || removed.length > 0;
+  if (changed) refreshWorldObjectIndexes(state);
+  return {
+    ...result, ok: changed, message_text: plan.text,
+    added: added.map((obj) => ({ ...obj })), removed, changed
+  };
+}
+
+/** Characters in the world: the caller, and others whose players are present. */
+function charactersInWorld(caller: ServerCharacterRuntime): ServerCharacterRuntime[] {
+  return state.characters.filter((c) => c === caller || characterIsPresent(c));
+}
+
+/** A player's session reports the character where it stands: it is in the world. */
+function characterIsPresent(c: ServerCharacterRuntime): boolean {
+  const at = (c.progress as AvatarProgressRuntime | undefined)?.position;
+  return !!at && state.presence.some((row) => row.user_id === String(c.user_id) && row.map_x === at.x && row.map_y === at.y && row.map_z === at.z);
+}
+
+/**
+ * C_0A33_1355's pass over each character under player control as a game
+ * minute passes (`status_minute_runtime.ts`): torches burn down, rings may
+ * vanish, ailments wear off or bite. Only characters in the world take part;
+ * a dead one is out of the party. What it prints goes to the character's
+ * console log. Its rolls come from the clock's stream.
+ */
+function runStatusMinute(): void {
+  let objectsChanged = false;
+  for (const c of state.characters) {
+    const progress = c.progress as AvatarProgressRuntime | undefined;
+    if (!progress || (progress.stats.npc_status & U6_NPC_STATUS.DEAD) || !characterIsPresent(c)) continue;
+    const readied = readiedObjectsOf(String(c.character_id));
+    const outcome = u6StatusMinuteRuntime({
+      stats: progress.stats,
+      readied: readied.map((obj) => ({ key: String(obj.object_key), type: Number(obj.type), frame: Number(obj.frame), amount: Number(obj.amount) })),
+      minutes: 1, rand: clockOsiRand
+    });
+    if (!outcome.changed) continue;
+    progress.stats = outcome.stats;
+    for (const { key, amount } of outcome.amounts) {
+      const obj = readied.find((o) => String(o.object_key) === key);
+      if (obj) persistObjectAmountRuntime(state, obj, amount);
+    }
+    for (const key of outcome.deleted) {
+      const obj = readied.find((o) => String(o.object_key) === key);
+      if (obj) deleteWorldObjectRuntime(state, obj);
+    }
+    objectsChanged ||= outcome.deleted.length > 0;
+    for (const line of outcome.lines) pushAvatarConsoleLineRuntime(progress, line);
+  }
+  if (objectsChanged) refreshWorldObjectIndexes(state);
+}
+
+/**
+ * C_27A1_28A3: the trap inside `target` springs on the character who opened
+ * it and is deleted. A bomb or gas reaches every character in the world that
+ * Explosion's missiles reach; NPCs are not hit (they have no hit points on
+ * the server yet).
+ */
+function springWorldTrap(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const own = (character.progress as AvatarProgressRuntime).position;
+  const centre = onMap ? { x: Number(target.x) | 0, y: Number(target.y) | 0, z: Number(target.z) | 0 } : own;
+  const tileFlags = state.worldObjects.tileFlags;
+  const flagsAt = (x: number, y: number) => tileFlags?.[(state.mapRuntime?.tileAt(x, y, centre.z) || 0) & 0x7ff] ?? 0;
+  type Victim = { character: ServerCharacterRuntime; name: string; stats: U6ActorStatsRuntime; order: number };
+  const victims: Victim[] = charactersInWorld(character).map((c) => ({
+    character: c, name: String(c.name || ""), stats: (c.progress as AvatarProgressRuntime).stats, order: state.characters.indexOf(c)
+  }));
+  const victim = victims.find((v) => v.character === character)!;
+  const sprung = u6SpringTrapRuntime<Victim>({
+    rand: osiRand,
+    victim,
+    explosion: () => u6ExplosionHitsRuntime<Victim>(centre.x, centre.y, {
+      tileNos: (x, y) => (flagsAt(x, y) & 0x20) !== 0,
+      tileWin: (x, y) => (flagsAt(x, y) & 0x08) !== 0,
+      // Actors stand on top of the objects at their cell.
+      cellEntries: (x, y) => [
+        ...victims.filter((v) => {
+          const at = (v.character.progress as AvatarProgressRuntime).position;
+          return at.x === x && at.y === y && at.z === centre.z;
+        }).map((v) => ({ actor: v, nos: false })),
+        ...activeObjectsAnchoredAt(state, x, y, centre.z).map((obj: WorldObject) => ({
+          actor: null, nos: ((tileFlags?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x20) !== 0
+        }))
+      ],
+      actorOrder: (v) => v.order
+    })
+  });
+  const trapObject = containedObjectsInFindInvOrderRuntime(state, target)
+    .find((obj) => (Number(obj.type) & 0x3ff) === 0x151 && ((Number(obj.amount) >> 8) & 0xff) === 0x16);
+  if (trapObject) deleteWorldObjectRuntime(state, trapObject);
+  return {
+    kind: sprung.kind,
+    hits: sprung.hits.map((hit) => ({
+      character_id: String(hit.actor.character.character_id), name: hit.actor.name, damage: hit.damage,
+      poisoned: hit.poisoned, killed: hit.killed, hp: hit.actor.stats.hp, severity: hit.severity
+    }))
+  };
+}
+
+function characterConversationState(character: ServerCharacterRuntime, requestId = "") {
+  const progress = character.progress as AvatarProgressRuntime;
+  return { ...state,
+    nextSessionId: () => `${String(character.character_id)}:${++progress.conversation_seq}`,
+    introState: { phase: progress.intro_phase },
+    grantItem: (npcId: number, pc: number, owner: number, type: number, quality: number, quantity: number) => grantNpcItemRuntime(state, progress, {
+      characterId: String(character.character_id), requestId, npcId, pc, owner, type, quality, quantity,
+      baseTile: loadBaseTileMapForWorldObjectsRuntime(RUNTIME_DIR)[type & 1023]
+    }),
+    npcRuntime: { ...state.npcRuntime, talkFlags: progress.talk_flags, partySize: progress.party_members.length }
+  };
+}
+
+function prunePresence(state: ServerState, nowMs = requestTimeMs()): void {
   state.presence = prunePresenceRowsRuntime(state.presence, {
     nowMs,
     ttlMs: PRESENCE_TTL_MS
   });
 }
 
-function upsertPresenceRow(state: ServerState, row: PresenceRowRuntime, nowMs = Date.now()): void {
+function upsertPresenceRow(state: ServerState, row: PresenceRowRuntime, nowMs = requestTimeMs()): void {
   state.presence = upsertPresenceRowRuntime(state.presence, row, {
     nowMs,
     ttlMs: PRESENCE_TTL_MS
@@ -566,7 +1383,7 @@ function requireUser(state: ServerState, req: IncomingMessage, res: ServerRespon
     return null;
   }
   const auth = findUserForBearerTokenRuntime({
-    nowMs: Date.now(),
+    nowMs: requestTimeMs(),
     token,
     tokens: state.tokens,
     users: state.users
@@ -627,7 +1444,7 @@ const state = loadState();
 prunePresence(state);
 persistState(state);
 
-const server = http.createServer(async (req: IncomingMessage, res: ServerResponse) => {
+async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
   const routeAuth = serverRouteAuthRequirementRuntime({
     method: req.method,
@@ -639,8 +1456,7 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
   }
 
   if (req.method === "GET" && url.pathname === "/health") {
-    updateAuthoritativeClock(state);
-    persistState(state);
+    if (updateAuthoritativeClock(state).advanced) persistPeriodicProgress();
     sendJson(res, 200, serverHealthPayloadRuntime({
       emailMode: EMAIL_MODE,
       now: nowIso(),
@@ -664,7 +1480,7 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
     const login = loginAccountRuntime({
       body,
       nowIso: nowIso(),
-      nowMs: Date.now(),
+      nowMs: requestTimeMs(),
       randomHex: (bytes: number) => nodeCrypto.randomBytes(bytes).toString("hex"),
       tokens: state.tokens,
       users: state.users
@@ -675,7 +1491,7 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
     }
     // Ensure old sessions for this account do not survive re-login as ghost presences.
     state.presence = removePresenceForUserRuntime(state.presence, login.user.user_id, {
-      nowMs: Date.now(),
+      nowMs: requestTimeMs(),
       ttlMs: PRESENCE_TTL_MS
     });
     persistState(state);
@@ -721,31 +1537,31 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
     const code = issueEmailVerificationCodeRuntime(user, {
       code: secureSixDigitEmailVerificationCodeRuntime((maxExclusive: number) => nodeCrypto.randomInt(maxExclusive)),
       issuedAt: nowIso(),
-      expiresAtMs: Date.now() + (1000 * 60 * 15)
+      expiresAtMs: requestTimeMs() + (1000 * 60 * 15)
     });
     const pendingVerification = user.email_verification;
     if (!pendingVerification) {
       sendError(res, 500, "verification_not_issued", "email verification could not be issued");
       return;
     }
-    let delivery;
-    try {
-      delivery = await deliverEmail(
-        email,
-        "VirtueMachine Email Verification",
-        `Your VirtueMachine verification code is: ${code}`,
-        { user_id: user.user_id, template: "verify_email" }
-      );
-    } catch (err) {
-      sendError(res, 502, "email_delivery_failed", errorMessage(err));
-      return;
-    }
     persistState(state);
-    sendJson(res, 200, {
-      ok: true,
-      delivery_id: `${delivery.at}:${delivery.to}`,
-      email: email,
-      expires_at_ms: pendingVerification.expires_at_ms
+    runAfterRequestQueue(async () => {
+      try {
+        const delivery = await deliverEmail(
+          email,
+          "VirtueMachine Email Verification",
+          `Your VirtueMachine verification code is: ${code}`,
+          { user_id: user.user_id, template: "verify_email" }
+        );
+        sendJson(res, 200, {
+          ok: true,
+          delivery_id: `${delivery.at}:${delivery.to}`,
+          email: email,
+          expires_at_ms: pendingVerification.expires_at_ms
+        });
+      } catch (err) {
+        sendError(res, 502, "email_delivery_failed", errorMessage(err));
+      }
     });
     return;
   }
@@ -762,7 +1578,7 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
     const body = bodyResult.body;
     const verified = verifyAccountEmailRuntime(user, {
       code: body && body.code,
-      nowMs: Date.now()
+      nowMs: requestTimeMs()
     });
     if (!verified.ok) {
       if (verified.code === "verification_expired") {
@@ -805,6 +1621,18 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
     return;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/auth/reset-password") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const user = state.users.find(u => String(u.username) === String(result.body.username || "").trim().toLowerCase());
+    if (!user || !resetAccountPasswordRuntime(user, String(result.body.reset_token || ""), String(result.body.new_password || ""), requestTimeMs())) {
+      sendError(res, 400, "invalid_reset", "Reset token is invalid or expired"); return;
+    }
+    state.tokens = state.tokens.filter(t => t.user_id !== user.user_id);
+    persistState(state);
+    sendJson(res, 200, { ok: true }); return;
+  }
+
   if (req.method === "GET" && url.pathname === "/api/auth/recover-password") {
     const recovery = passwordRecoveryAccountRuntime({
       username: url.searchParams.get("username") || "",
@@ -815,28 +1643,25 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       sendError(res, recovery.http, recovery.code, recovery.message);
       return;
     }
-    let delivery;
-    try {
-      delivery = await deliverEmail(
-        recovery.email,
-        "VirtueMachine Password Recovery",
-        [
-          `Your VirtueMachine password is: ${String(recovery.user.password_plaintext || "")}`,
-          "",
-          "Security notice: this prototype intentionally does not store passwords securely.",
-          "Do not reuse any important or personal password here."
-        ].join("\n"),
-        { user_id: recovery.user.user_id, template: "recover_password" }
-      );
-    } catch (err) {
-      sendError(res, 502, "email_delivery_failed", errorMessage(err));
-      return;
-    }
+    const resetToken = issuePasswordResetRuntime(recovery.user, requestTimeMs());
     persistState(state);
-    sendJson(res, 200, {
-      user: publicUserPayloadRuntime(recovery.user, { includeEmail: true, includeEmailVerified: true }),
-      delivered: true,
-      delivery_id: `${delivery.at}:${delivery.to}`
+    const userPayload = publicUserPayloadRuntime(recovery.user, { includeEmail: true, includeEmailVerified: true });
+    runAfterRequestQueue(async () => {
+      try {
+        const delivery = await deliverEmail(
+          recovery.email,
+          "VirtueMachine Password Recovery",
+          [
+            `Your VirtueMachine password reset token is: ${resetToken}`,
+            "This token expires in 15 minutes and can be used once.",
+            "Enter it in the password reset form to choose a new password."
+          ].join("\n"),
+          { user_id: recovery.user.user_id, template: "recover_password" }
+        );
+        sendJson(res, 200, { user: userPayload, delivered: true, delivery_id: `${delivery.at}:${delivery.to}` });
+      } catch (err) {
+        sendError(res, 502, "email_delivery_failed", errorMessage(err));
+      }
     });
     return;
   }
@@ -844,6 +1669,12 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
   const user = routeAuth === "authenticated" ? requireUser(state, req, res) : null;
   if (!user) {
     return;
+  }
+
+  const adminMutation = (req.method === "POST" && ["/api/world/objects/reset", "/api/world/objects/reload-baseline", "/api/world/critical-items/maintenance"].includes(url.pathname))
+    || (req.method === "PUT" && ["/api/world/snapshot", "/api/world/critical-items/policy"].includes(url.pathname));
+  if (adminMutation && !String(process.env.VM_NET_ADMIN_USERS || "").split(",").map(name => name.trim().toLowerCase()).includes(String(user.username).toLowerCase())) {
+    sendError(res, 403, "admin_required", "World maintenance requires an administrator account"); return;
   }
 
   if (req.method === "GET" && url.pathname === "/api/characters") {
@@ -875,7 +1706,8 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
         saved_tick: 0,
         snapshot_hash: null
       },
-      snapshot_base64: null
+      snapshot_base64: null,
+      progress: migrateLegacyAvatarRuntime(null, state.npcBaseline.talkFlags || [], state.npcBaseline.party.slice(0, state.npcBaseline.partySize), avatarBaselineStats(state.npcBaseline))
     };
     state.characters.push(c);
     persistState(state);
@@ -916,6 +1748,206 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
     return;
   }
 
+  if (req.method === "GET" && url.pathname === "/api/world/avatar") {
+    const character = requireCharacter(user, url.searchParams.get("actor_id"), res);
+    if (!character) return;
+    sendJson(res, 200, { character_id: character.character_id, progress: character.progress, checkpoint: stateCheckpoint }); return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/world/doors/state") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const body = result.body;
+    const character = requireCharacter(user, body.actor_id, res);
+    if (!character) return;
+    if (typeof body.open !== "boolean") { sendError(res, 400, "bad_door_state", "open must be a boolean"); return; }
+    const targetKey = String(body.target_key || "");
+    const progress = character.progress as AvatarProgressRuntime;
+    const receipt = beginInteractionReceipt(res, progress, body.request_id, { action: "door", actorId: character.character_id, targetKey, open: body.open });
+    if (!receipt) return;
+    const target = findActiveObjectByKey(state, targetKey);
+    if (!target || coordUseOfStatus(target.status) !== OBJ_COORD_USE_LOCXYZ) {
+      sendError(res, 404, "object_not_found", "World door not found"); return;
+    }
+    const actor = progress.position;
+    const anchor = nearestFootprintCell(target, actor);
+    const decision = applyCanonicalDoorState({ type: Number(target.type), frame: Number(target.frame), open: body.open, actor, anchor });
+    if (!decision.ok) { sendError(res, decision.http || 409, decision.code || "door_failed", decision.message || "Door interaction failed"); return; }
+    persistObjectFrameRuntime(state, target, decision.frame);
+    refreshWorldObjectIndexes(state);
+    const payload = { ok: true, target: { ...target }, open: body.open, door_revision: (stateCheckpoint?.seq || 0) + 1 };
+    receipt.commit(payload);
+    persistState(state);
+    sendJson(res, 200, payload); return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/world/objects/ready") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const body = result.body;
+    const character = requireCharacter(user, body.actor_id, res);
+    if (!character) return;
+    if (typeof body.ready !== "boolean") { sendError(res, 400, "bad_ready", "ready must be a boolean"); return; }
+    const targetKey = String(body.target_key || "");
+    const progress = character.progress as AvatarProgressRuntime;
+    const receipt = beginInteractionReceipt(res, progress, body.request_id, { action: "ready", actorId: character.character_id, targetKey, ready: body.ready });
+    if (!receipt) return;
+    const target = findActiveObjectByKey(state, targetKey);
+    // Ready takes an object from the bag, Unready one from the paperdoll; both only the holder's own.
+    const wanted = body.ready ? OBJ_COORD_USE_INVEN : OBJ_COORD_USE_EQUIP;
+    if (!target || !heldByCharacter(target, String(character.character_id)) || coordUseOfStatus(target.status) !== wanted) {
+      sendError(res, 404, "object_not_found", body.ready ? "No such object in the bag" : "No such readied object"); return;
+    }
+    const payload = body.ready ? readyHeldObject(target, character) : unreadyHeldObject(target, character);
+    receipt.commit(payload);
+    persistState(state);
+    sendJson(res, 200, payload); return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/world/objects/use") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const body = result.body;
+    const character = requireCharacter(user, body.actor_id, res);
+    if (!character) return;
+    const targetKey = String(body.target_key || "");
+    const progress = character.progress as AvatarProgressRuntime;
+    const receipt = beginInteractionReceipt(res, progress, body.request_id, {
+      action: "use", actorId: character.character_id, targetKey,
+      ...(body.direction !== undefined ? { direction: body.direction } : {}),
+      ...(body.whom !== undefined ? { whom: body.whom } : {})
+    });
+    if (!receipt) return;
+    const target = findActiveObjectByKey(state, targetKey);
+    const onMap = !!target && coordUseOfStatus(target.status) === OBJ_COORD_USE_LOCXYZ;
+    // Carried objects are only usable by the character holding them.
+    if (!target || (!onMap && !heldByCharacter(target, String(character.character_id)))) {
+      sendError(res, 404, "object_not_found", "Object not found"); return;
+    }
+    if (isU6PotionTypeRuntime(target.type)) {
+      const payload = usePotion(target, character, onMap, body.whom);
+      if (!payload) { sendError(res, 400, "bad_whom", `whom must be a cell within ${POTION_SELECT_RANGE} of the drinker`); return; }
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if (isU6TorchTypeRuntime(target.type)) {
+      const payload = useTorch(target, character, onMap);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if (isU6DigToolTypeRuntime(target.type)) {
+      const dir = Number(body.direction);
+      const payload = useDigTool(target, character, onMap, body.direction === undefined ? undefined : Number.isInteger(dir) && dir >= 0 && dir <= 7 ? dir : null);
+      if (!payload) { sendError(res, 400, "bad_direction", "direction must be 0 to 7"); return; }
+      receipt.commit(payload);
+      persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if (isU6HouseholdUseTypeRuntime(target.type) || (onMap && isU6MechanismUseTypeRuntime(target.type))) {
+      const wish = typeof body.wish === "string" ? body.wish.slice(0, U6_FOUNTAIN_WISH_MAX_CHARS) : undefined;
+      const payload = isU6HouseholdUseTypeRuntime(target.type) ? useHouseholdObject(target, character, onMap, wish) : useMechanismObject(target, character);
+      receipt.commit(payload);
+      persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    const actor = progress.position;
+    const anchor = onMap ? nearestFootprintCell(target, actor) : actor;
+    const trapped = containerHasTrapRuntime(state, target);
+    const decision = applyCanonicalWorldUse({
+      type: Number(target.type), frame: Number(target.frame), onMap, actor, anchor,
+      top: onMap ? useBlockerAt(target, character) : null,
+      trapped
+    });
+    const type = Number(target.type) & 0x3ff;
+    if (!decision.ok && decision.code !== "use_not_now" && decision.code !== "interaction_out_of_range") {
+      sendError(res, decision.http, decision.code, decision.message); return;
+    }
+    // "Not now!" and "Out of range!" are ordinary console results in the original, not failures.
+    // The trap springs before the handler sets the opened frame.
+    const trap = decision.ok && decision.message === WORLD_USE_MESSAGE.TRAP ? springWorldTrap(target, character, onMap) : null;
+    const frameChanged = decision.ok && decision.frame !== Number(target.frame);
+    if (frameChanged) persistObjectFrameRuntime(state, target, decision.frame);
+    // C_27A1_09A1: searching an open container spills its contents onto its cell.
+    const found = decision.ok && decision.spill ? spillContainerContentsRuntime(state, target) : [];
+    // C_27A1_5F43: food is eaten, one of a stack at a time.
+    const usedUp = decision.ok && decision.consume && !useUpOneRuntime(state, target);
+    const consumed = decision.ok && decision.consume;
+    if (frameChanged || found.length > 0 || trap || consumed) refreshWorldObjectIndexes(state);
+    const message = decision.ok ? decision.message : decision.useMessage;
+    const payload = {
+      ok: decision.ok, target: { ...target }, message, message_text: worldUseMessageTextRuntime(message, type),
+      search: decision.ok && decision.search, found: found.map((obj) => ({ ...obj })), trap,
+      consumed, used_up: usedUp,
+      changed: frameChanged || found.length > 0 || !!trap || consumed, object_revision: (stateCheckpoint?.seq || 0) + 1
+    };
+    receipt.commit(payload);
+    persistState(state);
+    sendJson(res, 200, payload); return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/world/objects/use-on") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const body = result.body;
+    const character = requireCharacter(user, body.actor_id, res);
+    if (!character) return;
+    const toolKey = String(body.tool_key || "");
+    const targetKey = String(body.target_key || "");
+    const progress = character.progress as AvatarProgressRuntime;
+    const receipt = beginInteractionReceipt(res, progress, body.request_id, { action: "use_on", actorId: character.character_id, toolKey, targetKey });
+    if (!receipt) return;
+    const characterId = String(character.character_id);
+    const reachable = (obj: WorldObject | null): obj is WorldObject => !!obj
+      && (coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ || heldByCharacter(obj, characterId));
+    const tool = findActiveObjectByKey(state, toolKey);
+    const target = findActiveObjectByKey(state, targetKey);
+    if (!reachable(tool) || !reachable(target)) { sendError(res, 404, "object_not_found", "Object not found"); return; }
+    if (!isWorldUseKeyTypeRuntime(tool.type)) { sendError(res, 400, "use_not_key", "Only keys and lock picks are used on something"); return; }
+    const payload = useKeyOnWorldObject(tool, target, progress);
+    if ("error" in payload) { sendError(res, payload.error.http, payload.error.code, payload.error.message); return; }
+    receipt.commit(payload);
+    if (payload.changed) persistState(state);
+    sendJson(res, 200, payload); return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/world/objects/look") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const body = result.body;
+    const character = requireCharacter(user, body.actor_id, res);
+    if (!character) return;
+    const targetKey = String(body.target_key || "");
+    const progress = character.progress as AvatarProgressRuntime;
+    const receipt = beginInteractionReceipt(res, progress, body.request_id, { action: "look", actorId: character.character_id, targetKey });
+    if (!receipt) return;
+    const target = findActiveObjectByKey(state, targetKey);
+    const onMap = !!target && coordUseOfStatus(target.status) === OBJ_COORD_USE_LOCXYZ;
+    if (!target || (!onMap && !heldByCharacter(target, String(character.character_id)))) {
+      sendError(res, 404, "object_not_found", "Object not found"); return;
+    }
+    const payload = lookAtWorldObject(target, onMap, progress.position);
+    receipt.commit(payload);
+    if (payload.changed) persistState(state);
+    sendJson(res, 200, payload); return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/world/avatar/move") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const character = requireCharacter(user, result.body.actor_id, res);
+    if (!character) return;
+    const progress = character.progress as AvatarProgressRuntime;
+    try {
+      applyAvatarMoveRuntime(progress, { seq: Number(result.body.seq), dx: Number(result.body.dx), dy: Number(result.body.dy) },
+        (x, y, z) => x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5 && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }));
+    } catch { sendError(res, 409, "invalid_move_command", "Movement sequence or direction is invalid"); return; }
+    updateAuthoritativeClock(state);
+    persistState(state);
+    sendJson(res, 200, { progress, checkpoint: stateCheckpoint }); return;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/world/presence/heartbeat") {
     const runtimeContract = runtimeContractFromHeadersRuntime(req.headers);
     const bodyResult = await readBodyOrBadJson(req, res);
@@ -928,10 +1960,13 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       sendError(res, sessionValidation.error.http, sessionValidation.error.code, sessionValidation.error.message);
       return;
     }
-    const nowMs = Date.now();
-    const clock = updateAuthoritativeClock(state);
+    const character = requireCharacter(user, body.character_id || body.actor_id, res);
+    if (!character) return;
+    const position = (character.progress as AvatarProgressRuntime).position;
+    const nowMs = requestTimeMs();
+    const { clock } = updateAuthoritativeClock(state);
     const row = buildPresenceHeartbeatRowRuntime({
-      body,
+      body: { ...body, character_name: character.name, map_x: position.x, map_y: position.y, map_z: position.z },
       clockTick: clock.tick,
       nowMs,
       runtimeContract,
@@ -939,7 +1974,7 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       username: user.username
     });
     upsertPresenceRow(state, row, nowMs);
-    persistState(state);
+    persistPeriodicProgress();
     sendJson(res, 200, presenceHeartbeatAckPayloadRuntime({
       now: nowIso(),
       tick: clock.tick,
@@ -960,7 +1995,7 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       return;
     }
     const removed = removePresenceSessionRuntime(state.presence, {
-      nowMs: Date.now(),
+      nowMs: requestTimeMs(),
       sessionId: sessionValidation.sessionId,
       ttlMs: PRESENCE_TTL_MS,
       userId: user.user_id
@@ -973,20 +2008,31 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
 
   if (req.method === "GET" && url.pathname === "/api/world/clock") {
     const runtimeContract = runtimeContractFromHeadersRuntime(req.headers);
-    const clock = updateAuthoritativeClock(state);
-    persistState(state);
-    sendJson(res, 200, worldClockPayloadRuntime({
+    const { clock, advanced } = updateAuthoritativeClock(state);
+    if (advanced) persistPeriodicProgress();
+    const character = ownedCharacterRuntime(state.characters, String(user.user_id), req.headers["x-vm-character-id"]);
+    const position = character?.progress?.position;
+    // `door_states` carries every nearby object whose Use handler can change its frame (doors, lights, chests).
+    const doorStates = position ? state.worldObjects.active.filter((obj: WorldObject) =>
+      isWorldUsePortedTypeRuntime(obj.type) && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ &&
+      obj.z === position.z && Math.max(Math.abs(Number(obj.x) - position.x), Math.abs(Number(obj.y) - position.y)) <= 12) : [];
+    sendJson(res, 200, { ...worldClockPayloadRuntime({
       clock,
-      introState: state.introState,
+      introState: { phase: ownedCharacterRuntime(state.characters, String(user.user_id), req.headers["x-vm-character-id"])?.progress?.intro_phase || INTRO_PHASE_POST },
       npcStates: state.npcStates,
       npcOverrides: state.npcPilot,
       runtimeContract
-    }));
+    }), door_states: doorStates, door_revision: stateCheckpoint?.seq || 0, world_objects_revision: state.worldObjects.revision || 0,
+    wind_dir: u6WindAtLevelRuntime(clock.wind_dir, Number(position?.z) || 0),
+    // What the world printed to the character as time passed; the client prints lines newer than it has seen.
+    console: (character?.progress as AvatarProgressRuntime | undefined)?.console_log ?? [] });
     return;
   }
 
   if (req.method === "GET" && url.pathname === "/api/world/intro-state") {
-    sendJson(res, 200, introStatePayloadRuntime(state.introState));
+    const character = requireCharacter(user, req.headers["x-vm-character-id"], res);
+    if (!character) return;
+    sendJson(res, 200, introStatePayloadRuntime({ phase: character.progress?.intro_phase || INTRO_PHASE_POST }));
     return;
   }
 
@@ -1000,19 +2046,18 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       sendError(res, phaseValidation.error.http, phaseValidation.error.code, phaseValidation.error.message);
       return;
     }
-    state.npcRuntimePersist = {
-      ...state.npcRuntimePersist,
-      intro_phase: phaseValidation.phase
-    };
-    rebuildNpcRuntimeState(state);
+    const character = requireCharacter(user, bodyResult.body.character_id || req.headers["x-vm-character-id"], res);
+    if (!character) return;
+    (character.progress as AvatarProgressRuntime).intro_phase = phaseValidation.phase === INTRO_PHASE_PRE ? INTRO_PHASE_PRE : INTRO_PHASE_POST;
     persistState(state);
-    sendJson(res, 200, introStateSavedPayloadRuntime(state.introState));
+    sendJson(res, 200, introStateSavedPayloadRuntime({ phase: character.progress?.intro_phase }));
     return;
   }
 
   if (req.method === "GET" && url.pathname === "/api/world/presence") {
+    const presenceCount = state.presence.length;
     prunePresence(state);
-    persistState(state);
+    if (state.presence.length !== presenceCount) persistState(state);
     sendJson(res, 200, presenceListPayloadRuntime(state.presence));
     return;
   }
@@ -1105,30 +2150,36 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
     const targetKey = String(body && body.target_key || "").trim();
     const containerKey = String(body && body.container_key || "").trim();
     const bodyActorId = String(body && body.actor_id || "").trim();
-    let actorId = verb === "talk" ? String(bodyActorId || user.user_id || "").trim() : bodyActorId;
+    if (!bodyActorId && !body.character_id) { sendError(res, 400, "bad_actor_id", "actor_id is required"); return; }
+    const character = requireCharacter(user, bodyActorId || body.character_id, res);
+    if (!character) return;
+    const actorId = String(character.character_id);
+    const progress = character.progress as AvatarProgressRuntime;
     const npcId = Number(body && body.npc_id) | 0;
-    const actorX = Number.isFinite(Number(body && body.actor_x)) ? (Number(body.actor_x) | 0) : null;
-    const actorY = Number.isFinite(Number(body && body.actor_y)) ? (Number(body.actor_y) | 0) : null;
-    const actorZ = Number.isFinite(Number(body && body.actor_z)) ? (Number(body.actor_z) | 0) : null;
     const dropX = Number.isFinite(Number(body && body.drop_x)) ? (Number(body.drop_x) | 0) : null;
     const dropY = Number.isFinite(Number(body && body.drop_y)) ? (Number(body.drop_y) | 0) : null;
     const dropZ = Number.isFinite(Number(body && body.drop_z)) ? (Number(body.drop_z) | 0) : null;
+    const receipt = beginInteractionReceipt(res, progress, body.request_id, {
+      verb, actorId, targetKey, containerKey, npcId, dropX, dropY, dropZ, ...(body.quantity !== undefined ? { quantity: body.quantity } : {})
+    });
+    if (!receipt) return;
+    const commitInteraction = (payload: Record<string, unknown>) => {
+      receipt.commit(payload);
+      persistState(state);
+      sendJson(res, 200, payload);
+    };
     if (verb === "talk") {
-      const start = startAuthoritativeConversation(state, {
+      const start = startAuthoritativeConversation(characterConversationState(character, receipt.requestId), {
+        ownerId: actorId,
         npcId,
-        actorPos: {
-          x: actorX === null ? 0 : actorX,
-          y: actorY === null ? 0 : actorY,
-          z: actorZ === null ? 0 : actorZ
-        },
-        playerName: String(body && body.player_name || user.username || "Avatar")
+        actorPos: progress.position,
+        playerName: String(character.name || "Avatar")
       });
       if (!start.ok) {
         sendError(res, Number(start.http) || 409, String(start.code || "talk_failed"), String(start.message || "talk failed"));
         return;
       }
-      persistState(state);
-      sendJson(res, 200, {
+      commitInteraction({
         ok: true,
         verb,
         conversation_session: start.payload,
@@ -1145,19 +2196,9 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       sendError(res, 404, "object_not_found", "target_key not found");
       return;
     }
-    actorId = resolveHeldWorldObjectActorIdRuntime({
-      actorId,
-      state,
-      target,
-      userId: String(user.user_id || ""),
-      verb
-    });
 
-    const actorPos = {
-      x: actorX === null ? (target.x | 0) : actorX,
-      y: actorY === null ? (target.y | 0) : actorY,
-      z: actorZ === null ? (target.z | 0) : actorZ
-    };
+
+    const actorPos = progress.position;
     const dropPos = {
       x: dropX === null ? actorPos.x : dropX,
       y: dropY === null ? actorPos.y : dropY,
@@ -1182,6 +2223,39 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
     ) {
       sendError(res, 409, "object_not_held", "target object is not held by actor");
       return;
+    }
+    // The legacy `equip` verb keeps C_155D_144B's rules; a torch, split off its stack, readies only through /objects/ready.
+    if (verb === "equip" && coordUseOfStatus(target.status) !== OBJ_COORD_USE_EQUIP) {
+      const plan = readyPlanFor(target, character);
+      if (!plan.ok || plan.splitTorch) {
+        sendError(res, 409, "ready_refused", plan.ok ? "Ready a torch with /api/world/objects/ready" : (plan.text || "Not readied"));
+        return;
+      }
+    }
+    // C_155D_1666: the amulet of submission cannot come off, so it cannot be dropped or put away either.
+    if ((verb === "drop" || verb === "put") && coordUseOfStatus(target.status) === OBJ_COORD_USE_EQUIP
+      && (Number(target.type) & 0x3ff) === U6_OBJ_AMULET_OF_SUBMISSION) {
+      sendError(res, 409, "object_stuck", "Magical energy prevents you from removing the amulet.");
+      return;
+    }
+    // C_155D_1666: a readied lit torch burns out instead of being dropped.
+    if (verb === "drop" && coordUseOfStatus(target.status) === OBJ_COORD_USE_EQUIP
+      && (Number(target.type) & 0x3ff) === U6_OBJ_TORCH && (Number(target.frame) & 0x3f) === 1) {
+      deleteWorldObjectRuntime(state, target);
+      refreshWorldObjectIndexes(state);
+      commitInteraction({ ok: true, verb, burned_out: true, message_text: "A torch burned out.", target: { ...target }, inventory_changed: true });
+      return;
+    }
+    // C_27A1_13BE: "How many?" of a counted stack; all of it moves when the answer is the whole count.
+    let splitQuantity: number | null = null;
+    if (verb === "drop" && body.quantity !== undefined) {
+      const count = u6DropHowManyCountRuntime(target);
+      const quantity = Number(body.quantity);
+      if (count === null || !Number.isInteger(quantity) || quantity < 1 || quantity > count) {
+        sendError(res, 400, "bad_quantity", count === null ? "This object is not dropped by count" : `quantity must be 1 to ${count}`);
+        return;
+      }
+      if (quantity < count) splitQuantity = quantity;
     }
     if (verb === "drop") {
       const dropValidation = validateWorldObjectDropPositionRuntime({
@@ -1213,15 +2287,26 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
         return;
       }
       containerChain = containerChainResult.value;
+      const root = findActiveObjectByKey(state, containerChain.root_anchor_key) || container;
+      if (!containerChain.chain_accessible && String(root.holder_id || "") !== actorId) {
+        sendError(res, 409, "interaction_container_blocked", "Container is not accessible to this character"); return;
+      }
       containerCycle = explicitSelfContainerCycle || (containerChain.assoc_chain || []).includes(String(target.object_key || ""));
     }
 
+    // Dropping or putting away a readied object takes it off first (C_155D_16E7); equip readies it (C_155D_144B).
+    const heldCoordUse = heldByCharacter(target, actorId) ? coordUseOfStatus(target.status) : null;
+    const wornChange = (verb === "drop" || verb === "put") && heldCoordUse === OBJ_COORD_USE_EQUIP ? false
+      : verb === "equip" && heldCoordUse === OBJ_COORD_USE_INVEN ? true : null;
+    const containerAnchor = container && containerChain ? (findActiveObjectByKey(state, containerChain.root_anchor_key) || container) : container;
     const applied = applyCanonicalWorldInteractionCommand({
       verb,
       target,
       container,
       actorId,
       actorPos: verb === "drop" ? dropPos : actorPos,
+      rangeAnchor: verb === "take" ? (findActiveObjectByKey(state, targetChain.root_anchor_key) || target)
+        : (verb === "put" && containerAnchor && coordUseOfStatus(containerAnchor.status) === OBJ_COORD_USE_LOCXYZ ? containerAnchor : null),
       chainAccessible: targetChain.chain_accessible,
       containerCycle
     });
@@ -1249,19 +2334,30 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       sendError(res, Number(applied.http) || 409, applied.code, String(applied.message || "interaction failed"));
       return;
     }
+    if (wornChange !== null) applyWornMagicEffect(target, character, wornChange);
 
     let responseTarget = target;
     let sourceTarget = null;
     let respawn = null;
     const baselineTakeCreatesClone = verb === "take" && isBaselineWorldObject(target);
     if (baselineTakeCreatesClone) {
-      const takeClone = applyBaselineTakeCloneRuntime(state, target, actorId, applied.patch || {}, Date.now());
+      const takeClone = applyBaselineTakeCloneRuntime(state, target, actorId, applied.patch || {}, requestTimeMs());
       sourceTarget = takeClone.source;
       responseTarget = takeClone.clone;
       respawn = takeClone.respawn;
+    } else if (splitQuantity !== null) {
+      // TakeObj of the count dropped, and an AddObj of it where it lands.
+      const amounts = u6SplitStackAmountsRuntime(target.type, target.amount, splitQuantity);
+      const part = splitStackRuntime(state, target, {
+        droppedAmount: amounts.dropped, remainingAmount: amounts.remaining, objectKey: `drop:${actorId}:${nodeCrypto.randomUUID()}`
+      });
+      Object.assign(part, applied.patch || {});
+      applySpawnedObjectLifecycleForInteractionRuntime(part, verb as WorldObjectInteractionVerb, requestTimeMs());
+      persistPatchedObject(state, part);
+      responseTarget = part;
     } else {
       Object.assign(target, applied.patch || {});
-      applySpawnedObjectLifecycleForInteractionRuntime(target, verb as WorldObjectInteractionVerb, Date.now());
+      applySpawnedObjectLifecycleForInteractionRuntime(target, verb as WorldObjectInteractionVerb, requestTimeMs());
       persistPatchedObject(state, target);
     }
     const event = recordWorldInteractionEventRuntime(state, {
@@ -1270,9 +2366,9 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       target_key: String(sourceTarget?.object_key || responseTarget.object_key || ""),
       container_key: String(container?.object_key || ""),
       status: Number(responseTarget.status) & 0xff,
-      x: responseTarget.x | 0,
-      y: responseTarget.y | 0,
-      z: responseTarget.z | 0,
+      x: Number(responseTarget.x) | 0,
+      y: Number(responseTarget.y) | 0,
+      z: Number(responseTarget.z) | 0,
       holder_kind: normalizeWorldObjectHolderKindRuntime(responseTarget.holder_kind),
       holder_id: String(responseTarget.holder_id || ""),
       holder_key: String(responseTarget.holder_key || ""),
@@ -1282,8 +2378,7 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
 
     state.worldObjects.active.sort(compareLegacyWorldObjectOrder);
     refreshWorldObjectIndexes(state);
-    persistState(state);
-    sendJson(res, 200, {
+    commitInteraction({
       ok: true,
       verb,
       target: worldObjectInteractionPayload(responseTarget, {
@@ -1308,10 +2403,12 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
     if (expireDueWorldObjectLifecycles(state)) {
       persistState(state);
     }
-    const actorId = String(url.searchParams.get("actor_id") || user.user_id || "").trim();
+    const character = requireCharacter(user, url.searchParams.get("actor_id"), res);
+    if (!character) return;
+    const actorId = String(character.character_id);
     const objects = state.worldObjects.active
       .filter((obj) => (
-        coordUseOfStatus(obj.status) === OBJ_COORD_USE_INVEN
+        (coordUseOfStatus(obj.status) === OBJ_COORD_USE_INVEN || coordUseOfStatus(obj.status) === OBJ_COORD_USE_EQUIP)
         && normalizeWorldObjectHolderKindRuntime(obj.holder_kind) === "npc"
         && String(obj.holder_id || "") === actorId
       ))
@@ -1347,7 +2444,24 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       return;
     }
     const body = bodyResult.body;
-    const replied = replyAuthoritativeConversation(state, {
+    const session = state.conversationSessions[String(body.session_id || "")];
+    activeConversationSessionId = String(body.session_id || "");
+    const requestId = String(body.request_id || "").trim();
+    if (requestId && !/^[a-zA-Z0-9:_-]{8,180}$/.test(requestId)) { sendError(res, 400, "bad_request_id", "Invalid conversation request ID"); return; }
+    const cachedCharacter = state.characters.find(c => c.user_id === user.user_id && c.progress && Object.hasOwn(c.progress.conversation_replies, requestId));
+    const character = requireCharacter(user, session?.ownerId || cachedCharacter?.character_id, res);
+    if (!character) return;
+    const progress = character.progress as AvatarProgressRuntime;
+    const cached = Object.hasOwn(progress.conversation_replies, requestId) ? progress.conversation_replies[requestId] : null;
+    if (cached) {
+      if (cached.session_id !== String(body.session_id || "") || cached.typed !== String(body.typed || "")) {
+        sendError(res, 409, "request_id_conflict", "Request ID was already used for a different response"); return;
+      }
+      sendJson(res, 200, cached.payload); return;
+    }
+    body.request_id ||= nodeCrypto.randomUUID();
+    const replied = replyAuthoritativeConversation(characterConversationState(character, String(body.request_id)), {
+      ownerId: String(character.character_id),
       sessionId: String(body && body.session_id || ""),
       typed: String(body && body.typed || "")
     });
@@ -1355,6 +2469,7 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
       sendError(res, Number(replied.http) || 404, String(replied.code || "conversation_failed"), String(replied.message || "conversation failed"));
       return;
     }
+    if (requestId) rememberReceiptRuntime(progress.conversation_replies, requestId, { session_id: String(body.session_id || ""), typed: String(body.typed || ""), payload: replied.payload });
     persistState(state);
     sendJson(res, 200, replied.payload);
     return;
@@ -1449,7 +2564,68 @@ const server = http.createServer(async (req: IncomingMessage, res: ServerRespons
   }
 
   sendError(res, 404, "not_found", "route not found");
+}
+
+// One ordered mutation stream. Bodies are buffered before a request joins it, so a client that
+// sends its body slowly delays only itself.
+let requestTail = Promise.resolve();
+const bufferedRequestBodies = new WeakMap<IncomingMessage, BufferedRequestBodyRuntime>();
+/** Work a handler hands off to run after its committed request leaves the queue (e.g. email I/O). */
+let afterRequestQueueTask: (() => Promise<void>) | null = null;
+
+function runAfterRequestQueue(task: () => Promise<void>): void {
+  afterRequestQueueTask = task;
+}
+
+/** The conversation session a request is stepping, so a failed step can drop only that session. */
+let activeConversationSessionId: string | null = null;
+
+/**
+ * Restores the last committed state after a failed request. Conversation sessions are not
+ * persisted, so every other player's open conversation is kept; only the session the failed
+ * request may have half-stepped is closed.
+ */
+function rollbackFailedRequest(): void {
+  const sessions = state.conversationSessions;
+  Object.assign(state, loadState());
+  if (activeConversationSessionId) delete sessions[activeConversationSessionId];
+  state.conversationSessions = sessions;
+}
+const server = http.createServer((req: IncomingMessage, res: ServerResponse) => {
+  void bufferRequestBodyRuntime(req, MAX_BODY).then((buffered) => {
+    bufferedRequestBodies.set(req, buffered);
+    enqueueRequest(req, res);
+  });
 });
+
+function enqueueRequest(req: IncomingMessage, res: ServerResponse): void {
+  requestTail = requestTail.then(async () => {
+    activeRequestNowMs = Date.now();
+    activeCommand = req.url?.includes("/api/world/") ? { method: req.method || "GET", route: req.url || "", now_ms: activeRequestNowMs } : null;
+    try {
+      await handleRequest(req, res);
+      const afterQueue = afterRequestQueueTask;
+      if (afterQueue) void afterQueue().catch((error: unknown) => {
+        process.stderr.write(`${errorMessage(error)}\n`);
+        if (!res.headersSent) sendError(res, 500, "deferred_task_failed", "Request completed but its follow-up failed");
+      });
+    } catch (error) {
+      rollbackFailedRequest();
+      if (!res.headersSent) sendError(res, 500, "state_commit_failed", "Request failed; committed state was restored");
+      else res.end();
+      process.stderr.write(`${errorMessage(error)}\n`);
+    } finally {
+      activeCommand = null;
+      activeRequestNowMs = null;
+      activeConversationSessionId = null;
+      afterRequestQueueTask = null;
+    }
+  }).catch((error: unknown) => {
+    // A failed rollback must not leave the queue rejected, which would stall every later request.
+    process.stderr.write(`request queue recovery failed: ${errorMessage(error)}\n`);
+    if (!res.writableEnded) res.destroy();
+  });
+}
 
 server.listen(PORT, HOST, () => {
   const addr = server.address();

@@ -11,6 +11,8 @@
     "date_d": { "type": "integer", "minimum": 1 },
     "date_m": { "type": "integer", "minimum": 1 },
     "date_y": { "type": "integer", "minimum": 1 },
+    "wind_dir": { "type": "integer", "minimum": -1, "maximum": 7, "description": "WindDir where the caller stands: -1 calm, 0..7 the wind's source from N round to NW" },
+    "world_objects_revision": { "type": "integer", "minimum": 0 },
     "intro_state": {
       "type": "object",
       "properties": {
@@ -47,6 +49,18 @@
       "type": "array",
       "items": { "type": "object", "additionalProperties": true }
     },
+    "door_states": { "type": "array", "items": { "type": "object", "additionalProperties": true } },
+    "console": {
+      "type": "array",
+      "description": "Lines the world printed to the caller's character as time passed (C_0A33_1355), oldest first; print those with a seq above the last one printed",
+      "items": {
+        "type": "object",
+        "required": ["seq", "text"],
+        "properties": { "seq": { "type": "integer", "minimum": 1 }, "text": { "type": "string" } },
+        "additionalProperties": false
+      }
+    },
+    "door_revision": { "type": "integer", "minimum": 0 },
     "runtime_contract": {
       "type": "object",
       "additionalProperties": true

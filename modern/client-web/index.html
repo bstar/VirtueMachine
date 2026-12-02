@@ -176,7 +176,7 @@
           <p>Use header Login button (or `Shift+I`) to login/logout</p>
           <p>Use `Account` button for recovery, verification, and password changes</p>
           <p>Password recovery requires verified recovery email</p>
-          <p>Passwords are intentionally insecure in this prototype; never reuse important passwords</p>
+          <p>Password recovery uses a single-use reset token</p>
           <p>Journey Onward requires login</p>
           <p>`Ctrl+S` save world snapshot, `Ctrl+R` load world snapshot</p>
           <p>`Ctrl+Z` sound toggle, `Ctrl+H` help toggle, `Ctrl+V` version banner</p>
@@ -233,7 +233,8 @@
                   <button id="netPasswordToggleButton" class="control-btn text-xs px-2" type="button" title="Show password">Show</button>
                 </div>
               </div>
-              <p class="vm-muted-text text-[10px]">Use header Login button after setting password.</p>
+              <button id="netCreateAccountButton" class="control-btn text-xs px-3" type="button">Create Account</button>
+              <p class="vm-muted-text text-[10px]">New here? Enter a username and password, then Create Account. Existing accounts use the header Login button.</p>
             </div>
           </section>
 
@@ -245,8 +246,8 @@
                 <input id="netEmailInput" class="control-input text-xs" type="text" value="" placeholder="user@example.com" aria-label="Recovery Email">
               </label>
               <button id="netSetEmailButton" class="control-btn text-xs w-full" type="button">Set Email</button>
-              <button id="netRecoverButton" class="control-btn text-xs w-full" type="button">Recover Pass</button>
-              <p class="vm-muted-text text-[10px]">Security notice: passwords are intentionally not secure. Never use an important password.</p>
+              <button id="netRecoverButton" class="control-btn text-xs w-full" type="button">Send Reset Token</button>
+              <p class="vm-muted-text text-[10px]">Recovery emails contain a single-use token that expires after 15 minutes.</p>
             </div>
           </section>
 
@@ -263,6 +264,11 @@
                 <span class="text-[11px] vm-muted-text">New Password</span>
                 <input id="netNewPasswordInput" class="control-input text-xs" type="password" value="" placeholder="new password" aria-label="New Password">
               </label>
+              <label class="control-block">
+                <span class="text-[11px] vm-muted-text">Password Reset Token</span>
+                <input id="netResetTokenInput" class="control-input text-xs" type="text" autocomplete="off" placeholder="token from recovery email" aria-label="Password Reset Token">
+              </label>
+              <button id="netResetPasswordButton" class="control-btn text-xs w-full" type="button">Reset Password</button>
               <button id="netChangePasswordButton" class="control-btn text-xs w-full" type="button">Change Password</button>
             </div>
           </section>

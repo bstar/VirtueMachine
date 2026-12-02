@@ -111,6 +111,7 @@ export type RuntimeAssetFallbackPatchRuntime = {
   entityLayer: null;
   legacyPaperPixmap: null;
   lookStringEntries: null;
+  bookDat: null;
   mapCtx: null;
   objectLayer: null;
   palette: null;
@@ -542,6 +543,7 @@ export function runtimeAssetFallbackPatchRuntime(): RuntimeAssetFallbackPatchRun
     entityLayer: null,
     legacyPaperPixmap: null,
     lookStringEntries: null,
+    bookDat: null,
     mapCtx: null,
     objectLayer: null,
     palette: null,

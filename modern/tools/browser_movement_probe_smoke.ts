@@ -176,6 +176,10 @@ function launchBrowser(browser: string, port: number, profileDir: string): Child
     "--disable-gpu",
     "--no-sandbox",
     "--no-first-run",
+    "--disable-extensions",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-backgrounding-occluded-windows",
     "--autoplay-policy=no-user-gesture-required",
     `--remote-debugging-port=${port}`,
     `--user-data-dir=${profileDir}`,
@@ -207,14 +211,6 @@ async function pressKey(cdp: CdpClient, key: string, code: string): Promise<void
     Enter: 13
   };
   const virtualKeyCode = virtualKeyByKey[key] || 0;
-  await runtimeEvaluate(cdp, "document.activeElement instanceof HTMLElement ? document.activeElement.blur() : undefined")
-    .catch(() => undefined);
-  await runtimeEvaluate(cdp, `(() => {
-    const init = { key: ${JSON.stringify(key)}, code: ${JSON.stringify(code)}, bubbles: true, cancelable: true };
-    window.dispatchEvent(new KeyboardEvent("keydown", init));
-    window.dispatchEvent(new KeyboardEvent("keyup", init));
-    return true;
-  })()`);
   await cdp.send("Input.dispatchKeyEvent", {
     type: "keyDown",
     key,
@@ -327,11 +323,12 @@ async function main(): Promise<void> {
     const cdp = new CdpClient(ws);
     await cdp.send("Runtime.enable");
     await cdp.send("Page.enable");
+    await cdp.send("Page.bringToFront");
     await waitForPageReady(cdp, APP_URL);
 
     await runtimeEvaluate(cdp, `(() => {
       localStorage.setItem("vm_net_api_base", ${JSON.stringify(API_BASE)});
-      localStorage.setItem("vm_net_username", "browser_smoke");
+      localStorage.setItem("vm_net_username", ${JSON.stringify(process.env.VM_BROWSER_SMOKE_USERNAME || "browser_smoke")});
       localStorage.setItem("vm_net_password", "quest123");
       localStorage.setItem("vm_net_character_name", "BrowserSmoke");
       localStorage.setItem("vm_net_auto_login", "on");
@@ -408,7 +405,8 @@ async function main(): Promise<void> {
       }
     }
     if (!firstMove) {
-      throw new Error(`no cardinal movement landed; last error: ${lastMoveError}; attempts=${JSON.stringify(attempts)}`);
+      const diagnostics = await runtimeEvaluate<string>(cdp, "document.body?.innerText.slice(0, 2000) || ''");
+      throw new Error(`no cardinal movement landed; last error: ${lastMoveError}; attempts=${JSON.stringify(attempts)}; diagnostics=${diagnostics}`);
     }
 
     const secondMove = oppositeMove(firstMove.move);

@@ -52,3 +52,13 @@ Legacy References: `../legacy/module-map.md`, `../legacy/symbol-catalog.md`, `..
 Alternatives Considered: ad hoc feature additions directly into canonical code paths; maintaining two separate runtimes
 Consequences: requires stronger contracts and feature-flag discipline now, but keeps canonical parity testable while allowing strategic expansion later. Enables running classic-faithful mode and extension-enabled mode from the same authoritative runtime.
 Validation Plan: add contract tests that run canonical mode with extensions disabled, and integration tests that run with specific extension sets enabled without mutating canonical baseline behavior.
+
+
+Decision ID: DEC-0005
+Date: 2026-10-28
+Status: accepted
+Decision: complete canonical gameplay on the existing account-based multiplayer foundation. Quest and dialogue progression belong to individual characters. Original pickup sources respawn after five minutes; NPC grants clone independently under personal script eligibility. SQLite commits personal progression and shared object changes atomically.
+Legacy References: `SRC/seg_1703.c` (`OP_GIVEOBJ`, personal script execution), `SRC/seg_1184.c` (`GiveObj`); [multiplayer authority](multiplayer-authority.md)
+Alternatives Considered: postpone multiplayer; share quest progression; globally exhaust NPC quest rewards.
+Consequences: actor ownership must be resolved before gameplay commands; legacy global talk flags cannot be used as shared player progression. Basic shared play remains active during incremental C migration.
+Validation Plan: two-account contract tests, deterministic grant/lifecycle fixtures, SQLite restart/rollback tests, and browser movement smoke.

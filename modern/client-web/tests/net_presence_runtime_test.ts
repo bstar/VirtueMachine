@@ -11,6 +11,7 @@ import {
   presenceHeartbeatPayloadRuntime,
   projectRemotePresencePlayers,
   remotePresencePlayersFromJsonRuntime,
+  unseenWorldConsoleLinesRuntime,
   type AuthoritativeNpcEntityRuntime
 } from "../net/presence_runtime.ts";
 
@@ -117,16 +118,19 @@ assert.deepEqual(projected.map((p) => p.session_id), ["s3", "s4"]);
 }
 
 {
-  let applied = null as null | { tick: number; time_m: number; time_h: number; date_d: number; date_m: number; date_y: number };
+  let applied = null as null | { tick: number; time_m: number; time_h: number; date_d: number; date_m: number; date_y: number; wind_dir: number };
   applyAuthoritativeWorldClockToSim({
     tick: 123,
     time_m: 4,
     time_h: 5,
     date_d: 6,
     date_m: 7,
-    date_y: 8
+    date_y: 8,
+    wind_dir: 3
   }, (next) => { applied = next; });
-  assert.deepEqual(applied, { tick: 123, time_m: 4, time_h: 5, date_d: 6, date_m: 7, date_y: 8 });
+  assert.deepEqual(applied, { tick: 123, time_m: 4, time_h: 5, date_d: 6, date_m: 7, date_y: 8, wind_dir: 3 });
+  applyAuthoritativeWorldClockToSim({ tick: 1 }, (next) => { applied = next; });
+  assert.equal(applied?.wind_dir, -1, "no wind from the server is calm");
 }
 {
   const npcStates = [{ npc_id: 1 }];
@@ -259,5 +263,12 @@ assert.equal(applyAuthoritativeNpcStatesRuntime([{ id: 1 }], [{ npc_id: "bad", x
   });
   assert.equal(appliedTick, 42);
 }
+
+// The world's console lines: history on the first poll, then each new line once, in order.
+const worldLog = [{ seq: 4, text: "A torch burned out." }, { seq: 6, text: "A ring has vanished!" }, { seq: 5, text: "x" }, { seq: 1.5, text: "bad" }];
+assert.deepEqual(unseenWorldConsoleLinesRuntime(worldLog, null), { lines: [], lastSeq: 6 });
+assert.deepEqual(unseenWorldConsoleLinesRuntime(worldLog, 4), { lines: ["x", "A ring has vanished!"], lastSeq: 6 });
+assert.deepEqual(unseenWorldConsoleLinesRuntime(worldLog, 6), { lines: [], lastSeq: 6 });
+assert.deepEqual(unseenWorldConsoleLinesRuntime(undefined, null), { lines: [], lastSeq: null });
 
 console.log("net_presence_runtime_test: ok");

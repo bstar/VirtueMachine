@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://virtuemachine/contracts/world_use_request.schema.json",
+  "title": "WorldUseRequest",
+  "type": "object",
+  "required": [
+    "actor_id",
+    "target_key"
+  ],
+  "properties": {
+    "actor_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_key": {
+      "type": "string",
+      "minLength": 1
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9:_-]{8,180}$"
+    },
+    "wish": {
+      "description": "The fountain's answer (C_27A1_4E9B): what was typed at \"Wish for: \" after a Y. Without it a fountain asks.",
+      "type": "string",
+      "maxLength": 9
+    },
+    "direction": {
+      "description": "A pick's or shovel's answer (C_27A1_4FC6): the direction typed at \"Direction:\", 0 North round clockwise to 7 Northwest. Without it a readied tool asks.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 7
+    },
+    "whom": {
+      "description": "A potion's answer (C_27A1_3832): the cell chosen at \"On whom: \", on the drinker's level, at most 7 cells away in each axis. Without it a potion asks.",
+      "type": "object",
+      "required": [
+        "x",
+        "y"
+      ],
+      "properties": {
+        "x": {
+          "type": "integer"
+        },
+        "y": {
+          "type": "integer"
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false
+}

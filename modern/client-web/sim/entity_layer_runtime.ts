@@ -287,7 +287,8 @@ export class U6EntityLayerRuntime {
     if (tileFlags && (((tileFlags[t & 0x7ff] ?? 0) & 0x04) !== 0 || ((tileFlags[t & 0x7ff] ?? 0) & 0x20) !== 0)) {
       return true;
     }
-    if (terrainType && ((terrainType[t & 0x7ff] ?? 0) & 0x04)) {
+    // TERRAIN_FLAG_02 stops walkers (C_1E0F_000F).
+    if (terrainType && ((terrainType[t & 0x7ff] ?? 0) & 0x06)) {
       return true;
     }
     if (objectLayer && tileFlags) {

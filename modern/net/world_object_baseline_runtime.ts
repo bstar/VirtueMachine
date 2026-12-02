@@ -8,6 +8,7 @@ import {
 } from "./world_object_state_runtime.ts";
 import type { WorldObject, WorldObjectState } from "./world_object_types.ts";
 import {
+  loadTileFlag2Map,
   loadTerrainTypeMap,
   loadTileFlagMap,
   loadTypeWeightMap
@@ -67,7 +68,7 @@ export function loadWorldObjectBaselineRuntime(args: {
         continue;
       }
       const areaId = ((ay << 3) | ax) >>> 0;
-      const parsed = parseObjBlkRecordsRuntime(bytes, areaId, baseTileMap);
+      const parsed = parseObjBlkRecordsRuntime(bytes, areaId, baseTileMap, true);
       for (const row of parsed) {
         objects.push(row);
       }
@@ -101,6 +102,7 @@ export function buildWorldObjectStateFromBaselineRuntime(args: {
     nowMs: args.nowMs(),
     rawDeltas: args.rawDeltas,
     tileFlags: loadTileFlagMap(args.runtimeDir),
+    tileFlags2: loadTileFlag2Map(args.runtimeDir),
     terrainType: loadTerrainTypeMap(args.runtimeDir),
     typeWeights: loadTypeWeightMap(args.runtimeDir)
   });

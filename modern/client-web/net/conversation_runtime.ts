@@ -39,6 +39,7 @@ export async function requestStartAuthoritativeConversationRuntime(
   request: WorldRuntimeRequest
 ): Promise<AuthoritativeConversationStartPayloadRuntime | null> {
   return request("/api/world/objects/interact", netJsonPostInitRuntime({
+    request_id: crypto.randomUUID(),
     verb: "talk",
     npc_id: Number(args.actor?.id) | 0,
     actor_id: String(args.actorId || "Avatar"),
@@ -57,6 +58,7 @@ export async function requestReplyAuthoritativeConversationRuntime(
   request: WorldRuntimeRequest
 ): Promise<AuthoritativeConversationReplyPayloadRuntime | null> {
   return request("/api/world/conversation/respond", netJsonPostInitRuntime({
+    request_id: crypto.randomUUID(),
     session_id: String(args.sessionId || ""),
     typed: String(args.typed || "")
   }), true) as Promise<AuthoritativeConversationReplyPayloadRuntime | null>;

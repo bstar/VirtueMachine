@@ -5,7 +5,7 @@ import {
   type InventoryPickupRuntimeResult,
   type SimInventoryRuntimeState
 } from "../sim/inventory_runtime.ts";
-import { isU6InventoryStackableObjectType } from "../../common/u6_object_constants.ts";
+import { coordUseOfStatus, isU6InventoryStackableObjectType, OBJ_COORD_USE_EQUIP } from "../../common/u6_object_constants.ts";
 import type { WorldObjectInteractionVerb } from "../../common/world_interaction_contract.ts";
 import { netJsonPostInitRuntime } from "./request_runtime.ts";
 import type { NetStatusLevel, NetStatusSetter } from "./status_runtime.ts";
@@ -17,9 +17,12 @@ export type WorldRuntimeRequest = (
 ) => Promise<WorldRuntimeJson | null>;
 
 export interface WorldRuntimeJson {
+  /** Drop of a readied lit torch: C_155D_1666 deleted it instead. */
+  burned_out?: unknown;
   events?: CriticalMaintenanceEvent[];
   inventory_item?: WorldRuntimeInventorySource | null;
   intro_state?: { phase?: unknown };
+  message_text?: unknown;
   meta?: WorldRuntimeMeta;
   objects?: WorldRuntimeServerObject[];
   ok?: unknown;
@@ -196,9 +199,11 @@ export type WorldRuntimeInventoryProjection = {
   inventoryTiles: Record<string, number>;
 };
 
+/** A bag cell (`kind: "inventory"`), or one object picked by key (`kind: "object"`, Drop's pick). */
 export type WorldRuntimeInventorySelection = {
   index?: unknown;
   kind?: unknown;
+  object_key?: unknown;
 } | null | undefined;
 
 export function serverObjectKeyForWorldObjectRuntime(obj: WorldRuntimeObjectKeySource | null | undefined): string {
@@ -423,6 +428,12 @@ export function inventoryObjectsFromServerObjectsRuntime(
   return out;
 }
 
+/** A readied object (coord use EQUIP) sits on the paperdoll, not in the bag. */
+export function isReadiedInventoryObjectRuntime(obj: { status?: unknown } | null | undefined): boolean {
+  return coordUseOfStatus(obj?.status) === OBJ_COORD_USE_EQUIP;
+}
+
+/** The bag grid (C_155D_0CF5): what the character holds, less what is readied. */
 export function inventoryDisplayEntriesFromObjectsRuntime(
   objects: readonly WorldRuntimeInventoryObject[] | null | undefined,
   limit = 12
@@ -433,6 +444,9 @@ export function inventoryDisplayEntriesFromObjectsRuntime(
   for (const obj of objects || []) {
     if (max > 0 && out.length >= max) {
       break;
+    }
+    if (isReadiedInventoryObjectRuntime(obj)) {
+      continue;
     }
     const identity = inventoryIdentityFromServerObjectRuntime(obj);
     if (!identity) {
@@ -479,6 +493,10 @@ export function inventoryObjectForDropSelectionRuntime(
   limit = 12
 ): WorldRuntimeInventoryObject | null {
   const inventoryObjects = Array.isArray(objects) ? objects : [];
+  if (selected && selected.kind === "object") {
+    const objectKey = String(selected.object_key || "");
+    return inventoryObjects.find((obj) => String(obj.object_key || "") === objectKey) || null;
+  }
   if (selected && selected.kind === "inventory") {
     const entries = inventoryDisplayEntriesFromObjectsRuntime(inventoryObjects, limit);
     const entry = entries[Number(selected.index) | 0] || null;
@@ -488,7 +506,8 @@ export function inventoryObjectForDropSelectionRuntime(
     }
     const inventoryKey = String(entry?.inventory_key || entry?.key || "").trim();
     if (inventoryKey) {
-      return inventoryObjects.find((obj) => String(obj.inventory_key || inventoryKeyForObjectRuntime(obj)) === inventoryKey) || null;
+      return inventoryObjects.find((obj) => !isReadiedInventoryObjectRuntime(obj)
+        && String(obj.inventory_key || inventoryKeyForObjectRuntime(obj)) === inventoryKey) || null;
     }
     return inventoryObjects[Number(selected.index) | 0] || null;
   }
@@ -974,6 +993,8 @@ export async function requestDropWorldObjectRuntime(
     dropX?: number;
     dropY?: number;
     dropZ?: number;
+    /** The answer to "How many?" for part of a stack; the whole object without it. */
+    quantity?: number;
     targetKey: string | number | null | undefined;
   },
   request: WorldRuntimeRequest
@@ -991,7 +1012,8 @@ export async function requestDropWorldObjectRuntime(
     actor_z: Number(args.actorZ) | 0,
     drop_x: Number(args.dropX ?? args.actorX) | 0,
     drop_y: Number(args.dropY ?? args.actorY) | 0,
-    drop_z: Number(args.dropZ ?? args.actorZ) | 0
+    drop_z: Number(args.dropZ ?? args.actorZ) | 0,
+    ...(args.quantity === undefined ? {} : { quantity: args.quantity })
   }), true);
   return out && typeof out === "object" ? out : null;
 }

@@ -366,9 +366,10 @@ export type LegacyLookPresentationRuntime = {
   ok: boolean;
 };
 
+/** `lines` are the console lines Look printed (see legacyLookTextRuntime). */
 export function legacyLookPresentationRuntime(
   result: LookTargetResolutionRuntime,
-  sentence: unknown
+  lines: readonly string[]
 ): LegacyLookPresentationRuntime {
   if (!result.ok) {
     return {
@@ -378,11 +379,11 @@ export function legacyLookPresentationRuntime(
       ok: false
     };
   }
-  const text = String(sentence || "Thou dost see nothing.");
+  const ledgerLines = lines.length ? [...lines] : ["Thou dost see nothing."];
   return {
     diagClass: "ok",
-    diagText: formatLegacyLookResultTextRuntime(text, result.x, result.y, result.z),
-    ledgerLines: [text],
+    diagText: formatLegacyLookResultTextRuntime(ledgerLines[0], result.x, result.y, result.z),
+    ledgerLines,
     ok: true
   };
 }
@@ -497,6 +498,31 @@ export function legacyGetTerrainDamageTileRuntime(tileId: unknown, terrainType: 
   return !!terrainType && ((terrainType[Number(tileId) & 0x07ff] ?? 0) & 0x08) !== 0;
 }
 
+/** The selected object of a cell: the first non-ignorable tile in legacy order, else the first object. */
+function selectLegacyLocationObjectRuntime(
+  ordered: readonly TargetWorldObjectRuntime[],
+  isTileIgnored: ((tileId: number) => boolean) | undefined
+): TargetWorldObjectRuntime | null {
+  const ignored = (obj: TargetWorldObjectRuntime) => Boolean(isTileIgnored && isTileIgnored(targetObjectTileRuntime(obj)));
+  return ordered.find((obj) => !ignored(obj)) ?? ordered[0] ?? null;
+}
+
+/**
+ * Use selects the cell's object like Get, without Get's portability rules.
+ * Range and handler rules are decided by the server (sim-core `u6_world_use`).
+ */
+export function resolveLegacyUseSelectionRuntime(args: {
+  world: TargetWorldRuntime;
+  objects: readonly TargetWorldObjectRuntime[] | null | undefined;
+  sim: TargetSimRuntime | null | undefined;
+  tx: number;
+  ty: number;
+  deps: TargetLookupDepsRuntime & { isTileIgnored?: (tileId: number) => boolean };
+}): TargetWorldObjectRuntime | null {
+  const ordered = orderedLegacyLocationObjectsRuntime(args.objects, Number(args.tx) | 0, Number(args.ty) | 0, targetZRuntime(args.world), args.sim, args.deps);
+  return selectLegacyLocationObjectRuntime(ordered, args.deps.isTileIgnored);
+}
+
 export function resolveLegacyGetSelectionRuntime(args: {
   world: TargetWorldRuntime;
   objects: readonly TargetWorldObjectRuntime[] | null | undefined;
@@ -517,30 +543,9 @@ export function resolveLegacyGetSelectionRuntime(args: {
   }
 
   const ordered = orderedLegacyLocationObjectsRuntime(args.objects, tx, ty, tz, args.sim, args.deps);
-  let selected: TargetWorldObjectRuntime | null = null;
-  let firstFallback: TargetWorldObjectRuntime | null = null;
-  for (const obj of ordered) {
-    const tileId = targetObjectTileRuntime(obj);
-    const tileIgnored = Boolean(args.deps.isTileIgnored && args.deps.isTileIgnored(tileId));
-    if (!tileIgnored) {
-      selected = obj;
-      break;
-    }
-    if (!firstFallback) {
-      firstFallback = obj;
-    }
-  }
-  if (!selected) {
-    selected = firstFallback;
-  }
+  const selected = selectLegacyLocationObjectRuntime(ordered, args.deps.isTileIgnored);
   if (!selected) {
     return { object: null, ok: false, reason: "no_object", x: tx, y: ty, z: tz };
-  }
-
-  const selectedTileId = targetObjectTileRuntime(selected);
-  if (args.deps.isTileIgnored && args.deps.isTileIgnored(selectedTileId)) {
-    selected = ordered.find((obj) => targetObjectKeyRuntime(obj) !== targetObjectKeyRuntime(selected)
-      && !args.deps.isTileIgnored?.(targetObjectTileRuntime(obj))) || selected;
   }
 
   if (targetObjectCoordUseRuntime(selected) !== OBJ_COORD_USE_LOCXYZ) {
@@ -576,6 +581,9 @@ export type LookTargetResolutionRuntime = {
   y: number;
   z: number;
 } | {
+  /** The object or actor Look selected; absent for a bare map tile. */
+  actor?: TargetEntityRuntime;
+  object?: TargetWorldObjectRuntime;
   ok: true;
   source: "object" | "actor" | "map";
   tileId: number;
@@ -605,6 +613,7 @@ export function resolveLookTargetAtCellRuntime(args: {
   const obj = topWorldObjectAtCellRuntime(args.objectLayer, args.sim, tx, ty, tz, {}, args.deps);
   if (obj) {
     return {
+      object: obj,
       ok: true,
       source: "object",
       tileId: ((Number(obj.baseTile) | 0) + (Number(obj.frame) | 0)) & 0xffff,
@@ -616,6 +625,7 @@ export function resolveLookTargetAtCellRuntime(args: {
   const actor = nearestTalkTargetAtCellRuntime(args.entityEntries, tx, ty, tz, args.avatarEntityId);
   if (actor) {
     return {
+      actor,
       ok: true,
       source: "actor",
       tileId: ((Number(actor.baseTile) | 0) + (Number(actor.frame) | 0)) & 0xffff,

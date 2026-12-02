@@ -1,4 +1,10 @@
-# `sim-core` Contract (Draft)
+# `sim-core` Contract
+
+## Adopted multiplayer boundary
+
+The current [multiplayer authority contract](multiplayer-authority.md) defines character ownership, state partition, commands, persistence, and replay inputs. The API below remains the deterministic bootstrap interface; its small `SimState` is not the complete live multiplayer state. C interaction decisions now optionally enforce server-supplied range anchors; native CLI adapters preserve their earlier status-only call form.
+
+Conversation execution and actor orchestration still run in server TypeScript. Port them incrementally behind this boundary; do not restore browser-owned progression or postpone multiplayer until the entire C port is complete.
 
 ## Purpose
 

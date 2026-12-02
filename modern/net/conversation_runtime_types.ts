@@ -18,6 +18,7 @@ export type ConversationNpcRuntime = ConversationPositionRuntime & {
 };
 
 export type ConversationSessionRuntime = {
+  ownerId?: string;
   desc: string;
   npcId: number;
   pc: number;
@@ -33,6 +34,8 @@ export type ConversationSessionRuntime = {
 export type ConversationSessionMapRuntime = Record<string, ConversationSessionRuntime>;
 
 export type ConversationRuntimeState = {
+  nextSessionId?: () => string;
+  grantItem?: (npcId: number, pc: number, owner: number, type: number, quality: number, quantity: number) => void;
   conversationArchives?: ConversationArchivesRuntime | null;
   conversationSessions?: ConversationSessionMapRuntime | null;
   introState?: { phase?: unknown } | null;
@@ -46,6 +49,7 @@ export type ConversationRuntimeState = {
 };
 
 export type StartAuthoritativeConversationInputRuntime = {
+  ownerId?: string;
   actorPos?: ConversationPositionRuntime | null;
   npcId?: unknown;
   playerName?: unknown;
@@ -77,6 +81,7 @@ export type StartAuthoritativeConversationResultRuntime =
   };
 
 export type ReplyAuthoritativeConversationInputRuntime = {
+  ownerId?: string;
   sessionId?: unknown;
   typed?: unknown;
 };

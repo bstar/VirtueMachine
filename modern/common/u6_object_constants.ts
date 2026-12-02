@@ -74,12 +74,31 @@ const OBJECT_TYPE_NON_PICKUP_SET = u6ObjectTypeSet([
   ...OBJECT_TYPE_CHAIR_VALUES,
   ...OBJECT_TYPE_BED_VALUES,
   ...OBJECT_TYPE_SOLID_ENV_VALUES,
-  ...OBJECT_TYPE_TOP_DECOR_VALUES,
+  // The original Get (C_27A1_18F5) refuses by weight, not by type: bread, meat
+  // and candles lying on tables are takeable. Only weightless top decor stays.
+  0x0ea,
   ...OBJECT_TYPE_SIGN_VALUES,
   ...OBJECT_TYPE_ENV_FIXTURE_VALUES,
   ...OBJECT_TYPE_STRUCTURAL_NON_PICKUP_VALUES
 ]);
 const OBJECT_TYPE_ZERO_WEIGHT_TAKEABLE_SET = u6ObjectTypeSet(OBJECT_TYPE_ZERO_WEIGHT_TAKEABLE_VALUES);
+
+/** D_0765 (seg_1184): object types whose quantity byte is a count. */
+const OBJECT_TYPE_QUANTITY_COUNTED_SET = u6ObjectTypeSet([
+  0x05a, 0x03f, 0x04d, 0x037, 0x038, 0x041, 0x042,
+  0x043, 0x044, 0x045, 0x046, 0x047, 0x048, 0x151,
+  0x080, 0x081, 0x053, 0x14f, 0x059, 0x05b, 0x05c
+]);
+
+/**
+ * C_1184_21C7 QuanType: 4 for gold (OBJ_058), whose whole Amount is the count;
+ * 2 for D_0765 types, counted by the quantity byte; 0 for single objects.
+ */
+export function u6QuanTypeRuntime(type: unknown): 0 | 2 | 4 {
+  const objectType = Number(type) & 0x03ff;
+  if (objectType === 0x058) return 4;
+  return OBJECT_TYPE_QUANTITY_COUNTED_SET.has(objectType) ? 2 : 0;
+}
 
 export function isU6InventoryStackableObjectType(type: unknown, frame: unknown = 0): boolean {
   const objectType = Number(type) & 0x03ff;

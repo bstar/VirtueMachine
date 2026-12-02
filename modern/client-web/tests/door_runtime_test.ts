@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   doorStateKeyRuntime,
+  clearLocalDoorOverrideRuntime,
   doorToggleMaskRuntime,
   doorToggleMessageRuntime,
   facingDoorCellRuntime,
@@ -91,3 +92,10 @@ assert.equal(
 }
 
 console.log("door_runtime_test: ok");
+
+const legacySave = { doorOpenStates: { [doorStateKeyRuntime(door)]: 1 } };
+const authoritativeDoor = { ...door, frame: 1 };
+assert.equal(resolvedDoorFrameRuntime(legacySave, authoritativeDoor), 5, "stale saved toggle would wrongly close authoritative open door");
+clearLocalDoorOverrideRuntime(legacySave, authoritativeDoor);
+assert.equal(resolvedDoorFrameRuntime(legacySave, authoritativeDoor), 1);
+assert.equal(isDoorFrameOpenRuntime(authoritativeDoor.type, resolvedDoorFrameRuntime(legacySave, authoritativeDoor)), true);

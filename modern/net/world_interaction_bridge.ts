@@ -39,6 +39,7 @@ type InteractionBridgePosition = {
 };
 
 type InteractionBridgeInput = {
+  rangeAnchor?: InteractionBridgePosition | null;
   actorId?: unknown;
   actorPos?: InteractionBridgePosition | null;
   chainAccessible?: unknown;
@@ -136,6 +137,7 @@ function mapBridgeCode(code: unknown): InteractionBridgeErrorDetails {
     };
   }
   if (n === -4) return { http: 409, code: "interaction_container_cycle", message: "container cycle blocked interaction" };
+  if (n === -5) return { http: 409, code: "interaction_out_of_range", message: "target is out of reach" };
   if (n === -3) return { http: 409, code: "interaction_container_blocked", message: "container/assoc chain blocked interaction" };
   if (n === -2) return { http: 409, code: "interaction_blocked", message: "interaction blocked by canonical rules" };
   return { http: 500, code: "interaction_failed", message: "canonical interaction bridge failed" };
@@ -165,7 +167,11 @@ function invokeSimCoreBridge(input: InteractionBridgeInput | null | undefined): 
       String(ownerMatches),
       String(hasContainer),
       String(chainAccessible),
-      String(containerCycle)
+      String(containerCycle),
+      ...(input?.rangeAnchor ? [
+        String(Number(input.actorPos?.x) | 0), String(Number(input.actorPos?.y) | 0), String(Number(input.actorPos?.z) | 0),
+        String(Number(input.rangeAnchor.x) | 0), String(Number(input.rangeAnchor.y) | 0), String(Number(input.rangeAnchor.z) | 0)
+      ] : [])
     ],
     { encoding: "utf8", timeout: 3000 }
   );
@@ -246,13 +252,100 @@ function applyCanonicalWorldInteractionCommand(input: InteractionBridgeInput | n
   return { ok: true, patch };
 }
 
+function applyCanonicalDoorState(input: { type: number; frame: number; open: boolean; actor: { x: number; y: number; z: number }; anchor: { x: number; y: number; z: number } }) {
+  if (!BRIDGE_BIN) return { ok: false, http: 500, code: "door_bridge_unavailable", message: "sim-core interaction bridge unavailable" };
+  const proc = spawnSync(BRIDGE_BIN, ["door", String(input.type), String(input.frame), input.open ? "1" : "0",
+    String(input.actor.x), String(input.actor.y), String(input.actor.z), String(input.anchor.x), String(input.anchor.y), String(input.anchor.z)],
+    { encoding: "utf8", timeout: 3000 });
+  const match = /^code=(-?\d+) frame=(\d+)\s*$/.exec(String(proc.stdout || ""));
+  if (proc.error || proc.status !== 0 || !match) return { ok: false, http: 500, code: "door_bridge_failed", message: "sim-core door decision failed" };
+  const code = Number(match[1]);
+  if (code === -6) return { ok: false, http: 409, code: "door_locked", message: "The door is locked." };
+  if (code === -7) return { ok: false, http: 400, code: "not_a_door", message: "Target is not a usable door." };
+  if (code !== 0) return { ok: false, ...mapBridgeCode(code) };
+  return { ok: true, frame: Number(match[2]) };
+}
+
+type WorldUseBridgeInput = {
+  type: number;
+  frame: number;
+  onMap: boolean;
+  top: { type: number; ignorable: boolean } | null;
+  /** The object holds a trap (OBJ_151 with quality SPELL_16). */
+  trapped: boolean;
+  actor: { x: number; y: number; z: number };
+  anchor: { x: number; y: number; z: number };
+};
+
+type WorldUseBridgeResult =
+  | { ok: true; frame: number; message: number; search: boolean; spill: boolean; consume: boolean }
+  | { ok: false; http: number; code: string; message: string; useMessage: number };
+
+/** sim-core `u6_world_use`: original Use handlers for doors, containers, light sources and food. */
+function applyCanonicalWorldUse(input: WorldUseBridgeInput): WorldUseBridgeResult {
+  const unavailable = { ok: false as const, http: 500, code: "use_bridge_unavailable", message: "sim-core use bridge unavailable", useMessage: 0 };
+  if (!BRIDGE_BIN) return unavailable;
+  const int = (v: unknown) => String(Number(v) | 0);
+  const proc = spawnSync(BRIDGE_BIN, ["use", int(input.type & 0x3ff), int(input.frame & 0xff), input.onMap ? "1" : "0",
+    input.top ? "1" : "0", int(input.top?.type ?? 0), input.top?.ignorable ? "1" : "0",
+    input.trapped ? "1" : "0", int(input.actor.x), int(input.actor.y), int(input.actor.z), int(input.anchor.x), int(input.anchor.y), int(input.anchor.z)],
+    { encoding: "utf8", timeout: 3000 });
+  const match = /^code=(-?\d+) frame=(\d+) message=(\d+) search=([01]) spill=([01]) consume=([01])\s*$/.exec(String(proc.stdout || ""));
+  if (proc.error || proc.status !== 0 || !match) return { ...unavailable, code: "use_bridge_failed", message: "sim-core use decision failed" };
+  const code = Number(match[1]);
+  const useMessage = Number(match[3]);
+  if (code === 0) return { ok: true, frame: Number(match[2]), message: useMessage, search: match[4] === "1", spill: match[5] === "1", consume: match[6] === "1" };
+  if (code === -8) return { ok: false, http: 422, code: "use_not_ported", message: "Use of this object is not ported yet", useMessage };
+  if (code === -2) return { ok: false, http: 409, code: "use_not_now", message: "Not now!", useMessage };
+  return { ok: false, ...mapBridgeCode(code), useMessage };
+}
+
+type WorldUseKeyBridgeInput = {
+  toolType: number;
+  toolQuality: number;
+  type: number;
+  frame: number;
+  quality: number;
+  onMap: boolean;
+  dex: number;
+  /** OSI_rand(1, 30), the lock pick test roll. */
+  roll: number;
+  actor: { x: number; y: number; z: number };
+  anchor: { x: number; y: number; z: number };
+};
+
+type WorldUseKeyBridgeResult =
+  | { ok: true; frame: number; message: number; newline: boolean; toolBroke: boolean }
+  | { ok: false; http: number; code: string; message: string; useMessage: number };
+
+/** sim-core `u6_world_use_key`: a key or lock pick used on a door or chest (C_27A1_2D8E). */
+function applyCanonicalWorldUseKey(input: WorldUseKeyBridgeInput): WorldUseKeyBridgeResult {
+  const unavailable = { ok: false as const, http: 500, code: "use_bridge_unavailable", message: "sim-core use bridge unavailable", useMessage: 0 };
+  if (!BRIDGE_BIN) return unavailable;
+  const int = (v: unknown) => String(Number(v) | 0);
+  const proc = spawnSync(BRIDGE_BIN, ["usekey", int(input.toolType & 0x3ff), int(input.toolQuality & 0xff), int(input.type & 0x3ff),
+    int(input.frame & 0xff), int(input.quality & 0xff), input.onMap ? "1" : "0", int(input.dex & 0xff), int(input.roll & 0xff),
+    int(input.actor.x), int(input.actor.y), int(input.actor.z), int(input.anchor.x), int(input.anchor.y), int(input.anchor.z)],
+    { encoding: "utf8", timeout: 3000 });
+  const match = /^code=(-?\d+) frame=(\d+) message=(\d+) newline=([01]) broke=([01])\s*$/.exec(String(proc.stdout || ""));
+  if (proc.error || proc.status !== 0 || !match) return { ...unavailable, code: "use_bridge_failed", message: "sim-core use decision failed" };
+  const code = Number(match[1]);
+  const useMessage = Number(match[3]);
+  if (code === 0) return { ok: true, frame: Number(match[2]), message: useMessage, newline: match[4] === "1", toolBroke: match[5] === "1" };
+  if (code === -8) return { ok: false, http: 400, code: "use_not_key", message: "Only keys and lock picks are used on something", useMessage };
+  return { ok: false, ...mapBridgeCode(code), useMessage };
+}
+
 module.exports = {
+  applyCanonicalWorldUse,
+  applyCanonicalWorldUseKey,
   OBJ_COORD_USE_LOCXYZ,
   OBJ_COORD_USE_CONTAINED,
   OBJ_COORD_USE_INVEN,
   OBJ_COORD_USE_EQUIP,
   coordUseOfStatus,
   applyCanonicalWorldInteractionCommand,
+  applyCanonicalDoorState,
   holderKindCode,
   holderKindName
 };

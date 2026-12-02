@@ -4,12 +4,19 @@ import {
   OBJ_COORD_USE_EQUIP,
   OBJ_COORD_USE_LOCXYZ
 } from "../common/u6_object_constants.ts";
+import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 
 const OBJ_STATUS_OFF = 0x0000;
 const OBJ_POS_OFF = 0x0100;
 const OBJ_SHAPE_OFF = 0x0400;
 const OBJ_QUAL_OFF = 0x0700;
 const NPC_STATUS_OFF = 0x0800;
+const STREN_OFF = 0x0900;
+const DEXTE_OFF = 0x0a00;
+const INTEL_OFF = 0x0b00;
+const EXP_POINTS_OFF = 0x0c00;
+const HIT_POINTS_OFF = 0x0e00;
+const MAGIC_OFF = 0x13f1;
 const PARTY_OFF = 0x0fe0;
 const PARTY_SIZE_OFF = 0x0ff0;
 const LEVEL_OFF = 0x0ff1;
@@ -78,6 +85,8 @@ export type NpcBaselineRuntime = {
   movePts: number[];
   leader: number[];
   npcFlag: number[];
+  /** Attributes of every actor, by object number (objlist STREN..MAGIC). */
+  actorStats: U6ActorStatsRuntime[];
   level: number[];
   party: number[];
   partySize: number;
@@ -277,6 +286,18 @@ export function parseObjlistNpcRuntime(bytes: Uint8Array, baseTiles: Uint16Array
     movePts: Array.from(bytes.slice(MOVE_PTS_OFF, MOVE_PTS_OFF + 0x100)),
     leader: Array.from(bytes.slice(LEADER_OFF, LEADER_OFF + 0x100)),
     npcFlag: Array.from(bytes.slice(NPC_FLAG_OFF, NPC_FLAG_OFF + 0x100)),
+    actorStats: Array.from({ length: 0x100 }, (_, id) => ({
+      str: bytes[STREN_OFF + id],
+      dex: bytes[DEXTE_OFF + id],
+      int: bytes[INTEL_OFF + id],
+      hp: bytes[HIT_POINTS_OFF + id],
+      level: bytes[LEVEL_OFF + id],
+      exp: dv.getUint16(EXP_POINTS_OFF + (id * 2), true),
+      magic: bytes[MAGIC_OFF + id],
+      npc_status: bytes[NPC_STATUS_OFF + id],
+      cursed: (bytes[OBJ_STATUS_OFF + id] & 0x40) !== 0,
+      invisible: (bytes[OBJ_STATUS_OFF + id] & 0x02) !== 0
+    })),
     level: Array.from(bytes.slice(LEVEL_OFF, LEVEL_OFF + 0x100)),
     party: Array.from(bytes.slice(PARTY_OFF, PARTY_OFF + 0x10)),
     partySize: bytes[PARTY_SIZE_OFF] & 0xff,

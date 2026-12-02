@@ -8,6 +8,14 @@ export function doorStateKeyRuntime(obj: { x: number; y: number; z: number; orde
   return `${obj.x & 0x3ff},${obj.y & 0x3ff},${obj.z & 0x0f},${obj.order & 0xffff}`;
 }
 
+/** Server frames replace legacy snapshot toggles; retaining both would invert the frame twice. */
+export function clearLocalDoorOverrideRuntime(
+  sim: { doorOpenStates?: Record<string, number> },
+  obj: { type: number; x: number; y: number; z: number; order: number }
+): void {
+  if (isCloseableDoorTypeRuntime(obj.type) && sim.doorOpenStates) delete sim.doorOpenStates[doorStateKeyRuntime(obj)];
+}
+
 export function doorToggleMaskRuntime(type: number): number {
   return (type & 0x03ff) === 0x14e ? 1 : 4;
 }

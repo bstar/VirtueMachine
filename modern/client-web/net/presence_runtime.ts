@@ -13,15 +13,37 @@ export type RemotePresencePlayer = object & {
 };
 
 export interface WorldClockPayload {
+  door_states?: unknown;
+  door_revision?: unknown;
+  /** Bumped by the server whenever world objects change. */
+  world_objects_revision?: unknown;
   tick?: unknown;
   time_m?: unknown;
   time_h?: unknown;
   date_d?: unknown;
   date_m?: unknown;
   date_y?: unknown;
+  /** WindDir where the player is: -1 calm, 0..7 from N round to NW. */
+  wind_dir?: unknown;
   intro_state?: { phase?: unknown };
   npc_overrides?: unknown;
   npc_states?: unknown;
+  /** Lines the world printed to the character as time passed, as `{seq, text}`, oldest first. */
+  console?: unknown;
+}
+
+/**
+ * The clock's console lines this client has not printed yet. `lastSeq` null
+ * means none has been seen this session: the log so far is history, not news,
+ * so nothing prints and the newest number is remembered.
+ */
+export function unseenWorldConsoleLinesRuntime(log: unknown, lastSeq: number | null): { lines: string[]; lastSeq: number | null } {
+  const rows = (Array.isArray(log) ? log : [])
+    .filter((row): row is { seq: number; text: string } => !!row && typeof row === "object"
+      && Number.isInteger((row as { seq?: unknown }).seq) && typeof (row as { text?: unknown }).text === "string");
+  const newest = rows.reduce<number | null>((max, row) => (max === null || row.seq > max ? row.seq : max), lastSeq);
+  if (lastSeq === null) return { lines: [], lastSeq: newest };
+  return { lines: rows.filter((row) => row.seq > lastSeq).sort((a, b) => a.seq - b.seq).map((row) => row.text), lastSeq: newest };
 }
 
 export interface PresenceRuntimeJson extends WorldClockPayload {
@@ -141,6 +163,7 @@ export function presenceHeartbeatPayloadRuntime(source: PresenceHeartbeatSourceR
 
 export async function performPresenceHeartbeat(
   payload: {
+    character_id?: string;
     session_id: string;
     character_name: string;
     map_x: number;
@@ -226,6 +249,12 @@ export async function performPresencePoll(
   }
 }
 
+/** A server's WindDir, or calm from one that sends none. */
+function windDirOrCalm(raw: unknown): number {
+  const dir = Number(raw);
+  return Number.isInteger(dir) && dir >= -1 && dir <= 7 ? dir : -1;
+}
+
 export function applyAuthoritativeWorldClockToSim(
   clock: WorldClockPayload | null | undefined,
   setTickAndClock: (next: {
@@ -235,6 +264,7 @@ export function applyAuthoritativeWorldClockToSim(
     date_d: number;
     date_m: number;
     date_y: number;
+    wind_dir: number;
   }) => void
 ): void {
   if (!clock || typeof clock !== "object") {
@@ -246,7 +276,8 @@ export function applyAuthoritativeWorldClockToSim(
     time_h: Number(clock.time_h) >>> 0,
     date_d: Number(clock.date_d) >>> 0,
     date_m: Number(clock.date_m) >>> 0,
-    date_y: Number(clock.date_y) >>> 0
+    date_y: Number(clock.date_y) >>> 0,
+    wind_dir: windDirOrCalm(clock.wind_dir)
   });
 }
 

@@ -70,6 +70,7 @@ export function objectLayerEntryFromServerObjectRuntime(
     return null;
   }
   const src = row as {
+    amount?: unknown;
     frame?: unknown;
     legacy_order?: unknown;
     object_key?: unknown;
@@ -100,6 +101,7 @@ export function objectLayerEntryFromServerObjectRuntime(
     ? Number(src.source_index) & 0xffff
     : fallbackIndex;
   return {
+    amount: Number(src.amount) & 0xffff,
     assocIndex: 0,
     baseTile,
     coordUse: OBJ_COORD_USE_LOCXYZ,
@@ -146,4 +148,31 @@ export function objectLayerProjectionActionsFromServerObjectsRuntime(
     }
   }
   return out;
+}
+
+/** Baseline objects carry their objblk key; anything else on the layer came from the server at runtime. */
+const BASELINE_OBJECT_KEY = /^a[0-9a-f]+i[0-9a-f]+$/i;
+
+/**
+ * Keys of runtime (server-spawned) layer entries inside a nearby-objects query
+ * window that the server no longer reports there: another player took, ate or
+ * removed them. Baseline objects are left to the hidden-objects metadata. A
+ * truncated response proves nothing, so it removes nothing.
+ */
+export function staleRuntimeLayerKeysRuntime(
+  entries: readonly Pick<U6ObjectEntryRuntime, "objectKey" | "x" | "y" | "z">[],
+  window: { x: number; y: number; z: number; radius: number },
+  serverObjects: readonly unknown[] | null | undefined,
+  limit: number
+): string[] {
+  if (!Array.isArray(serverObjects) || serverObjects.length >= limit) return [];
+  const reported = new Set(serverObjects.map((row) => String((row as { object_key?: unknown } | null)?.object_key || "")));
+  const stale = new Set<string>();
+  for (const entry of entries) {
+    const key = String(entry.objectKey || "");
+    if (!key || BASELINE_OBJECT_KEY.test(key) || reported.has(key)) continue;
+    if ((entry.z | 0) !== window.z || Math.abs((entry.x | 0) - window.x) > window.radius || Math.abs((entry.y | 0) - window.y) > window.radius) continue;
+    stale.add(key);
+  }
+  return [...stale];
 }

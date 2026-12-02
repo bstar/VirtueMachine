@@ -7,6 +7,7 @@ import {
   buildLegacyEquipmentResolutionRegressionProbesRuntime,
   legacyEquipmentSlotsForTalkActorRuntime,
   legacyEquipSlotForTileRuntime,
+  legacyPaperdollSlotsFromInventoryRuntime,
   projectLegacyEquipmentSlotsRuntime,
   resolveLegacyEquipmentCandidatesRuntime,
   selectLegacyEquipmentAssocRowsRuntime
@@ -134,7 +135,28 @@ function testDeterministicRegressionCases() {
   assert.equal(overflow!.dropped_count, 2, "overflow probe dropped count mismatch");
 }
 
+function testPlayerPaperdollFromInventory() {
+  const INVEN = 0x10;
+  const slots = legacyPaperdollSlotsFromInventoryRuntime([
+    { object_key: "bag-sword", status: INVEN, tile_id: 0x220 },
+    { object_key: "halberd", status: OBJ_COORD_USE_EQUIP, tile_id: 0x228 },
+    { object_key: "helm", status: OBJ_COORD_USE_EQUIP | 1, tile_id: 0x200 },
+    { object_key: "ring-a", status: OBJ_COORD_USE_EQUIP, tile_id: 0x258 },
+    { object_key: "ring-b", status: OBJ_COORD_USE_EQUIP, tile_id: 0x37d }
+  ]);
+  assert.deepEqual(slots.map((s) => [s.slot_key, s.object_key, s.tile_hex]), [
+    ["head", "helm", "0x200"],
+    ["right_hand", "halberd", "0x228"],
+    ["right_finger", "ring-a", "0x258"],
+    ["left_hand", "", "0x185"],
+    ["left_finger", "ring-b", "0x37d"]
+  ], "C_155D_07E0 fills from readied objects only; a two-handed object marks the left hand");
+  assert.equal(slots.find((s) => s.slot_key === "left_hand")?.both_hands, true);
+  assert.deepEqual(legacyPaperdollSlotsFromInventoryRuntime(null), []);
+}
+
 testTileToSlotMap();
+testPlayerPaperdollFromInventory();
 testSlotOverlapResolution();
 testProjectionOrdering();
 testAssocRowSelection();

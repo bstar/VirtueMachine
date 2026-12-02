@@ -115,10 +115,14 @@ if ! command -v bun >/dev/null 2>&1; then
   exit 1
 fi
 
-if [[ ! -x "$VM_SIM_CORE_INTERACT_BIN" ]]; then
-  BUILD_DIR="${U6M_BUILD_DIR:-$ROOT_DIR/build}"
-  "$ROOT_DIR/modern/tools/cmake_configure.sh" "$ROOT_DIR" "$BUILD_DIR" >/dev/null
-  cmake --build "$BUILD_DIR" --target sim_core_world_interact_bridge >/dev/null
+BUILD_DIR="${U6M_BUILD_DIR:-$ROOT_DIR/build}"
+"$ROOT_DIR/modern/tools/cmake_configure.sh" "$ROOT_DIR" "$BUILD_DIR" >/dev/null
+cmake --build "$BUILD_DIR" --target sim_core_world_interact_bridge sim_core_assoc_chain_bridge sim_core_assoc_chain_batch_bridge sim_core_world_objects_query_bridge opl_register_render >/dev/null
+
+# Real OPL recordings are generated local assets; a fresh checkout otherwise
+# silently selects the interim Web Audio synth and sounds different.
+if [[ ! -f "$ROOT_DIR/modern/assets/runtime/audio/adlib/bootup.m.wav" || ! -f "$ROOT_DIR/modern/assets/runtime/audio/adlib/intro.m.wav" || ! -f "$ROOT_DIR/modern/assets/runtime/audio/adlib/stones.m.wav" || ! -f "$ROOT_DIR/modern/assets/runtime/audio/adlib/ultima.m.wav" ]]; then
+  U6M_BUILD_DIR="$BUILD_DIR" bun "$ROOT_DIR/modern/tools/prerender_u6m_adlib.ts"
 fi
 
 if [[ "$DEV_WEB_SERVER" == "vite" ]]; then

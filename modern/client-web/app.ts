@@ -203,6 +203,7 @@ import {
   performPresenceLeave,
   performPresencePoll,
   performWorldClockPoll,
+  unseenWorldConsoleLinesRuntime,
   presenceHeartbeatPayloadRuntime,
   type RemotePresencePlayer,
   type WorldClockPayload
@@ -221,6 +222,8 @@ import {
   inventoryDisplayEntriesFromObjectsRuntime,
   inventoryCountMapForDropValidationRuntime,
   inventoryObjectForDropSelectionRuntime,
+  isReadiedInventoryObjectRuntime,
+  requestDropWorldObjectRuntime,
   inventorySyncFailureDiagRuntime,
   markHiddenWorldObjectClientStateRuntime,
   requestIntroPhaseRuntime,
@@ -238,6 +241,7 @@ import {
   type WorldRuntimeJson,
   type WorldRuntimeDropThrowEffect,
   type WorldRuntimeInventoryObject,
+  type WorldRuntimeInventorySelection,
   type WorldRuntimeServerObject
 } from "./net/world_runtime.ts";
 import {
@@ -246,10 +250,12 @@ import {
 } from "./net/world_interaction_runtime.ts";
 import {
   objectLayerProjectionActionsFromServerObjectsRuntime,
+  staleRuntimeLayerKeysRuntime,
 } from "./net/world_object_projection_runtime.ts";
 import { performNetEnsureCharacter } from "./net/character_runtime.ts";
 import { performNetLogoutSequence } from "./net/logout_runtime.ts";
 import {
+  bindNetCreateAccountButtonRuntime,
   bindNetLoginButtonRuntime,
   netAutoLoginFailureRuntime,
   netAutoLoginSuccessDiagRuntime,
@@ -325,7 +331,7 @@ import {
   legacyMoveVerbRuntime,
   legacyVerbSfxIdRuntime
 } from "./gameplay/legacy_verb_runtime.ts";
-import { specialUseSfxAtCellRuntime } from "./gameplay/special_interaction_runtime.ts";
+import { specialUseSfxAtCellRuntime, specialUseSfxForObjectTypeRuntime } from "./gameplay/special_interaction_runtime.ts";
 import {
   clampI32Runtime
 } from "./sim/sim_utils_runtime.ts";
@@ -429,7 +435,7 @@ import {
 } from "./sim/object_footprint_runtime.ts";
 import { isBlockedAtRuntime } from "./sim/collision_runtime.ts";
 import {
-  facingDoorCellRuntime,
+  clearLocalDoorOverrideRuntime,
   isDoorFrameOpenRuntime,
   resolveDoorTileIdRuntime,
   resolvedDoorFrameRuntime,
@@ -466,11 +472,22 @@ import {
   legacyGetTileIgnoredRuntime,
   resolveAttackTargetAtCellRuntime,
   resolveLegacyGetSelectionRuntime,
+  resolveLegacyUseSelectionRuntime,
   resolveLookTargetAtCellRuntime,
+  type LookTargetResolutionRuntime,
+  type TargetWorldObjectRuntime,
   resolveTalkTargetAtCellRuntime,
   targetObjectsFromObjectLayerEntriesRuntime,
   type TargetObjectLayerRuntime
 } from "./sim/target_runtime.ts";
+import {
+  isWorldUseKeyTypeRuntime,
+  isWorldUsePortedTypeRuntime,
+  parseWorldTrapResultRuntime,
+  worldTrapLinesRuntime,
+  worldUseKeyLedgerLinesRuntime,
+  worldUseLedgerLinesRuntime
+} from "../common/world_use_contract.ts";
 import {
   activeTargetCursorKeyActionRuntime,
   applyTargetCursorMouseCommitRuntime,
@@ -517,6 +534,11 @@ import {
   type BootIntroWouFontRuntime,
   wrapBootIntroTextPixelsRuntime
 } from "./ui/boot_intro_runtime.ts";
+import { u6DateLineRuntime } from "../common/u6_date_line.ts";
+import { U6_DIRECTION_NAMES, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
+import { u6InventoryClickReadiesRuntime, u6ReadyLedgerLinesRuntime, u6UnreadyPlanRuntime } from "../common/u6_equipment.ts";
+import { U6_HOW_MANY_MAX_CHARS, U6_HOW_MANY_TEXT, u6DropHowManyCountRuntime, u6HowManyAnswerRuntime } from "../common/u6_drop_quantity.ts";
+import { WISH_PROMPT_TEXT, isSilentConsoleKeyRuntime, wishPromptKeyRuntime, type WishPromptRuntime } from "./ui/wish_prompt_runtime.ts";
 import {
   applyStartupMenuIndexRuntime,
   bindSkipIntroPreferenceRuntime,
@@ -543,6 +565,14 @@ import {
   type LegacyLookStringEntryRuntime,
   sanitizeLegacyHudLabelTextRuntime
 } from "./ui/legacy_text_runtime.ts";
+import {
+  legacyBookTextRuntime,
+  legacyLookTextRuntime,
+  legacySearchFoundLineRuntime,
+  type LegacyLookInputRuntime,
+  type LegacyLookObjectRuntime
+} from "./ui/legacy_look_text_runtime.ts";
+import { u6LookCanReadRuntime, u6ObjectWeightRuntime } from "../common/u6_object_stats.ts";
 import {
   applyDebugPanelTabRuntime,
   bindDebugPanelButtonsRuntime,
@@ -596,6 +626,7 @@ import {
 } from "./ui/inventory_paperdoll_layout_runtime.ts";
 import {
   legacyEquipmentSlotsForTalkActorRuntime,
+  legacyPaperdollSlotsFromInventoryRuntime,
   projectLegacyEquipmentSlotsRuntime
 } from "./ui/paperdoll_equipment_runtime.ts";
 import {
@@ -1065,6 +1096,12 @@ type AppState = {
   legacyScaleMode: string;
   legacyStatusDisplay: number;
   lookStringEntries: LegacyLookStringEntryRuntime[] | null;
+  /** BOOK.DAT: the texts of books, scrolls and signs. */
+  bookDat: Uint8Array | null;
+  /** D_049D: the console's plural flag, which the last printed number sets and later text keeps. */
+  consolePlural: boolean;
+  /** D_2CA8, per character: set once the Gargish scroll is studied. */
+  speaksGargish: boolean;
   loopHealth: AppLoopHealthState;
   mapCtx: U6MapRuntime | null;
   mouseInCanvas: boolean;
@@ -1191,12 +1228,15 @@ const netAccountSelect = byId<HTMLSelectElement>("netAccountSelect");
 const netUsernameInput = byId<HTMLInputElement>("netUsernameInput");
 const netPasswordInput = byId<HTMLInputElement>("netPasswordInput");
 const netPasswordToggleButton = byId<HTMLButtonElement>("netPasswordToggleButton");
+const netResetTokenInput = byId<HTMLInputElement>("netResetTokenInput");
+const netResetPasswordButton = byId<HTMLButtonElement>("netResetPasswordButton");
 const netNewPasswordInput = byId<HTMLInputElement>("netNewPasswordInput");
 const netChangePasswordButton = byId<HTMLButtonElement>("netChangePasswordButton");
 const netCharacterNameInput = byId<HTMLInputElement>("netCharacterNameInput");
 const netEmailInput = byId<HTMLInputElement>("netEmailInput");
 const netEmailCodeInput = byId<HTMLInputElement>("netEmailCodeInput");
 const netLoginButton = byId<HTMLButtonElement>("netLoginButton");
+const netCreateAccountButton = byId<HTMLButtonElement>("netCreateAccountButton");
 const netAutoLoginCheckbox = byId<HTMLInputElement>("netAutoLoginCheckbox");
 const skipIntroCheckbox = byId<HTMLInputElement>("skipIntroCheckbox");
 const netRecoverButton = byId<HTMLButtonElement>("netRecoverButton");
@@ -1487,6 +1527,9 @@ const state: AppState = {
   reconnectProbeLastMs: 0,
   legacyPaperPixmap: null,
   lookStringEntries: null,
+  bookDat: null,
+  consolePlural: true,
+  speaksGargish: false,
   converseArchiveA: null,
   converseArchiveB: null,
   converseArchiveDiag: "",
@@ -2672,7 +2715,7 @@ function renderLegacyHudStubOnBackdrop(): void {
   }
 
   /* Canonical equipment layout from C_155D_08F4/C_155D_130E, with probe-driven payload tiles. */
-  const slotByKey = new Map<string, LegacyPanelSlotEntry>();
+  const slotByKey = new Map<string, LegacyPanelSlotEntry & { both_hands?: true }>();
   const slotKeyByIndex = [
     "head",
     "neck",
@@ -2683,9 +2726,13 @@ function renderLegacyHudStubOnBackdrop(): void {
     "left_finger",
     "feet"
   ];
-  const panelSlots = inTalkPanel
+  const ownInventory = state.sim && Array.isArray(state.sim.inventoryObjects) ? state.sim.inventoryObjects : [];
+  /* The player's own paperdoll comes from what the server says is readied; the probe only stands in offline. */
+  const panelSlots: Array<LegacyPanelSlotEntry & { both_hands?: true }> = inTalkPanel
     ? (Array.isArray(renderState.legacyConversationEquipmentSlots) ? renderState.legacyConversationEquipmentSlots : [])
-    : (probe.canonical_ui?.paperdoll_panel?.slots || []);
+    : ownInventory.length > 0
+      ? legacyPaperdollSlotsFromInventoryRuntime(ownInventory)
+      : (probe.canonical_ui?.paperdoll_panel?.slots || []);
   for (const s of panelSlots) {
     if (s && s.key != null) {
       slotByKey.set(String(s.key), s);
@@ -2707,7 +2754,10 @@ function renderLegacyHudStubOnBackdrop(): void {
       drawTile(LEGACY_UI_TILE.SLOT_EMPTY, s.sx, s.sy);
       const slot = slotByKey.get(s.key);
       const tile = parseProbeTileHex(slot?.tile_hex);
-      if (tile != null) {
+      if (slot?.both_hands) {
+        /* C_155D_08F4: a two-handed object leaves TIL_185 in the left hand, drawn without the slot background. */
+        drawTile(LEGACY_UI_TILE.SLOT_2HND_MARK, s.sx, s.sy);
+      } else if (tile != null) {
         drawTile(LEGACY_UI_TILE.SLOT_OCCUPIED_BG, s.sx, s.sy);
         drawTile(tile, s.sx, s.sy);
       }
@@ -2839,6 +2889,13 @@ function renderLegacyHudStubOnBackdrop(): void {
       drawU6MainText(g, ">", x(176), y(py), Math.max(1, scale), LEGACY_HUD_TEXT_COLOR);
       drawU6MainText(g, ankhGlyph, x(184), y(py), Math.max(1, scale), LEGACY_HUD_TEXT_COLOR);
     }
+  } else if (pendingConsolePrompt && state.legacyLedgerLines.length) {
+    /* CON_getch / CON_gets: the cursor waits after the prompt or the typed wish. */
+    const lineIndex = Math.min(LEGACY_LEDGER_MAX_LINES, state.legacyLedgerLines.length) - 1;
+    const lineText = String(state.legacyLedgerLines[state.legacyLedgerLines.length - 1] || "");
+    const cursorX = 176 + (Math.min(LEGACY_LEDGER_MAX_CHARS - 1, lineText.length) * 8);
+    const ankhGlyph = String.fromCharCode(5 + ((state.legacyPromptAnimPhase | 0) & 3));
+    drawU6MainText(g, ankhGlyph, x(cursorX), y(112 + (lineIndex * 8)), Math.max(1, scale), LEGACY_HUD_TEXT_COLOR);
   } else if (state.legacyConversationActive && state.legacyConversationPaging) {
     const py = 112 + ((LEGACY_LEDGER_MAX_LINES - 1) * 8);
     /* Blink using the same cadence clock as prompt animation. */
@@ -2852,6 +2909,12 @@ function renderLegacyHudStubOnBackdrop(): void {
     drawTile(LEGACY_UI_TILE.BUTTON_ATTACK_BASE + i, 8 + (i * 16), 176);
   }
   drawTile(LEGACY_UI_TILE.BUTTON_RIGHT, 152, 176);
+
+  /* C_0A33_1355: DateMsg at console cell (2,21) of the full screen, under the map. */
+  const world = state.sim?.world;
+  if (world) {
+    drawU6MainText(g, u6DateLineRuntime(world), x(16), y(168), Math.max(1, scale), LEGACY_HUD_TEXT_COLOR);
+  }
 }
 
 function currentInGameServerStatusOverlay(nowMs: number): { color: string; text: string } | null {
@@ -3923,7 +3986,67 @@ function updateCriticalRecoveryStat(): void {
   renderCriticalRecoveryStatRuntime(statCriticalRecoveries, state.net);
 }
 
+let authoritativeAvatarReady = false;
+let authoritativeMoveSeq = 0;
+let authoritativeMoveGeneration = 0;
+let authoritativeMoves = Promise.resolve();
+
 async function netRequest(route: string, init: RequestInit = {}, auth = true): Promise<NetJsonBody> {
+  if (route.startsWith("/api/world/") && !route.startsWith("/api/world/avatar")) await authoritativeMoves;
+  return netRequestDirect(route, init, auth);
+}
+
+async function syncAuthoritativeAvatar(): Promise<void> {
+  const out = await netRequestDirect(`/api/world/avatar?actor_id=${encodeURIComponent(state.net.characterId)}`);
+  applyAuthoritativeAvatarProgress(out.progress);
+}
+
+function applyAuthoritativeAvatarProgress(raw: unknown): void {
+  if (!raw || typeof raw !== "object") throw new Error("Missing authoritative avatar state");
+  const progress = raw as { movement_seq?: unknown; party_members?: unknown; speaks_gargish?: unknown; position?: { x?: unknown; y?: unknown; z?: unknown } };
+  const p = progress.position;
+  if (!p || ![p.x, p.y, p.z, progress.movement_seq].every(v => typeof v === "number" && Number.isInteger(v))) throw new Error("Invalid authoritative avatar state");
+  authoritativeMoveSeq = Number(progress.movement_seq);
+  if (typeof progress.speaks_gargish === "boolean") state.speaksGargish = progress.speaks_gargish;
+  if (Array.isArray(progress.party_members) && progress.party_members.every(v => typeof v === "number" && Number.isInteger(v))) {
+    state.sim.partyMembers = progress.party_members.slice();
+    state.sim.partySize = progress.party_members.length;
+  }
+  state.sim.world.map_x = Number(p.x);
+  state.sim.world.map_y = Number(p.y);
+  state.sim.world.map_z = Number(p.z);
+}
+
+function queueAuthoritativeMove(dx: number, dy: number): void {
+  if (!isNetAuthenticated() || !state.net.characterId) return;
+  const seq = ++authoritativeMoveSeq;
+  const generation = authoritativeMoveGeneration;
+  const actorId = state.net.characterId;
+  authoritativeMoves = authoritativeMoves.then(async () => {
+    if (generation !== authoritativeMoveGeneration || actorId !== state.net.characterId) return;
+    const out = await netRequestDirect("/api/world/avatar/move", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ actor_id: actorId, seq, dx, dy })
+    });
+    if (generation === authoritativeMoveGeneration && actorId === state.net.characterId && seq === authoritativeMoveSeq) applyAuthoritativeAvatarProgress(out.progress);
+  }).catch(async (error: unknown) => {
+    authoritativeMoveGeneration++;
+    setNetStatus("error", errorMessageRuntime(error));
+    try { if (isNetAuthenticated() && actorId === state.net.characterId) await syncAuthoritativeAvatar(); }
+    catch { /* Reconnect fetches authoritative state again. */ }
+  });
+}
+
+async function netRequestDirect(route: string, init: RequestInit = {}, auth = true): Promise<NetJsonBody> {
+  if (route === "/api/world/objects/interact" && typeof init.body === "string") {
+    const body = JSON.parse(init.body) as Record<string, unknown>;
+    body.request_id ||= crypto.randomUUID();
+    init = { ...init, body: JSON.stringify(body) };
+  }
+  if (auth && state.net.characterId) {
+    const headers = new Headers(init.headers);
+    headers.set("x-vm-character-id", state.net.characterId);
+    init = { ...init, headers };
+  }
   const requestOptions = managedNetRequestOptionsRuntime({
     apiBase: String(state.net.apiBase || ""),
     route: String(route || ""),
@@ -3966,6 +4089,8 @@ async function netEnsureCharacter(): Promise<void> {
   );
   state.net.characterId = out.characterId;
   state.net.characterName = out.characterName;
+  authoritativeMoveGeneration++;
+  await syncAuthoritativeAvatar();
 }
 
 async function netWorldObjectActorId(): Promise<string> {
@@ -3996,11 +4121,14 @@ function applyLoadedSimSnapshot(loaded: SimSnapshotRuntime): void {
   state.interactionProbeTile = patch.interactionProbeTile;
 }
 
-async function netLogin(): Promise<void> {
+async function netLogin(options: { createAccount?: boolean } = {}): Promise<void> {
+  authoritativeAvatarReady = false;
+  authoritativeDoorRevision = -1;
   const out = await performNetLoginFlow({
     apiBaseInput: String(netApiBaseInput?.value || ""),
     usernameInput: String(netUsernameInput?.value || ""),
-    passwordInput: String(netPasswordInput?.value || "")
+    passwordInput: String(netPasswordInput?.value || ""),
+    createAccount: options.createAccount === true
   }, {
     setStatus: setNetStatus,
     setBackgroundSyncPaused: (paused) => {
@@ -4064,6 +4192,8 @@ async function netLogin(): Promise<void> {
   } catch (_err) {
     // The next object query will refresh pickup respawn metadata.
   }
+  await syncAuthoritativeAvatar();
+  authoritativeAvatarReady = true;
   maybeStartSessionFromSkipIntro();
   return out;
 }
@@ -4220,6 +4350,7 @@ async function netLoadSnapshot(): Promise<SnapshotRuntimePayload> {
     resetBackgroundFailures,
     setStatus: setNetStatus
   });
+  await syncAuthoritativeAvatar();
   await netSyncInventoryProjection();
   await netSyncAuthoritativeWorldObjectsMeta();
   return out;
@@ -4255,7 +4386,7 @@ async function netFetchWorldObjectsAtCell(x: number, y: number, z: number): Prom
 }
 
 async function netSendPresenceHeartbeat(): Promise<void> {
-  await performPresenceHeartbeat(presenceHeartbeatPayloadRuntime({
+  await performPresenceHeartbeat({ ...presenceHeartbeatPayloadRuntime({
     avatarFacingDx: state.avatarFacingDx,
     avatarFacingDy: state.avatarFacingDy,
     characterName: state.net.characterName,
@@ -4265,7 +4396,7 @@ async function netSendPresenceHeartbeat(): Promise<void> {
     mode: state.movementMode,
     sessionId: state.net.sessionId,
     tick: state.sim.tick
-  }), {
+  }), character_id: state.net.characterId }, {
     isAuthenticated: isNetAuthenticated,
     isSessionStarted: () => state.sessionStarted,
     request: netRequest,
@@ -4328,10 +4459,33 @@ function applyAuthoritativeWorldClock(clock: WorldClockPayload | null): void {
     w.date_d = next.date_d;
     w.date_m = next.date_m;
     w.date_y = next.date_y;
+    w.wind_dir = next.wind_dir;
   });
   state.net.introPhase = extras.introPhase;
   updateIntroPhaseUi();
   applyAuthoritativeNpcStates(extras.npcRows);
+  applyAuthoritativeDoorStates(clock?.door_states, clock?.door_revision);
+  noteAuthoritativeWorldObjectsRevision(clock?.world_objects_revision);
+  printWorldConsoleLines(clock?.console);
+}
+
+/** The number of the last world console line printed this session (null: none seen yet). */
+let worldConsoleSeq: number | null = null;
+
+/**
+ * Lines the world printed to the character as time passed (C_0A33_1355:
+ * "A torch burned out."), then the prompt again, as PromptFlag does. They
+ * wait while a prompt or the target cursor wants the console.
+ */
+function printWorldConsoleLines(log: unknown): void {
+  if (pendingConsolePrompt || state.useCursorActive) return;
+  const next = unseenWorldConsoleLinesRuntime(log, worldConsoleSeq);
+  worldConsoleSeq = next.lastSeq;
+  if (!next.lines.length) return;
+  for (const line of next.lines) pushLedgerMessage(line);
+  showLegacyLedgerPrompt();
+  // A torch burned down or out, or a ring vanished: the paperdoll and bag follow.
+  void netSyncInventoryProjection();
 }
 
 async function netPollWorldClock(): Promise<void> {
@@ -4522,8 +4676,21 @@ function initNetPanel(): void {
     characterName: () => state.net.characterName,
     errorMessage: errorMessageRuntime,
     isAuthenticated: isNetAuthenticated,
-    login: netLogin,
+    login: () => netLogin(),
     logout: netLogout,
+    setAccountModalOpen,
+    setStatus: setNetStatus,
+    username: () => state.net.username,
+    setDiag: (diag) => {
+      applyDiag(diag);
+    }
+  });
+  bindNetCreateAccountButtonRuntime({
+    button: netCreateAccountButton,
+    characterName: () => state.net.characterName,
+    createAccount: () => netLogin({ createAccount: true }),
+    errorMessage: errorMessageRuntime,
+    isAuthenticated: isNetAuthenticated,
     setAccountModalOpen,
     setStatus: setNetStatus,
     username: () => state.net.username,
@@ -4545,6 +4712,26 @@ function initNetPanel(): void {
       }
     })();
   }
+  bindNetPanelActionButtonRuntime({
+    button: netResetPasswordButton,
+    run: async () => {
+      const password = String(netNewPasswordInput?.value || "");
+      if (!password) throw new Error("Enter a new password");
+      await netRequest("/api/auth/reset-password", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+        username: String(netUsernameInput?.value || ""), reset_token: String(netResetTokenInput?.value || "").trim(), new_password: password
+      }) }, false);
+      if (netPasswordInput) netPasswordInput.value = password;
+      try { localStorage.setItem(NET_PASSWORD_KEY, password); } catch { /* Storage can be unavailable. */ }
+      if (netResetTokenInput) netResetTokenInput.value = "";
+      clearNetSessionState(state.net);
+      return { ok: true };
+    },
+    setStatus: setNetStatus,
+    setDiag: setNetPanelActionDiag,
+    okText: "Password reset. Sign in with your new password.",
+    errorStatusPrefix: "Reset failed",
+    errorDiagPrefix: "Password reset failed"
+  });
   bindNetPanelActionButtonRuntime({
     button: netRecoverButton,
     run: netRecoverPassword,
@@ -4734,6 +4921,83 @@ function cycleLegacyScaleMode(step: number): void {
   setLegacyScaleMode(nextLegacyScaleModeRuntime(state.legacyScaleMode, step, LEGACY_SCALE_MODES, "fit"));
 }
 
+/** Tiles C_0C9C_1107 reports as darkness: the black of unseen or void cells. */
+const LOOK_DARKNESS_TILES: ReadonlySet<number> = new Set([0x0ff, 0x1bc]);
+
+function legacyLookObjectFromServerRow(row: NetJsonBody): LegacyLookObjectRuntime {
+  return { amount: Number(row.amount) | 0, status: Number(row.status) | 0, tileId: Number(row.tile_id) | 0, type: Number(row.type) | 0 };
+}
+
+function legacyLookObjectFromEntry(obj: TargetWorldObjectRuntime): LegacyLookObjectRuntime {
+  const amount = Number((obj as { amount?: unknown }).amount) | 0;
+  const tileId = ((Number(obj.baseTile) | 0) + (Number(obj.frame) | 0)) & 0xffff;
+  return { amount, status: Number(obj.status) | 0, tileId, type: Number(obj.type) | 0 };
+}
+
+/** Prints Look's console lines (C_27A1_0C67) and keeps the console plural flag they leave. */
+function emitLookText(result: LookTargetResolutionRuntime, input: LegacyLookInputRuntime): boolean {
+  const out = legacyLookTextRuntime(input, {
+    entries: state.lookStringEntries as LegacyLookStringEntryRuntime[] | null,
+    tileFlags2: state.tileFlags2,
+    plural: state.consolePlural,
+    speaksGargish: state.speaksGargish
+  });
+  state.consolePlural = out.plural;
+  const presentation = legacyLookPresentationRuntime(result, out.lines);
+  applyDiagKind(presentation);
+  for (const line of presentation.ledgerLines) {
+    pushLedgerMessage(line);
+  }
+  showLegacyLedgerPrompt();
+  return presentation.ok;
+}
+
+function lookGameTime(sim: AppSimState): { hour: number; minute: number } {
+  return { hour: Number(sim.world?.time_h) | 0, minute: Number(sim.world?.time_m) | 0 };
+}
+
+/** The texts of the objects on a cell, as the original reads a sign or book lying on the map. */
+function lookReadableTextsAtCell(tx: number, ty: number, tz: number): string[] {
+  const objects = (state as LegacyTalkSessionStateView).objectLayer?.objectsAt(tx, ty, tz) ?? [];
+  return objects
+    .map((obj) => (Number((obj as { amount?: unknown }).amount) >> 8) & 0xff)
+    .filter((quality) => quality !== 0)
+    .map((quality) => legacyBookTextRuntime(state.bookDat, quality));
+}
+
+/** Server-authoritative Look at a world object: weight, readable texts and the search come from the server. */
+async function netLookObject(result: LookTargetResolutionRuntime, obj: TargetWorldObjectRuntime, sim: AppSimState): Promise<void> {
+  try {
+    const actorId = await netWorldObjectActorId();
+    const out = await netRequest("/api/world/objects/look", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      actor_id: actorId, target_key: serverObjectKeyForWorldObjectRuntime(obj), request_id: crypto.randomUUID()
+    }) });
+    const rows = (value: unknown) => (Array.isArray(value) ? value : [])
+      .filter((o): o is NetJsonBody => !!o && typeof o === "object" && !Array.isArray(o));
+    const target = (out.target && typeof out.target === "object" && !Array.isArray(out.target)) ? out.target : null;
+    const search = (out.search && typeof out.search === "object" && !Array.isArray(out.search)) ? out.search : null;
+    const found = rows(search?.found);
+    if (out.changed) applyAuthoritativeDoorStates([target, ...found], out.object_revision);
+    emitLookText(result, {
+      kind: "object",
+      object: target ? legacyLookObjectFromServerRow(target) : legacyLookObjectFromEntry(obj),
+      weight: Number(out.weight) | 0,
+      readableTexts: Array.isArray(out.readable)
+        ? out.readable.map((quality) => legacyBookTextRuntime(state.bookDat, Number(quality) | 0))
+        : null,
+      time: lookGameTime(sim),
+      search: !search ? null : search.secret_door ? { secretDoor: true } : { found: found.map(legacyLookObjectFromServerRow) }
+    });
+  } catch (error) {
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to look." });
+  }
+}
+
+/**
+ * Look (C_27A1_0C67). Online, objects go through the server, which owns weights
+ * and the search; offline Look describes them from the local object layer without
+ * weighing contents or searching.
+ */
 function tryLookAtCell(sim: AppSimState, tx: number, ty: number): boolean {
   const talkState = state as LegacyTalkSessionStateView;
   const mapCtx = talkState.mapCtx;
@@ -4751,14 +5015,42 @@ function tryLookAtCell(sim: AppSimState, tx: number, ty: number): boolean {
     avatarEntityId: AVATAR_ENTITY_ID,
     deps: WORLD_OBJECT_LOOKUP_DEPS
   });
-  const sentence = result.ok ? canonicalLookSentenceForTile(result.tileId) : "";
-  const presentation = legacyLookPresentationRuntime(result, sentence);
-  applyDiagKind(presentation);
-  for (const line of presentation.ledgerLines) {
-    pushLedgerMessage(line);
+  if (!result.ok) {
+    const presentation = legacyLookPresentationRuntime(result, []);
+    applyDiagKind(presentation);
+    for (const line of presentation.ledgerLines) pushLedgerMessage(line);
+    showLegacyLedgerPrompt();
+    return false;
   }
-  showLegacyLedgerPrompt();
-  return presentation.ok;
+  const withinReach = Math.abs(tx - (Number(sim.world.map_x) | 0)) <= 1 && Math.abs(ty - (Number(sim.world.map_y) | 0)) <= 1;
+  if (result.source === "object" && result.object) {
+    if (isNetAuthenticated()) {
+      void netLookObject(result, result.object, sim);
+      return true;
+    }
+    const object = legacyLookObjectFromEntry(result.object);
+    return emitLookText(result, {
+      kind: "object",
+      object,
+      weight: u6ObjectWeightRuntime({ ...object, frame: result.object.frame }, state.typeWeights),
+      readableTexts: u6LookCanReadRuntime(object.type, { carried: false, withinReach })
+        ? lookReadableTextsAtCell(tx, ty, result.z)
+        : null,
+      time: lookGameTime(sim),
+      search: null
+    });
+  }
+  if (result.source === "actor" && result.actor) {
+    const actor = result.actor;
+    return emitLookText(result, {
+      kind: "actor",
+      object: { amount: 0, status: 0, tileId: result.tileId, type: Number(actor.type) | 0 }
+    });
+  }
+  if (LOOK_DARKNESS_TILES.has(result.tileId & 0x7ff)) {
+    return emitLookText(result, { kind: "darkness" });
+  }
+  return emitLookText(result, { kind: "map", tileId: result.tileId, withinReach });
 }
 
 function tryTalkAtCell(sim: AppSimState, tx: number, ty: number): boolean {
@@ -4917,15 +5209,34 @@ async function netSyncAuthoritativeWorldObjectsMeta(): Promise<void> {
   if (!isNetAuthenticated() || !state.sim) {
     return;
   }
-  const out = await requestWorldObjectsAroundRuntime({
-    x: state.sim.world.map_x | 0,
-    y: state.sim.world.map_y | 0,
-    z: state.sim.world.map_z | 0,
-    radius: 12,
-    limit: 2048
-  }, netRequest);
+  const window = { x: state.sim.world.map_x | 0, y: state.sim.world.map_y | 0, z: state.sim.world.map_z | 0, radius: 12 };
+  const limit = 2048;
+  const out = await requestWorldObjectsAroundRuntime({ ...window, limit }, netRequest);
   applyAuthoritativeHiddenWorldObjectsFromMeta(out?.meta);
   applyAuthoritativeWorldObjectsToLayer(out?.objects);
+  if (state.objectLayer && out) {
+    for (const key of staleRuntimeLayerKeysRuntime(state.objectLayer.entries, window, out.objects as unknown[] | undefined, limit)) {
+      state.objectLayer.removeRuntimeEntryByObjectKey(key);
+    }
+  }
+}
+
+/** The server's world-objects revision last seen on the clock, and whether a nearby refetch is running. */
+let authoritativeWorldObjectsRevision: number | null = null;
+let worldObjectsResyncInFlight = false;
+
+/** Another player (or this one) changed objects: refetch what is nearby so it shows up or goes away. */
+function noteAuthoritativeWorldObjectsRevision(value: unknown): void {
+  const next = Number(value);
+  if (!Number.isFinite(next)) return;
+  const previous = authoritativeWorldObjectsRevision;
+  if (previous === next || worldObjectsResyncInFlight) return;
+  authoritativeWorldObjectsRevision = next;
+  if (previous === null) return;
+  worldObjectsResyncInFlight = true;
+  netSyncAuthoritativeWorldObjectsMeta()
+    .catch(() => { authoritativeWorldObjectsRevision = previous; })
+    .finally(() => { worldObjectsResyncInFlight = false; });
 }
 
 async function netTakeWorldObject(
@@ -4977,6 +5288,7 @@ function applyAuthoritativeWorldObjectsToLayer(objects: readonly unknown[] | nul
       state.objectLayer.removeRuntimeEntryByAuthoritativeKey(action.object_key);
       continue;
     }
+    clearLocalDoorOverrideRuntime(state.sim, action.entry);
     state.objectLayer.upsertRuntimeEntry(action.entry);
   }
 }
@@ -5023,6 +5335,135 @@ async function netGetAtCell(sim: AppSimState, tx: number, ty: number): Promise<b
   });
 }
 
+/**
+ * C_27A1_14DA's first pick: "Drop-" waits for an object from the bag or the
+ * paperdoll before "Location:". Offline play keeps the click-selected object.
+ * `objectKey` is null while the pick is pending.
+ */
+let pendingDrop: { objectKey: string | null; quantity?: number } | null = null;
+
+function dropHasCarriedObjects(): boolean {
+  if (!isNetAuthenticated()) return !!inventoryObjectForDropSelectionRuntime(state.sim.inventoryObjects, state.legacyHudSelection);
+  return Array.isArray(state.sim.inventoryObjects) && state.sim.inventoryObjects.some((obj) => !!obj.object_key);
+}
+
+function beginDropPick(): void {
+  if (!isNetAuthenticated()) {
+    pendingDrop = null;
+    pushLegacyDropTargetPrompt(inventoryObjectForDropSelectionRuntime(state.sim.inventoryObjects, state.legacyHudSelection));
+    return;
+  }
+  pendingDrop = { objectKey: null };
+  pushLedgerMessage(">Drop-");
+  state.legacyLedgerPrompt = false;
+}
+
+function dropPickPending(): boolean {
+  return !!pendingDrop && pendingDrop.objectKey === null
+    && state.useCursorActive && state.targetVerb === LEGACY_TARGET_VERB_RUNTIME.DROP;
+}
+
+/** The pick's line, ">Drop-", is rewritten with what was picked. */
+function replaceDropPickLine(): void {
+  state.legacyLedgerLines.splice(-1);
+  state.debugChatLedger.splice(-1);
+}
+
+/** A bag or paperdoll click answers "Drop-": the object's name, then "Location:". */
+function tryPickDropObjectFromHud(hit: LegacyHudPanelHitRuntime | null): boolean {
+  if (!dropPickPending()) return false;
+  const item = carriedObjectAtHudHit(hit);
+  if (!item || !item.object_key) return false;
+  const objectKey = String(item.object_key);
+  const [nameLine] = legacyDropTargetPromptLinesRuntime(
+    item, state.lookStringEntries as LegacyLookStringEntryRuntime[] | null, state.tileFlags2, inventoryKeyForObjectRuntime(item)
+  );
+  replaceDropPickLine();
+  // C_155D_1666 comes first: a readied amulet of submission stays on, a readied lit torch burns out; either ends the drop.
+  if (isReadiedInventoryObjectRuntime(item)) {
+    const plan = u6UnreadyPlanRuntime({ type: item.type, frame: item.frame, torchInInventory: false });
+    if (plan.kind === "stuck" || plan.kind === "burned_out") {
+      pendingDrop = null;
+      cancelTargetCursorRuntime(state);
+      pushLedgerMessage(nameLine);
+      if (plan.kind === "stuck") {
+        pushLedgerMessage("");
+        pushLedgerMessage(plan.text);
+        showLegacyLedgerPrompt();
+      } else {
+        void netBurnOutDroppedTorch(objectKey);
+      }
+      return true;
+    }
+  }
+  // C_27A1_13BE: a counted stack asks "How many? " before "Location:"; the cursor waits for the answer.
+  const count = u6DropHowManyCountRuntime(item);
+  if (count !== null) {
+    pendingDrop = { objectKey };
+    cancelTargetCursorRuntime(state);
+    pushLedgerMessage(nameLine);
+    pushLedgerMessage(U6_HOW_MANY_TEXT);
+    state.legacyLedgerPrompt = false;
+    pendingConsolePrompt = { kind: "how_many", objectKey, count, typed: "", lines: 1 };
+    return true;
+  }
+  pendingDrop = { objectKey };
+  pushLegacyDropTargetPrompt(item);
+  return true;
+}
+
+/** A readied lit torch dropped: the server deletes it (C_155D_1666) and "A torch burned out." follows a blank line. */
+async function netBurnOutDroppedTorch(objectKey: string): Promise<void> {
+  try {
+    const world = state.sim.world;
+    const out = await requestDropWorldObjectRuntime({
+      actorId: await netWorldObjectActorId(),
+      actorX: Number(world.map_x) | 0, actorY: Number(world.map_y) | 0, actorZ: Number(world.map_z) | 0,
+      targetKey: objectKey
+    }, netRequest);
+    pushLedgerMessage("");
+    pushLedgerMessage(String(out?.message_text || "A torch burned out."));
+    void netSyncInventoryProjection();
+  } catch (error) {
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to drop the torch." });
+  }
+  showLegacyLedgerPrompt();
+}
+
+/** The answer to "How many? ": 0 ends the drop, otherwise "Location:" and the cursor follow. */
+function finishHowMany(pending: Extract<PendingConsolePromptRuntime, { kind: "how_many" }>, escaped: boolean): void {
+  const answer = u6HowManyAnswerRuntime(pending.typed, escaped, pending.count);
+  pendingConsolePrompt = null;
+  setPromptLedgerLine(pending, answer.line);
+  if (answer.quantity === 0) {
+    pendingDrop = null;
+    showLegacyLedgerPrompt();
+    return;
+  }
+  pendingDrop = { objectKey: pending.objectKey, ...(answer.quantity < pending.count ? { quantity: answer.quantity } : {}) };
+  pushLedgerMessage("Location:");
+  showLegacyLedgerPrompt();
+  beginTargetCursor(LEGACY_TARGET_VERB_RUNTIME.DROP);
+  if (!state.useCursorActive) pendingDrop = null;
+}
+
+/**
+ * "Drop-" answered without a carried object: a map cell is "nothing"
+ * (D_0DDC[5]), and Esc is WhatMsg. The command ends either way.
+ */
+function finishDropPickWithout(answer: "nothing" | "what?"): void {
+  pendingDrop = null;
+  cancelTargetCursorRuntime(state);
+  replaceDropPickLine();
+  pushLedgerMessage(`>Drop-${answer}`);
+  showLegacyLedgerPrompt();
+}
+
+/** What the drop at a cell drops: the picked object online, the click-selected one offline. */
+function dropSelection(): WorldRuntimeInventorySelection {
+  return pendingDrop?.objectKey ? { kind: "object", object_key: pendingDrop.objectKey } : state.legacyHudSelection;
+}
+
 function pushLegacyDropTargetPrompt(item: WorldRuntimeInventoryObject | null | undefined): void {
   const lines = legacyDropTargetPromptLinesRuntime(
     item,
@@ -5037,12 +5478,16 @@ function pushLegacyDropTargetPrompt(item: WorldRuntimeInventoryObject | null | u
 }
 
 async function netDropInventoryObject(sim: AppSimState, tx: number, ty: number) {
+  const selection = dropSelection();
+  const quantity = pendingDrop?.quantity;
+  pendingDrop = null;
   const actorId = await netWorldObjectActorId();
   return performNetDropInventoryObjectRuntime({
     actorId,
     applyDiag: applyDiagKind,
-    legacyHudSelection: state.legacyHudSelection,
+    legacyHudSelection: selection,
     netRequest,
+    ...(quantity === undefined ? {} : { quantity }),
     queueDropThrowEffect,
     sim,
     syncInventoryProjection: netSyncInventoryProjection,
@@ -5200,28 +5645,9 @@ function isBlockedAt(sim: AppSimState, wx: number, wy: number, wz: number): bool
       ? (x, y, z) => interactionState.objectLayer?.objectsAt(x, y, z) ?? []
       : null,
     terrainFlagsForTile: (tileId) => interactionState.terrainType ? (interactionState.terrainType[tileId & 0x07ff] ?? 0) : 0,
-    tileFlagsForTile
+    tileFlagsForTile,
+    tileFlags2ForTile: (tileId) => state.tileFlags2?.[tileId & 0x07ff] ?? 0
   });
-}
-
-function tryToggleDoorInFacingDirection(sim: AppSimState, dx: number, dy: number): boolean {
-  const interactionState = state as GameplayInteractionStateView;
-  if (!interactionState.objectLayer) {
-    return false;
-  }
-  const cell = facingDoorCellRuntime({ world: sim.world, facingDx: dx, facingDy: dy });
-  const result = toggleDoorAtCellRuntime({
-    sim,
-    objectsAt: (x, y, z) => interactionState.objectLayer?.objectsAt(x, y, z) ?? [],
-    x: cell.x,
-    y: cell.y,
-    z: cell.z
-  });
-  if (result.toggled) {
-    applyDiagKind(result);
-    return true;
-  }
-  return false;
 }
 
 function clearPendingAvatarMoveCommands(sim: AppSimState | null | undefined): void {
@@ -5296,6 +5722,375 @@ function tryInteractFurnitureInFacingDirection(sim: AppSimState, dx: number, dy:
   return tryInteractFurnitureObject(sim, furnitureAtCell(sim, tx, ty));
 }
 
+let authoritativeDoorRevision = -1;
+function applyAuthoritativeDoorStates(objects: unknown, revision: unknown): void {
+  const next = Number(revision);
+  if (!Number.isFinite(next) || next < authoritativeDoorRevision || !Array.isArray(objects)) return;
+  authoritativeDoorRevision = next;
+  applyAuthoritativeWorldObjectsToLayer(objects);
+}
+
+/** Server-authoritative Use (sim-core `u6_world_use`); prints the original console lines. */
+async function netUseObject(obj: U6ObjectEntryRuntime): Promise<void> {
+  return netUseObjectByKey(serverObjectKeyForWorldObjectRuntime(obj), legacyLookupTileString(Number(obj.tileId) | 0));
+}
+
+/** What a second Use sends to answer a prompt: the fountain's wish, or the dig's direction. */
+type UseAnswerRuntime = { wish: string } | { direction: number };
+
+/** D_0DDC[9], C_27A1_3832's prompt. */
+const POTION_PROMPT_TEXT = "On whom: ";
+
+/** A potion waiting at "On whom: " for the Use cursor to choose a cell (C_27A1_3832). */
+type PendingPotionRuntime = { objectKey: string; name: string; prompt: string };
+let pendingPotion: PendingPotionRuntime | null = null;
+
+function beginPotionWhom(objectKey: string, name: string, prompt: string): void {
+  pushLedgerMessage(`Use-${name.trim()}`);
+  pushLedgerMessage(prompt);
+  state.legacyLedgerPrompt = false;
+  pendingPotion = { objectKey, name, prompt };
+  beginTargetCursor(LEGACY_TARGET_VERB_RUNTIME.USE);
+  if (!state.useCursorActive) finishPotionWhom(pendingPotion, "nothing", []);
+  else applyDiag({ diagClass: "diag ok", diagText: "On whom: choose someone, cancel with Esc." });
+}
+
+/** The selection's name (or "nothing") goes on the prompt's line, then the result lines. */
+function finishPotionWhom(pending: PendingPotionRuntime, whomText: string, lines: readonly string[]): void {
+  if (pendingPotion === pending) pendingPotion = null;
+  state.legacyLedgerLines.splice(-1);
+  state.debugChatLedger.splice(-1);
+  pushLedgerMessage(`${pending.prompt}${whomText}`);
+  for (const line of lines) pushLedgerMessage(line);
+  showLegacyLedgerPrompt();
+}
+
+/**
+ * The cell chosen at "On whom: ". The server applies the potion to a
+ * character standing there; for anyone or anything else the original prints
+ * the name and "No effect", and for an empty cell "nothing", keeping the potion.
+ */
+async function netPotionOnCell(sim: AppSimState, tx: number, ty: number): Promise<void> {
+  const pending = pendingPotion;
+  if (!pending) return;
+  pendingPotion = null;
+  try {
+    const actorId = await netWorldObjectActorId();
+    const out = await netRequest("/api/world/objects/use", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      actor_id: actorId, target_key: pending.objectKey, request_id: crypto.randomUUID(), whom: { x: tx, y: ty }
+    }) });
+    const whom = out.whom && typeof out.whom === "object" && !Array.isArray(out.whom) ? out.whom as NetJsonBody : null;
+    if (whom) {
+      finishPotionWhom(pending, String(whom.name || ""), Array.isArray(out.lines) ? out.lines.map(String) : []);
+      if (out.inventory_changed === true) void netSyncInventoryProjection();
+      if (out.used_up === true && state.objectLayer) state.objectLayer.removeRuntimeEntryByAuthoritativeKey(pending.objectKey);
+      return;
+    }
+    const selected = potionSelectionNameAtCell(sim, tx, ty);
+    finishPotionWhom(pending, selected ?? "nothing", selected === null ? [] : ["No effect"]);
+  } catch (error) {
+    finishPotionWhom(pending, "nothing", []);
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to use the potion." });
+  }
+}
+
+/** GetObjectString of the actor or object a selection finds at a cell; null when there is none. */
+function potionSelectionNameAtCell(sim: AppSimState, tx: number, ty: number): string | null {
+  const talkState = state as LegacyTalkSessionStateView;
+  const mapCtx = talkState.mapCtx;
+  if (!mapCtx) return null;
+  const result = resolveLookTargetAtCellRuntime({
+    world: sim.world,
+    objectLayer: talkState.objectLayer,
+    entityEntries: talkState.entityLayer?.entries,
+    mapTileAt: (x, y, z) => mapCtx.tileAt(x, y, z),
+    sim,
+    tx,
+    ty,
+    avatarEntityId: AVATAR_ENTITY_ID,
+    deps: WORLD_OBJECT_LOOKUP_DEPS
+  });
+  if (!result.ok || (result.source !== "object" && result.source !== "actor")) return null;
+  return legacyLookupTileString(Number(result.tileId) | 0).trim();
+}
+
+/** Use of an object on the map or carried, by its server key; `answer` replies to its prompt. */
+async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAnswerRuntime): Promise<void> {
+  try {
+    const actorId = await netWorldObjectActorId();
+    const out = await netRequest("/api/world/objects/use", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      actor_id: actorId, target_key: targetKey, request_id: crypto.randomUUID(), ...answer
+    }) });
+    if (out.wind_dir !== undefined && state.sim) {
+      // The fan turns the wind; the date line shows it at once (C_0A33_1355).
+      const dir = Number(out.wind_dir);
+      state.sim.world.wind_dir = Number.isInteger(dir) && dir >= -1 && dir <= 7 ? dir : -1;
+    }
+    if (out.prompt === "wish" || out.prompt === "direction") {
+      // C_27A1_4E9B "Make a wish?" and C_27A1_4FC6 "Direction:" follow the name directly and wait for a key.
+      pushLedgerMessage(`Use-${name.trim()}`);
+      const text = String(out.message_text || (out.prompt === "wish" ? WISH_PROMPT_TEXT : DIRECTION_PROMPT_TEXT));
+      pushLedgerMessage(text);
+      state.legacyLedgerPrompt = false;
+      pendingConsolePrompt = out.prompt === "wish"
+        ? { kind: "wish", objectKey: targetKey, name, prompt: { stage: "answer" }, lines: 0 }
+        : { kind: "direction", objectKey: targetKey, name, lines: wrapLegacyLedgerLines(text).length || 1 };
+      return;
+    }
+    if (out.prompt === "whom") {
+      beginPotionWhom(targetKey, name, String(out.message_text || POTION_PROMPT_TEXT));
+      return;
+    }
+    if (answer !== undefined) {
+      // The answer is already on the console; the result follows a blank line.
+      pushLedgerMessage("");
+      pushLedgerMessage(String(out.message_text || ""));
+      if (out.inventory_changed === true) void netSyncInventoryProjection();
+      if (Array.isArray(out.added) && out.added.length) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
+      showLegacyLedgerPrompt();
+      return;
+    }
+    const found = (Array.isArray(out.found) ? out.found : [])
+      .filter((o): o is NetJsonBody => !!o && typeof o === "object" && !Array.isArray(o));
+    applyAuthoritativeDoorStates([out.target, ...found], out.object_revision);
+    const searchLine = out.search ? legacySearchFoundLineRuntime(
+      found.map(legacyLookObjectFromServerRow),
+      state.lookStringEntries as LegacyLookStringEntryRuntime[] | null,
+      state.tileFlags2,
+      state.consolePlural
+    ) : "";
+    const trap = parseWorldTrapResultRuntime(out.trap);
+    const result = trap ? worldTrapLinesRuntime(trap) : out.message_text;
+    for (const line of worldUseLedgerLinesRuntime(name, result, searchLine)) pushLedgerMessage(line);
+    if (typeof out.speaks_gargish === "boolean") state.speaksGargish = out.speaks_gargish;
+    // Food and drink used up: the last of it leaves the map, and the inventory refreshes (C_155D_0CF5).
+    if (out.used_up === true && state.objectLayer) state.objectLayer.removeRuntimeEntryByAuthoritativeKey(targetKey);
+    if (out.consumed === true || out.inventory_changed === true) void netSyncInventoryProjection();
+    // A lever or switch added or deleted barriers elsewhere on the level: show them now.
+    if ((Array.isArray(out.added) && out.added.length) || (Array.isArray(out.removed) && out.removed.length)) {
+      void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
+    }
+    showLegacyLedgerPrompt();
+  } catch (error) {
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to use object." });
+  }
+}
+
+/** C_27A1_4FC6's prompt. */
+const DIRECTION_PROMPT_TEXT = "Direction:";
+
+/**
+ * A Use handler waiting at the console: the fountain (C_27A1_4E9B) or a
+ * pick or shovel (C_27A1_4FC6). `lines` counts the ledger lines the prompt's
+ * last line takes, so it can be rewritten as it is answered (the console
+ * echoes each character, and the direction's name).
+ */
+type PendingConsolePromptRuntime =
+  | { kind: "wish"; objectKey: string; name: string; prompt: WishPromptRuntime; lines: number }
+  | { kind: "direction"; objectKey: string; name: string; lines: number }
+  | { kind: "how_many"; objectKey: string; count: number; typed: string; lines: number };
+let pendingConsolePrompt: PendingConsolePromptRuntime | null = null;
+
+function setPromptLedgerLine(pending: PendingConsolePromptRuntime, line: string): void {
+  if (pending.lines > 0) {
+    state.legacyLedgerLines.splice(-pending.lines);
+    state.debugChatLedger.splice(-pending.lines);
+  }
+  pushLedgerMessage(line);
+  pending.lines = wrapLegacyLedgerLines(line).length || 1;
+}
+
+/** A key while a Use handler waits; every key goes to the prompt. */
+function handleConsolePromptKeydown(key: string, code: string): void {
+  const pending = pendingConsolePrompt;
+  if (!pending) return;
+  if (pending.kind === "how_many") {
+    // CON_gets: up to four printable characters, Backspace, Enter or Esc.
+    if (isSilentConsoleKeyRuntime(key)) return;
+    if (key === "Enter" || key === "Escape") {
+      finishHowMany(pending, key === "Escape");
+      return;
+    }
+    let typed = pending.typed;
+    if (key === "Backspace") typed = typed.slice(0, -1);
+    else if (key.length === 1 && key >= " " && key <= "~" && typed.length < U6_HOW_MANY_MAX_CHARS) typed += key;
+    else return;
+    pending.typed = typed;
+    setPromptLedgerLine(pending, U6_HOW_MANY_TEXT + typed);
+    return;
+  }
+  if (pending.kind === "direction") {
+    if (isSilentConsoleKeyRuntime(key)) return;
+    // Anything but a direction (CMD_80) prints "nowhere." and the dig is off.
+    const dir = u6DirectionForKeyRuntime(key, code);
+    pendingConsolePrompt = null;
+    setPromptLedgerLine(pending, `${DIRECTION_PROMPT_TEXT}${dir === null ? "nowhere" : U6_DIRECTION_NAMES[dir]}.`);
+    if (dir === null) showLegacyLedgerPrompt();
+    else void netUseObjectByKey(pending.objectKey, pending.name, { direction: dir });
+    return;
+  }
+  const step = wishPromptKeyRuntime(pending.prompt, key);
+  switch (step.kind) {
+    case "ignore":
+      return;
+    case "decline":
+      pendingConsolePrompt = null;
+      showLegacyLedgerPrompt();
+      return;
+    case "edit":
+      setPromptLedgerLine(pending, step.line);
+      pending.prompt = step.prompt;
+      return;
+    case "submit":
+      setPromptLedgerLine(pending, step.line);
+      pendingConsolePrompt = null;
+      void netUseObjectByKey(pending.objectKey, pending.name, { wish: step.wish });
+      return;
+  }
+}
+
+/**
+ * A key or lock pick chosen for Use (C_27A1_2D8E): its "Use-" line is printed
+ * and the "On " target is pending.
+ */
+type PendingUseKeyRuntime = { objectKey: string; name: string };
+let pendingUseKey: PendingUseKeyRuntime | null = null;
+
+function beginUseKeyTarget(objectKey: string, name: string): void {
+  pendingUseKey = { objectKey, name };
+  pushLedgerMessage(worldUseKeyLedgerLinesRuntime(name, "")[0]);
+  showLegacyLedgerPrompt();
+  beginTargetCursor(LEGACY_TARGET_VERB_RUNTIME.USE);
+  if (!state.useCursorActive) {
+    finishUseKeyWithoutTarget();
+  } else {
+    applyDiag({ diagClass: "diag ok", diagText: "On: choose a target, cancel with Esc." });
+  }
+}
+
+/** Esc at "On " prints "nothing" and uses nothing. */
+function finishUseKeyWithoutTarget(): void {
+  const pending = pendingUseKey;
+  pendingUseKey = null;
+  if (!pending) return;
+  for (const line of worldUseKeyLedgerLinesRuntime(pending.name, "").slice(1)) pushLedgerMessage(line);
+  showLegacyLedgerPrompt();
+}
+
+/** Server-authoritative key or lock pick on the object at a cell. */
+async function netUseKeyOnCell(sim: AppSimState, tx: number, ty: number, tz: number): Promise<void> {
+  const pending = pendingUseKey;
+  pendingUseKey = null;
+  if (!pending) return;
+  const target = useTargetEntryAtCell(sim, tx, ty, tz);
+  if (!target) {
+    for (const line of worldUseKeyLedgerLinesRuntime(pending.name, "").slice(1)) pushLedgerMessage(line);
+    showLegacyLedgerPrompt();
+    return;
+  }
+  const targetName = legacyLookupTileString(Number(target.tileId) | 0);
+  try {
+    const actorId = await netWorldObjectActorId();
+    const out = await netRequest("/api/world/objects/use-on", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      actor_id: actorId, tool_key: pending.objectKey, target_key: serverObjectKeyForWorldObjectRuntime(target), request_id: crypto.randomUUID()
+    }) });
+    applyAuthoritativeDoorStates([out.target], out.object_revision);
+    for (const line of worldUseKeyLedgerLinesRuntime(pending.name, targetName, out.message_text, out.newline === true).slice(1)) {
+      pushLedgerMessage(line);
+    }
+    showLegacyLedgerPrompt();
+    if (out.tool_used_up === true) void netSyncInventoryProjection();
+  } catch (error) {
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to use the key." });
+  }
+}
+
+/** The carried object under a bag cell or a paperdoll slot, if any. */
+function carriedObjectAtHudHit(hit: LegacyHudPanelHitRuntime | null): WorldRuntimeInventoryObject | null {
+  if (!hit) return null;
+  const objects = state.sim.inventoryObjects;
+  if (hit.kind === "inventory") return inventoryObjectForDropSelectionRuntime(objects, hit);
+  if (hit.kind !== "equip") return null;
+  const slot = legacyPaperdollSlotsFromInventoryRuntime(objects).find((entry) => entry.slot === hit.slot && entry.object_key);
+  return slot ? inventoryObjectForDropSelectionRuntime(objects, { kind: "object", object_key: slot.object_key }) : null;
+}
+
+/** The Use cursor on a carried or readied object: a key asks "On ", a ported object goes to the server. */
+function tryUseFromHud(hit: LegacyHudPanelHitRuntime | null): boolean {
+  if (!pendingUseKeyAllowed()) return false;
+  const item = carriedObjectAtHudHit(hit);
+  if (!item || !item.object_key) return false;
+  const isKey = isWorldUseKeyTypeRuntime(item.type);
+  if (!isKey && !isWorldUsePortedTypeRuntime(item.type)) return false;
+  cancelTargetCursorRuntime(state);
+  const name = legacyLookupTileString(Number(item.tile_id) | 0);
+  const sfxId = specialUseSfxForObjectTypeRuntime(item.type);
+  if (sfxId !== null) playSfx(sfxId);
+  if (isKey) beginUseKeyTarget(String(item.object_key), name);
+  else void netUseObjectByKey(String(item.object_key), name);
+  return true;
+}
+
+/**
+ * seg_0C9C's click with no command waiting: a bag object is readied (CMD_A7)
+ * unless it is a container, which would open (CMD_A0, not ported); a
+ * paperdoll slot is unreadied (CMD_A8).
+ */
+function tryReadyFromHud(hit: LegacyHudPanelHitRuntime | null): boolean {
+  if (!isNetAuthenticated() || state.useCursorActive || pendingConsolePrompt || pendingUseKey || pendingPotion || state.legacyConversationActive) return false;
+  if (!hit || (hit.kind !== "inventory" && hit.kind !== "equip")) return false;
+  const item = carriedObjectAtHudHit(hit);
+  if (!item || !item.object_key) return false;
+  const ready = hit.kind === "inventory";
+  if (ready && !u6InventoryClickReadiesRuntime(item.type)) return false;
+  void netReadyObject(String(item.object_key), legacyLookupTileString(Number(item.tile_id) | 0), ready);
+  return true;
+}
+
+/** Server-authoritative Ready (C_155D_144B) or Unready (C_155D_1738). */
+async function netReadyObject(targetKey: string, name: string, ready: boolean): Promise<void> {
+  try {
+    const actorId = await netWorldObjectActorId();
+    const out = await netRequest("/api/world/objects/ready", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      actor_id: actorId, target_key: targetKey, request_id: crypto.randomUUID(), ready
+    }) });
+    for (const line of u6ReadyLedgerLinesRuntime(ready, name, String(out.message_text || ""))) pushLedgerMessage(line);
+    if (out.inventory_changed === true) void netSyncInventoryProjection();
+    showLegacyLedgerPrompt();
+  } catch (error) {
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to ready object." });
+  }
+}
+
+function pendingUseKeyAllowed(): boolean {
+  return isNetAuthenticated() && state.useCursorActive && state.targetVerb === LEGACY_TARGET_VERB_RUNTIME.USE && !pendingUseKey && !pendingPotion;
+}
+
+/** The object Use selects at a cell, as the layer entry that keeps its server identity. */
+function useTargetEntryAtCell(sim: AppSimState, tx: number, ty: number, tz: number): U6ObjectEntryRuntime | null {
+  const interactionState = state as GameplayInteractionStateView;
+  if (!interactionState.objectLayer) return null;
+  const entries = interactionState.objectLayer.objectsAt(tx | 0, ty | 0, tz | 0);
+  const candidates = targetObjectsFromObjectLayerEntriesRuntime(entries);
+  const target = resolveLegacyUseSelectionRuntime({
+    world: sim.world,
+    objects: candidates,
+    sim,
+    tx,
+    ty,
+    deps: { ...WORLD_OBJECT_LOOKUP_DEPS, isTileIgnored: isTileIgnoredForGet }
+  });
+  // Candidates map 1:1 onto layer entries.
+  return (target ? entries[candidates.indexOf(target)] : undefined) ?? null;
+}
+
+/** The object Use would select at a cell, when its original handler is ported. */
+function portedUseTargetAtCell(sim: AppSimState, tx: number, ty: number, tz: number): U6ObjectEntryRuntime | null {
+  const entry = useTargetEntryAtCell(sim, tx, ty, tz);
+  return entry && isWorldUsePortedTypeRuntime(entry.type) ? entry : null;
+}
+
+/** Offline-only legacy door toggle; online play uses `netUseObject`. */
 function tryToggleDoorAtCell(sim: AppSimState, tx: number, ty: number, tz: number): boolean {
   const interactionState = state as GameplayInteractionStateView;
   if (!interactionState.objectLayer) {
@@ -5325,7 +6120,33 @@ function tryInteractAtCell(sim: AppSimState, tx: number, ty: number): boolean {
       playSfx(sfxId);
     }
   }
-  if (tryToggleDoorAtCell(sim, tx, ty, tz)) {
+  if (isNetAuthenticated()) {
+    if (pendingPotion) {
+      void netPotionOnCell(sim, tx, ty);
+      return true;
+    }
+    if (pendingUseKey) {
+      void netUseKeyOnCell(sim, tx, ty, tz);
+      return true;
+    }
+    const keyOnMap = useTargetEntryAtCell(sim, tx, ty, tz);
+    if (keyOnMap && isWorldUseKeyTypeRuntime(keyOnMap.type)) {
+      const name = legacyLookupTileString(Number(keyOnMap.tileId) | 0);
+      if (Math.max(Math.abs(tx - (sim.world.map_x | 0)), Math.abs(ty - (sim.world.map_y | 0))) > 1) {
+        // C_27A1_6179 checks the key's own reach before asking "On ".
+        for (const line of worldUseLedgerLinesRuntime(name, "Out of range!")) pushLedgerMessage(line);
+        showLegacyLedgerPrompt();
+      } else {
+        beginUseKeyTarget(serverObjectKeyForWorldObjectRuntime(keyOnMap), name);
+      }
+      return true;
+    }
+    const target = portedUseTargetAtCell(sim, tx, ty, tz);
+    if (target) {
+      void netUseObject(target);
+      return true;
+    }
+  } else if (tryToggleDoorAtCell(sim, tx, ty, tz)) {
     return true;
   }
   return tryInteractFurnitureObject(sim, furnitureAtCell(sim, tx, ty));
@@ -5433,13 +6254,15 @@ function startSessionFromTitle(): void {
     applyDiag(diag);
     return;
   }
+  if (!authoritativeAvatarReady) {
+    setNetStatus("sync", "Loading character state...");
+    return;
+  }
   if (!state.runtimeReady) {
     applyDiag(startupSessionGuardDiagRuntime("runtime_loading"));
     return;
   }
-  if (!state.net.resumeFromSnapshot) {
-    placeCameraAtPresetId("avatar_start");
-  }
+  // Login has already restored the server-owned position, including new avatars.
   const patch = startSessionPatchRuntime({
     loopHealth: state.loopHealth,
     nowMs: performance.now()
@@ -5672,6 +6495,7 @@ function applyCommand(sim: AppSimState, cmd: SimCommandRuntime): void {
           state.avatarWalkAnimUntilMs = patch.avatarWalkAnimUntilMs;
         }
         if (moveResult.kind === "avatar-move") {
+          queueAuthoritativeMove(dx, dy);
           /*
             Canonical-facing behavior: actor pose follows occupied furniture cell.
             NPCs auto-sit from cell occupancy; mirror that for avatar on passable stools/chairs.
@@ -7069,7 +7893,7 @@ function tickLoop(ts: number): void {
     state.accMs = timingPatch.accMs;
     state.lastTs = timingPatch.lastTs;
     state.loopHealth = timingPatch.loopHealth;
-    if (state.legacyLedgerPrompt || (state.legacyConversationActive && state.legacyConversationPaging)) {
+    if (state.legacyLedgerPrompt || pendingConsolePrompt || (state.legacyConversationActive && state.legacyConversationPaging)) {
       state.legacyPromptAnimMs += dtMs;
       while (state.legacyPromptAnimMs >= LEGACY_PROMPT_FRAME_MS) {
         state.legacyPromptAnimMs -= LEGACY_PROMPT_FRAME_MS;
@@ -7299,6 +8123,7 @@ function applyRuntimeAssetFallbackPatch(): void {
   state.u6MainFont = patch.u6MainFont;
   state.legacyPaperPixmap = patch.legacyPaperPixmap;
   state.lookStringEntries = patch.lookStringEntries;
+  state.bookDat = patch.bookDat;
   state.tileFlags = patch.tileFlags;
   state.tileFlags2 = patch.tileFlags2;
   state.typeWeights = patch.typeWeights;
@@ -7361,10 +8186,10 @@ async function loadRuntimeAssets() {
       throw new Error(`missing ${missing.join(", ")}`);
     }
 
-    const [mapRes, chunksRes, palRes, flagRes, idxRes, maskRes, mapTileRes, objTileRes, baseTileRes, animRes, paperRes, fontRes, portraitBRes, portraitARes, titlesRes, mainmenuRes, intro1Res, intro2Res, intro3Res, introPaletteRes, introBlocksRes, introFontRes, cursorRes, lookRes, converseARes, converseBRes] = await Promise.all([
+    const [mapRes, chunksRes, palRes, flagRes, idxRes, maskRes, mapTileRes, objTileRes, baseTileRes, animRes, paperRes, fontRes, portraitBRes, portraitARes, titlesRes, mainmenuRes, intro1Res, intro2Res, intro3Res, introPaletteRes, introBlocksRes, introFontRes, cursorRes, lookRes, converseARes, converseBRes, bookRes] = await Promise.all([
       ...RUNTIME_ASSET_FETCH_MANIFEST.map((asset) => fetch(asset.path))
     ]);
-    const [mapBuf, chunkBuf, palBuf, flagBuf, idxBuf, maskBuf, mapTileBuf, objTileBuf, baseTileBuf, animBuf, paperBuf, fontBuf, portraitBBuf, portraitABuf, titlesBuf, mainmenuBuf, intro1Buf, intro2Buf, intro3Buf, introPaletteBuf, introBlocksBuf, introFontBuf, cursorBuf, lookBuf, converseABuf, converseBBuf] = await Promise.all([
+    const [mapBuf, chunkBuf, palBuf, flagBuf, idxBuf, maskBuf, mapTileBuf, objTileBuf, baseTileBuf, animBuf, paperBuf, fontBuf, portraitBBuf, portraitABuf, titlesBuf, mainmenuBuf, intro1Buf, intro2Buf, intro3Buf, introPaletteBuf, introBlocksBuf, introFontBuf, cursorBuf, lookBuf, converseABuf, converseBBuf, bookBuf] = await Promise.all([
       mapRes.arrayBuffer(),
       chunksRes.arrayBuffer(),
       palRes.arrayBuffer(),
@@ -7390,7 +8215,8 @@ async function loadRuntimeAssets() {
       cursorRes.arrayBuffer(),
       lookRes.arrayBuffer(),
       converseARes.arrayBuffer(),
-      converseBRes.arrayBuffer()
+      converseBRes.arrayBuffer(),
+      bookRes.arrayBuffer()
     ]);
     state.mapCtx = new U6MapRuntime(new Uint8Array(mapBuf), new Uint8Array(chunkBuf));
     if (palRes.ok && palBuf.byteLength >= 0x300) {
@@ -7489,6 +8315,7 @@ async function loadRuntimeAssets() {
     } else {
       state.lookStringEntries = null;
     }
+    state.bookDat = (bookRes.ok && bookBuf.byteLength > 2) ? new Uint8Array(bookBuf) : null;
     const converseAPrimaryRaw = (converseARes.ok && converseABuf.byteLength > 256)
       ? new Uint8Array(converseABuf)
       : null;
@@ -7666,6 +8493,10 @@ function moveUseCursor(dx: number, dy: number): void {
 }
 
 function commitUseCursorInteract(): void {
+  if (dropPickPending()) {
+    finishDropPickWithout("nothing");
+    return;
+  }
   const commit = commitTargetCursorRuntime(state);
   if (commit.kind === "legacy_verb") {
     queueLegacyTargetVerb(commit.verb, commit.x, commit.y);
@@ -7709,9 +8540,15 @@ function commitActiveTargetCursorFromMouse(ev: MouseEvent): boolean {
 }
 
 function cancelTargetCursor(): void {
+  if (dropPickPending()) {
+    finishDropPickWithout("what?");
+    return;
+  }
   if (!cancelTargetCursorRuntime(state)) {
     return;
   }
+  finishUseKeyWithoutTarget();
+  if (pendingPotion) finishPotionWhom(pendingPotion, "nothing", []);
   applyDiag(targetCursorCancelledDiagRuntime());
 }
 
@@ -7724,12 +8561,9 @@ function beginLegacyVerbTarget(verb: unknown): boolean {
     return false;
   }
   clearTransientReconnectMessageOnCommand();
-  const item = verb === LEGACY_TARGET_VERB_RUNTIME.DROP
-    ? inventoryObjectForDropSelectionRuntime(state.sim.inventoryObjects, state.legacyHudSelection)
-    : null;
   const plan = legacyTargetStartPlanRuntime({
     dropStatusDisplay: LEGACY_STATUS_DISPLAY.CMD_92,
-    hasDropItem: !!item,
+    hasDropItem: verb === LEGACY_TARGET_VERB_RUNTIME.DROP && dropHasCarriedObjects(),
     movementMode: state.movementMode,
     verb
   });
@@ -7747,7 +8581,7 @@ function beginLegacyVerbTarget(verb: unknown): boolean {
     state.legacyStatusDisplay = plan.legacyStatusDisplay;
   }
   if (verb === LEGACY_TARGET_VERB_RUNTIME.DROP) {
-    pushLegacyDropTargetPrompt(item);
+    beginDropPick();
   }
   beginTargetCursor(verb);
   return state.useCursorActive;
@@ -7904,6 +8738,12 @@ function handleLegacyHudClick(ev: MouseEvent, surface: HTMLCanvasElement | null 
   }
   clearTransientReconnectMessageOnCommand();
   state.legacyHudSelection = plan.hit;
+  if (tryUseFromHud(plan.hit) || tryPickDropObjectFromHud(plan.hit) || tryReadyFromHud(plan.hit)) {
+    // The object moves or leaves: a highlight on its cell would mark whatever takes its place.
+    state.legacyHudSelection = null;
+    ev.preventDefault();
+    return true;
+  }
   applyDiag(legacyHudHitDiagRuntime(plan.hit));
   ev.preventDefault();
   return true;
@@ -8056,6 +8896,12 @@ window.addEventListener("keydown", (ev) => {
     if (startupPatch.activateSelection) {
       activateStartupMenuSelection();
     }
+    ev.preventDefault();
+    return;
+  }
+
+  if (pendingConsolePrompt) {
+    handleConsolePromptKeydown(String(ev.key || ""), String(ev.code || ""));
     ev.preventDefault();
     return;
   }

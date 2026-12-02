@@ -68,7 +68,9 @@ assert.equal(parsed.entries[0].tileId, 0x300);
 assert.equal(parsed.entries[0].assocChildCount, 1);
 assert.equal(parsed.entries[0].assocChild0010Count, 1);
 assert.equal(parsed.entries[2].renderable, false);
+assert.equal(parsed.entries[0].amount, 0, "Amount is the record's last u16");
 assert.deepEqual(Object.keys(parsed.entries[0]).sort(), [
+  "amount",
   "assocChild0010Count",
   "assocChildCount",
   "assocIndex",

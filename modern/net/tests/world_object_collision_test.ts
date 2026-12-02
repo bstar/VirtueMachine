@@ -3,6 +3,7 @@ import { OBJ_COORD_USE_LOCXYZ } from "../../common/u6_object_constants.ts";
 import {
   buildObjectAnchorIndex,
   canNpcStepInto,
+  canAvatarStepInto,
   objectBlocksCell,
   objectFootprintCells
 } from "../world_object_collision.ts";
@@ -31,6 +32,8 @@ const bed: WorldObject = {
 };
 assert.equal(objectBlocksCell(bed, 30, 40, 0, flags), true);
 assert.equal(objectBlocksCell(bed, 31, 40, 0, flags), false);
+assert.equal(objectBlocksCell({ ...bed, status: 0x10 }, 30, 40, 0, flags), false, "held clones cannot retain stale world collision");
+assert.equal(objectBlocksCell({ ...bed, coord_use: 0x10, status: 0 }, 30, 40, 0, flags), true, "dropped objects use their authoritative status");
 
 const table: WorldObject = {
   object_key: "a00i002",
@@ -71,3 +74,34 @@ state.worldObjects.terrainType[0x001] = 0x04;
 assert.equal(canNpcStepInto(state, { to_x: 31, to_y: 40, to_z: 0 }), false);
 
 console.log("world_object_collision_test: ok");
+
+// Castle passage: a closeable door and a decorative frame occupy the same cell.
+const castleDoor = { object_key: "door", type: 0x129, frame: 7, status: 0, x: 311, y: 360, z: 0, tile_id: 1031 };
+const castleFrame = { ...castleDoor, object_key: "frame", type: 0x12d, frame: 3, tile_id: 1091 };
+state.worldObjects.terrainType[1] = 0;
+flags[1031] = 0x40; flags[1027] = 0x40; flags[1091] = 0x40;
+state.worldObjects.active = [castleDoor, castleFrame];
+state.worldObjects.activeByAnchor = buildObjectAnchorIndex(state.worldObjects.active);
+assert.equal(canAvatarStepInto(state, { to_x: 311, to_y: 360, to_z: 0 }), false);
+assert.equal(canAvatarStepInto(state, { to_x: 311, to_y: 359, to_z: 0 }), false, "upper door footprint blocks while closed");
+castleDoor.frame = 3; castleDoor.tile_id = 1027;
+assert.equal(canAvatarStepInto(state, { to_x: 311, to_y: 360, to_z: 0 }), true, "open door plus decorative frame must allow passage");
+assert.equal(canAvatarStepInto(state, { to_x: 311, to_y: 359, to_z: 0 }), true, "open upper footprint must allow passage");
+flags[1] = 0x20;
+assert.equal(canAvatarStepInto(state, { to_x: 310, to_y: 360, to_z: 0 }), true, "NPC-only terrain restriction must not affect avatar");
+flags[1] = 0x04;
+assert.equal(canAvatarStepInto(state, { to_x: 310, to_y: 360, to_z: 0 }), false, "walls still block avatar");
+
+// C_1E0F_000F: water (TERRAIN_FLAG_02) stops walkers; a lowered drawbridge tile (IsTileBr) carries them across.
+flags[1] = 0;
+state.worldObjects.terrainType[1] = 0x13;
+assert.equal(canAvatarStepInto(state, { to_x: 400, to_y: 400, to_z: 0 }), false, "water blocks the avatar");
+assert.equal(canNpcStepInto(state, { to_x: 400, to_y: 400, to_z: 0 }), false, "water blocks NPCs");
+const deck = { object_key: "deck", type: 0x10d, frame: 4, status: 0, x: 400, y: 400, z: 0, tile_id: 0x396 };
+state.worldObjects.tileFlags2 = new Uint8Array(0x800);
+state.worldObjects.tileFlags2[0x396] = 0x64;
+state.worldObjects.active = [deck];
+state.worldObjects.activeByAnchor = buildObjectAnchorIndex(state.worldObjects.active);
+assert.equal(canAvatarStepInto(state, { to_x: 400, to_y: 400, to_z: 0 }), true, "a lowered drawbridge carries the avatar");
+assert.equal(canNpcStepInto(state, { to_x: 400, to_y: 400, to_z: 0 }), true, "and NPCs");
+assert.equal(canAvatarStepInto(state, { to_x: 401, to_y: 400, to_z: 0 }), false, "only where it lies");

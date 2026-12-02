@@ -16,7 +16,12 @@ import {
   }, async (route, init, auth) => {
     requested.push({
       auth,
-      body: JSON.parse(String(init?.body || "{}")),
+      body: (() => {
+        const body = JSON.parse(String(init?.body || "{}")) as { request_id?: string };
+        assert.match(String(body.request_id), /^[0-9a-f-]{36}$/);
+        delete body.request_id;
+        return body;
+      })(),
       method: init?.method,
       route
     });
@@ -51,7 +56,12 @@ import {
   }, async (route, init, auth) => {
     requested.push({
       auth,
-      body: JSON.parse(String(init?.body || "{}")),
+      body: (() => {
+        const body = JSON.parse(String(init?.body || "{}")) as { request_id?: string };
+        assert.match(String(body.request_id), /^[0-9a-f-]{36}$/);
+        delete body.request_id;
+        return body;
+      })(),
       method: init?.method,
       route
     });
@@ -81,7 +91,12 @@ import {
   }, async (route, init, auth) => {
     requested.push({
       auth,
-      body: JSON.parse(String(init?.body || "{}")),
+      body: (() => {
+        const body = JSON.parse(String(init?.body || "{}")) as { request_id?: string };
+        assert.match(String(body.request_id), /^[0-9a-f-]{36}$/);
+        delete body.request_id;
+        return body;
+      })(),
       method: init?.method,
       route
     });

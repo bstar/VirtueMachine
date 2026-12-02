@@ -58,8 +58,10 @@ assert.deepEqual(defaultWorldClockRuntime(1234), {
   date_d: 1,
   date_m: 1,
   date_y: 1,
+  wind_dir: -1,
   last_advanced_at_ms: 1234
 });
+assert.equal(defaultWorldClockRuntime(1234, 2).wind_dir, 2, "the saved game's wind");
 
 assert.deepEqual(runtimeContractFromHeadersRuntime({
   "x-vm-runtime-profile": "canonical_strict",
@@ -112,8 +114,12 @@ assert.deepEqual(normalizeWorldClockRuntime({
   date_d: 1,
   date_m: 13,
   date_y: 5,
+  wind_dir: -1,
   last_advanced_at_ms: 999
 });
+assert.equal(normalizeWorldClockRuntime({ wind_dir: 6 }, 0, 2).wind_dir, 6, "a kept wind stays");
+assert.equal(normalizeWorldClockRuntime({}, 0, 2).wind_dir, 2, "a clock saved without one takes the saved game's");
+assert.equal(normalizeWorldClockRuntime({ wind_dir: 12 }, 0, 2).wind_dir, -1);
 
 assert.deepEqual(defaultWorldSnapshotRuntime("now"), {
   snapshot_meta: {
@@ -285,6 +291,7 @@ assert.deepEqual(worldClockPayloadRuntime({
     date_d: 1,
     date_m: 2,
     date_y: 3,
+    wind_dir: 2,
     last_advanced_at_ms: 0
   },
   introState: { phase: "post_intro" },
@@ -345,6 +352,7 @@ const clock = {
   date_d: 28,
   date_m: 13,
   date_y: 1,
+  wind_dir: -1,
   last_advanced_at_ms: 0
 };
 advanceWorldClockMinuteRuntime(clock, {
@@ -360,6 +368,7 @@ assert.deepEqual(clock, {
   date_d: 1,
   date_m: 1,
   date_y: 2,
+  wind_dir: -1,
   last_advanced_at_ms: 0
 });
 

@@ -28,6 +28,20 @@ export function loadTerrainTypeMap(runtimeDir: string): Uint8Array {
   }
 }
 
+/** D_B3EF, the second tile flag table: 0x04 a bridge (IsTileBr), 0x10 ignorable (IsTileIg). */
+export function loadTileFlag2Map(runtimeDir: string): Uint8Array {
+  const tileflagPath = path.join(runtimeDir, "tileflag");
+  try {
+    const buf = fs.readFileSync(tileflagPath);
+    if (buf.length >= 0x1c00) {
+      return new Uint8Array(buf.slice(0x1400, 0x1c00));
+    }
+    return new Uint8Array(0x800);
+  } catch (_err) {
+    return new Uint8Array(0x800);
+  }
+}
+
 export function loadTypeWeightMap(runtimeDir: string): Uint8Array {
   const tileflagPath = path.join(runtimeDir, "tileflag");
   try {

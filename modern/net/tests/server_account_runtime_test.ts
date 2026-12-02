@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   changeAccountPasswordRuntime,
+  verifyPasswordRuntime,
   characterCreatedPayloadRuntime,
   characterSnapshotPayloadRuntime,
   ensureUserSchemaRuntime,
@@ -277,8 +278,23 @@ assert.deepEqual(issuedTokens, [{
     message: "password is required"
   });
 
+  assert.deepEqual(loginAccountRuntime({
+    body: { username: "Avatar", password: "quest" },
+    nowIso: "now",
+    nowMs: 100,
+    randomHex: () => "unused",
+    tokens: loginTokens,
+    users: loginUsers
+  }), {
+    ok: false,
+    http: 401,
+    code: "auth_invalid",
+    message: "invalid username/password"
+  }, "plain login never creates an account");
+  assert.equal(loginUsers.length, 0);
+
   const created = loginAccountRuntime({
-    body: { username: " Avatar ", password: "quest" },
+    body: { username: " Avatar ", password: "quest", create: true },
     nowIso: "created",
     nowMs: 100,
     randomHex: (bytes) => bytes === 8 ? "userhex" : "tokenhex",
@@ -287,10 +303,12 @@ assert.deepEqual(issuedTokens, [{
   });
   assert.equal(created.ok, true);
   assert.equal(created.ok && created.token, "tokenhex");
-  assert.deepEqual(loginUsers, [{
+  assert.equal(loginUsers[0].password_plaintext, undefined);
+  assert.equal(verifyPasswordRuntime(loginUsers[0], "quest"), true);
+  assert.match(String(loginUsers[0].password_hash), /^scrypt\$/);
+  assert.deepEqual(loginUsers.map(({ password_hash, ...u }) => u), [{
     user_id: "usr_userhex",
     username: "avatar",
-    password_plaintext: "quest",
     email: "",
     email_verified: false,
     email_verification: null,
@@ -298,6 +316,28 @@ assert.deepEqual(issuedTokens, [{
   }]);
   assert.equal(loginTokens.length, 1);
   assert.equal(loginTokens[0].user_id, "usr_userhex");
+
+  assert.deepEqual(loginAccountRuntime({
+    body: { username: "avatar", password: "quest", create: true },
+    nowIso: "later",
+    nowMs: 200,
+    randomHex: () => "ignored",
+    tokens: loginTokens,
+    users: loginUsers
+  }), {
+    ok: false,
+    http: 409,
+    code: "username_taken",
+    message: "username is already registered"
+  }, "creation cannot take over an existing account");
+  assert.equal(loginAccountRuntime({
+    body: { username: "avatar", password: "quest" },
+    nowIso: "later",
+    nowMs: 200,
+    randomHex: () => "second",
+    tokens: loginTokens,
+    users: loginUsers
+  }).ok, true, "the created account logs in without create");
 
   assert.deepEqual(loginAccountRuntime({
     body: { username: "avatar", password: "wrong" },
@@ -323,9 +363,8 @@ assert.deepEqual(issuedTokens, [{
     tokens: legacyTokens,
     users: legacyUsers
   });
-  assert.equal(initialized.ok, true);
-  assert.equal(legacyUsers[0].password_plaintext, "newpw");
-  assert.equal(initialized.ok && initialized.token, "legacytoken");
+  assert.equal(initialized.ok, false, "an existing passwordless account cannot be claimed at login");
+  assert.equal(legacyUsers[0].password_plaintext, undefined);
 }
 
 const user = {};
@@ -433,7 +472,9 @@ assert.deepEqual(user, {
     message: "new password must differ from old password"
   });
   assert.deepEqual(changeAccountPasswordRuntime(account, { oldPassword: "old", newPassword: "new" }), { ok: true });
-  assert.equal(account.password_plaintext, "new");
+  assert.equal(account.password_plaintext, undefined);
+  assert.equal(verifyPasswordRuntime(account, "new"), true);
+  assert.equal(verifyPasswordRuntime(account, "old"), false);
 }
 
 {

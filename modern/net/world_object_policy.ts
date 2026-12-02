@@ -12,9 +12,9 @@ import {
   type WorldObjectHolderKind
 } from "../common/world_object_contract.ts";
 
-export const DEFAULT_PICKUP_RESPAWN_MS = 10 * 60 * 1000;
+export const DEFAULT_PICKUP_RESPAWN_MS = 5 * 60 * 1000;
 export const DEFAULT_DROPPED_CLONE_DESPAWN_MS = 10 * 60 * 1000;
-export const LOOT_PICKUP_RESPAWN_MS = 60 * 60 * 1000;
+export const LOOT_PICKUP_RESPAWN_MS = DEFAULT_PICKUP_RESPAWN_MS;
 
 export interface PickupRespawnPolicy {
   policy: string;
@@ -194,44 +194,38 @@ export function pushSpawnedWorldObject(state: WorldObjectStateContainer, obj: Wo
   state.worldObjects.deltas.spawned.push(spawnedWorldObjectDeltaFromObject(obj));
 }
 
-function reparentContainedChildrenToClone(
+function cloneContainedChildren(
   state: WorldObjectRuntimeState & WorldObjectStateContainer,
   sourceObjectKey: string,
-  cloneObjectKey: string
+  cloneObjectKey: string,
+  actorId: unknown
 ): void {
-  if (!sourceObjectKey || !cloneObjectKey) {
-    return;
-  }
-  for (const child of state.worldObjects.active || []) {
-    const childKey = String(child?.object_key || "");
-    if (!child || childKey === sourceObjectKey) {
-      continue;
-    }
-    if (normalizeWorldObjectHolderKindRuntime(child.holder_kind) !== "object") {
-      continue;
-    }
-    const holderRef = String(child.holder_key || child.holder_id || "");
-    if (holderRef !== sourceObjectKey) {
-      continue;
-    }
-    child.holder_id = cloneObjectKey;
-    child.holder_key = cloneObjectKey;
-    const spawned = (state.worldObjects.deltas.spawned || []).find((obj) => String(obj.object_key || "") === childKey);
-    if (spawned) {
-      spawned.holder_id = cloneObjectKey;
-      spawned.holder_key = cloneObjectKey;
-      continue;
-    }
-    if (childKey) {
-      state.worldObjects.deltas.moved[childKey] = {
-        x: Number(child.x) | 0,
-        y: Number(child.y) | 0,
-        z: Number(child.z) | 0,
-        status: Number.isFinite(Number(child.status)) ? (Number(child.status) & 0xff) : null,
-        holder_kind: "object",
-        holder_id: cloneObjectKey,
-        holder_key: cloneObjectKey
+  const originals = state.worldObjects.active.slice();
+  const queue = [{ source: sourceObjectKey, clone: cloneObjectKey }];
+  const visited = new Set([sourceObjectKey]);
+  for (let i = 0; i < queue.length; i++) {
+    const parent = queue[i];
+    for (const child of originals) {
+      const key = String(child.object_key || "");
+      if (!key || visited.has(key) || normalizeWorldObjectHolderKindRuntime(child.holder_kind) !== "object"
+          || String(child.holder_key || child.holder_id || "") !== parent.source) continue;
+      visited.add(key);
+      if (!isBaselineWorldObject(child)) {
+        child.holder_id = parent.clone;
+        child.holder_key = parent.clone;
+        const persisted = state.worldObjects.deltas.spawned.find(o => o.object_key === key);
+        if (persisted) { persisted.holder_id = parent.clone; persisted.holder_key = parent.clone; }
+        queue.push({ source: key, clone: key });
+        continue;
+      }
+      const clone: WorldObject = { ...child,
+        object_key: inventoryCloneKeyForTake(state, child, actorId), source_object_key: key, source_kind: "spawned",
+        holder_kind: "object", holder_id: parent.clone, holder_key: parent.clone,
+        despawn_at_ms: 0, dropped_at_ms: 0
       };
+      pushSpawnedWorldObject(state, clone);
+      state.worldObjects.active.push(clone);
+      queue.push({ source: key, clone: String(clone.object_key) });
     }
   }
 }
@@ -253,7 +247,7 @@ export function applyBaselineTakeCloneRuntime(
     source_kind: "spawned"
   };
   Object.assign(clone, patch || {});
-  reparentContainedChildrenToClone(state, sourceObjectKey, String(clone.object_key || ""));
+  cloneContainedChildren(state, sourceObjectKey, String(clone.object_key || ""), actorId);
   pushSpawnedWorldObject(state, clone);
   state.worldObjects.active.push(clone);
 
@@ -327,9 +321,18 @@ export function expireDueWorldObjectLifecycleDeltasRuntime(
     })
     .map((obj) => String(obj.object_key || ""))
     .filter(Boolean);
+  const expiredSet = new Set(expiredObjectKeys);
+  // Expiring a dropped container also removes its cloned descendants.
+  // Original baseline contents are separate records and remain untouched.
+  for (let previousSize = -1; previousSize !== expiredSet.size;) {
+    previousSize = expiredSet.size;
+    for (const object of spawned) {
+      if (object.holder_kind === "object" && expiredSet.has(object.holder_key || object.holder_id)) expiredSet.add(object.object_key);
+    }
+  }
   const activeSpawned = spawned.filter((obj) => {
     const despawnAtMs = Number(obj.despawn_at_ms) || 0;
-    return despawnAtMs <= 0 || despawnAtMs > nowMs;
+    return !expiredSet.has(obj.object_key) && (despawnAtMs <= 0 || despawnAtMs > nowMs);
   });
   if (maturedRespawnKeys.length === 0 && activeSpawned.length === spawned.length) {
     return {
@@ -345,7 +348,7 @@ export function expireDueWorldObjectLifecycleDeltasRuntime(
   deltas.spawned = activeSpawned;
   return {
     changed: true,
-    expired_object_keys: expiredObjectKeys,
+    expired_object_keys: [...expiredSet].sort(),
     matured_respawn_keys: maturedRespawnKeys
   };
 }
@@ -368,6 +371,8 @@ export type WorldObjectApiCommonPayload = {
 };
 
 export type WorldObjectInteractionPayload = WorldObjectApiCommonPayload & {
+  /** The stack's Amount: a split drop ("How many?") leaves part of it behind. */
+  amount: number;
   assoc_chain: string[];
   blocked_by: string;
   root_anchor_key: string;
@@ -424,6 +429,7 @@ export function worldObjectInteractionPayload(
 ): WorldObjectInteractionPayload {
   return {
     ...worldObjectApiCommonPayload(obj),
+    amount: normalizeWorldObjectAmountRuntime(obj.amount),
     source_object_key: args.sourceObject
       ? String(args.sourceObject.object_key || "")
       : String(obj.source_object_key || ""),

@@ -123,11 +123,47 @@ export function bindNetLoginButtonRuntime(args: {
   return true;
 }
 
+/** "Create Account" registers the entered username, then continues like a login. */
+export function bindNetCreateAccountButtonRuntime(args: {
+  button?: { addEventListener: (type: "click", listener: () => void | Promise<void>) => void } | null;
+  characterName: () => unknown;
+  createAccount: () => Promise<unknown>;
+  errorMessage: (err: unknown) => string;
+  isAuthenticated: () => boolean;
+  setAccountModalOpen: (open: boolean) => void;
+  setDiag: (diag: NetLoginDiagRuntime) => void;
+  setStatus: NetStatusSetter;
+  username: () => unknown;
+}): boolean {
+  if (!args.button) {
+    return false;
+  }
+  args.button.addEventListener("click", () => {
+    void (async () => {
+      if (args.isAuthenticated()) {
+        return;
+      }
+      try {
+        await args.createAccount();
+        args.setAccountModalOpen(false);
+        args.setDiag(netLoginPanelSuccessDiagRuntime(args.username(), args.characterName()));
+      } catch (err) {
+        const failure = netLoginPanelFailureRuntime(args.errorMessage(err));
+        args.setStatus(failure.statusLevel, failure.statusText);
+        args.setDiag(failure);
+      }
+    })();
+  });
+  return true;
+}
+
 export async function performNetLoginFlow(
   inputs: {
     apiBaseInput: string;
     usernameInput: string;
     passwordInput: string;
+    /** Register a new account; plain login rejects unknown usernames. */
+    createAccount?: boolean;
   },
   deps: {
     setStatus: NetStatusSetter;
@@ -166,7 +202,11 @@ export async function performNetLoginFlow(
     throw new Error("Username and password are required");
   }
   deps.setApiBase(apiBase);
-  const login = await deps.request("/api/auth/login", netJsonPostInitRuntime({ username, password }), false);
+  const login = await deps.request(
+    "/api/auth/login",
+    netJsonPostInitRuntime(inputs.createAccount ? { username, password, create: true } : { username, password }),
+    false
+  );
   deps.applyLogin(login, username);
   await deps.ensureCharacter();
 

@@ -1,3 +1,23 @@
+# Multiplayer authority update
+
+Accounts and multiplayer are required foundations. See [the adopted contract](../../docs/architecture/new/multiplayer-authority.md).
+
+- Durable state is now `data/world.sqlite` (WAL mode); JSON files are imported once and retained as backups.
+- Select an owned character using `actor_id` for interactions/movement, `character_id` for presence, and `x-vm-character-id` for personal intro/clock metadata. Account-ID aliases only work with one character.
+- `GET /api/world/avatar?actor_id=…` reads personal progress and authoritative position.
+- `POST /api/world/doors/state` accepts `{actor_id, target_key, open, request_id?}`. Sim-core validates adjacency and original door/lock frames. Desired state and receipts make retries safe; frame changes persist and reach nearby players through `door_states` / monotonic `door_revision` in the world clock. Server frames replace saved browser door toggles. Avatar collision shares the browser rules, including nonblocking decorative doorframes.
+- `POST /api/world/objects/ready` accepts `{actor_id, target_key, ready, request_id?}`: Ready (`C_155D_144B`) a bag object onto the paperdoll or Unready (`C_155D_1738`) a readied one, with the original refusals in `message_text` (`common/u6_equipment.ts`).
+- `POST /api/world/objects/use` accepts `{actor_id, target_key, request_id?, wish?, direction?, whom?}` and runs the original Use handler in sim-core (`u6_world_use`) for doors, secret doors, chests, barrels, crates and light sources. It returns `{ok, target, message, message_text, search, found, trap, changed, object_revision}`; `search` means the original then printed "Searching here, you find …", and `found` lists the contents it spilled onto the container's cell, in order. A trapped open springs the trap (`C_27A1_28A3`): `trap` is `{kind, hits}` with each character's damage, poisoning, remaining hit points and severity line, and is null otherwise; food is eaten (`consumed`, and `used_up` when the last of it was deleted); drinks, the rubber duck, the Gargish scroll, beehives, butter churns, wells, fishing poles, fountains, fans, passthroughs, levers, switches, drawbridge cranks, picks and shovels run on the server (`use_household_runtime.ts`, `use_mechanism_runtime.ts`, `use_dig_runtime.ts`) with `message` 17 and their own `message_text`, `inventory_changed` when the caller's inventory changed and `speaks_gargish` from the character's progress; a fountain first answers `prompt: "wish"` with "Make a wish?", and the Use sent again with `wish` (what was typed at "Wish for: ", at most 9 characters) makes the wish; a readied pick or shovel answers `prompt: "direction"` with "Direction:", and the Use sent again with `direction` (0 North round to 7 Northwest) digs that way; a potion answers `prompt: "whom"` with "On whom: ", and the Use sent again with `whom` (`{x, y}`, a cell within 7) gives it to the character standing there (`use_potion_runtime.ts`, `C_27A1_3832`), or returns `whom: null` when no character stands there; a torch is lit into a free hand or put out (`use_torch_runtime.ts`, `C_27A1_2FD1`); a fan turns the world's wind, and every Use returns `wind_dir` as the clock does; "Not now!" and "Out of range!" are ordinary results (`ok: false`, 200), and object types whose handler is not ported yet return 422 `use_not_ported`. Changed frames persist and reach nearby players through the clock's `door_states`; a lever, switch or crank reports the objects it `added` and `removed`, and the clock's `world_objects_revision` tells every client to refetch the objects around it.
+- `POST /api/world/objects/look` accepts `{actor_id, target_key, request_id?, wish?}` and runs the authoritative half of Look (`C_27A1_0C67`). It returns `{ok, target, weight, readable, search, changed, object_revision}`: the total weight in tenths of a stone, the book qualities read (or null), and the search, `{secret_door, found}` or null. A search can spill a container's contents or reveal a secret door, and those changes persist like Use's.
+- `POST /api/world/objects/use-on` accepts `{actor_id, tool_key, target_key, request_id?}` and runs the key and lock pick Use (`C_27A1_2D8E`) through sim-core `u6_world_use_key`. It returns `{ok, stage, tool, tool_used_up, target, message, message_text, newline, changed, object_revision}`. Lock picks break on the server's `OSI_rand` against the character's dexterity; set `VM_SERVER_RNG_SEED` to an integer for a repeatable sequence.
+- `POST /api/world/avatar/move` accepts `{actor_id, seq, dx, dy}`. Sequences are contiguous; retries acknowledge current state without moving twice.
+- Dialogue requests accept a `request_id`. Replies are cached per avatar so retries cannot execute the cursor or grant twice.
+- `POST /api/auth/reset-password` accepts `{username, reset_token, new_password}`; recovery emails deliver a token, never a password.
+- Set `VM_NET_ADMIN_USERS` to a comma-separated username list for global world reset/reload, shared snapshot writes, or critical-item maintenance. These mutations are disabled for ordinary player accounts.
+- `VM_NET_CHECKPOINT_LIMIT` controls retained authoritative checkpoints (default 256). Account/token/presentation state is persisted atomically but excluded from gameplay hashes.
+
+The endpoint notes below describe the earlier prototype; the adopted contract takes precedence where ownership or persistence differs.
+
 # Net Prototype (M5 Seed)
 
 This directory contains the first multiplayer backend seed focused on:
@@ -88,7 +108,7 @@ Public:
 
 - `GET /health`
 - `GET /api/runtime/contract`
-- `POST /api/auth/login`
+- `POST /api/auth/login` (`create: true` registers a new account; plain login never creates one)
 - `POST /api/auth/change-password`
 - `GET /api/auth/recover-password?username=<name>&email=<addr>`
 

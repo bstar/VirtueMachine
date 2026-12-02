@@ -1,5 +1,7 @@
+import { isBlockedAtRuntime } from "../common/world_collision_runtime.ts";
 import {
   OBJ_COORD_USE_LOCXYZ,
+  coordUseOfStatus,
   OBJECT_TYPE_CLOSEABLE_DOOR_VALUES,
   OBJECT_TYPE_DOOR_VALUES,
   OBJECT_TYPE_SOLID_ENV_VALUES,
@@ -10,6 +12,10 @@ import {
   u6ObjectFootprintTilesRuntime
 } from "../common/u6_object_footprint.ts";
 import type { NpcStepTarget, WorldObject, WorldObjectRuntimeState } from "./world_object_types.ts";
+
+function objectCoordUse(obj: WorldObject): number {
+  return obj.status == null ? (Number(obj.coord_use) | 0) : coordUseOfStatus(obj.status);
+}
 
 const OBJECT_TYPES_DOOR = u6ObjectTypeSet(OBJECT_TYPE_DOOR_VALUES);
 const OBJECT_TYPES_CLOSEABLE_DOOR = u6ObjectTypeSet(OBJECT_TYPE_CLOSEABLE_DOOR_VALUES);
@@ -44,7 +50,7 @@ export function objectAnchorIndexKey(x: unknown, y: unknown, z: unknown): string
 export function buildObjectAnchorIndex(objects: WorldObject[]): Map<string, WorldObject[]> {
   const out = new Map<string, WorldObject[]>();
   for (const obj of Array.isArray(objects) ? objects : []) {
-    if (!obj || (Number(obj.coord_use) | 0) !== OBJ_COORD_USE_LOCXYZ) {
+    if (!obj || objectCoordUse(obj) !== OBJ_COORD_USE_LOCXYZ) {
       continue;
     }
     const key = objectAnchorIndexKey(obj.x, obj.y, obj.z);
@@ -63,6 +69,7 @@ export function refreshWorldObjectIndexes(state: WorldObjectRuntimeState): void 
     return;
   }
   state.worldObjects.activeByAnchor = buildObjectAnchorIndex(state.worldObjects.active);
+  state.worldObjects.revision = ((state.worldObjects.revision || 0) + 1) >>> 0;
 }
 
 export function activeObjectsAnchoredAt(state: WorldObjectRuntimeState, x: unknown, y: unknown, z: unknown): WorldObject[] {
@@ -72,7 +79,7 @@ export function activeObjectsAnchoredAt(state: WorldObjectRuntimeState, x: unkno
     return indexed.get(key) || [];
   }
   return (state?.worldObjects?.active || []).filter((obj) => (
-    (Number(obj?.coord_use) | 0) === OBJ_COORD_USE_LOCXYZ
+    objectCoordUse(obj) === OBJ_COORD_USE_LOCXYZ
     && ((Number(obj.x) & 0x3ff) === (Number(x) & 0x3ff))
     && ((Number(obj.y) & 0x3ff) === (Number(y) & 0x3ff))
     && ((Number(obj.z) & 0x0f) === (Number(z) & 0x0f))
@@ -108,7 +115,7 @@ function isImplicitSolidObjectTile(obj: WorldObject, tileId: unknown, tileFlags:
 }
 
 export function objectBlocksCell(obj: WorldObject, tx: number, ty: number, tz: number, tileFlags: Uint8Array | null | undefined): boolean {
-  if (!obj || (Number(obj.coord_use) | 0) !== OBJ_COORD_USE_LOCXYZ || (Number(obj.z) | 0) !== (tz | 0)) {
+  if (!obj || objectCoordUse(obj) !== OBJ_COORD_USE_LOCXYZ || (Number(obj.z) | 0) !== (tz | 0)) {
     return false;
   }
   const isDoor = OBJECT_TYPES_DOOR.has(Number(obj.type) & 0x03ff);
@@ -148,7 +155,8 @@ export function canNpcStepInto(state: WorldObjectRuntimeState, step: NpcStepTarg
   const worldObjects = state.worldObjects;
   const terrain = worldObjects.terrainType ? (worldObjects.terrainType[rawTile] ?? 0) : 0;
   const tileFlag = worldObjects.tileFlags ? (worldObjects.tileFlags[rawTile] ?? 0) : 0;
-  if ((terrain & 0x04) !== 0 || (tileFlag & 0x04) !== 0 || (tileFlag & 0x20) !== 0) {
+  // TERRAIN_FLAG_02 stops walkers (C_1E0F_000F) unless a bridge tile covers the cell.
+  if (((terrain & 0x06) !== 0 || (tileFlag & 0x04) !== 0 || (tileFlag & 0x20) !== 0) && !bridgeCoversCell(state, tx, ty, tz)) {
     return false;
   }
   const sources = [
@@ -171,4 +179,37 @@ export function canNpcStepInto(state: WorldObjectRuntimeState, step: NpcStepTarg
     }
   }
   return true;
+}
+
+/** IsTileBr on any object tile covering the cell (a lowered drawbridge). */
+function bridgeCoversCell(state: WorldObjectRuntimeState, tx: number, ty: number, tz: number): boolean {
+  const flags2 = state.worldObjects?.tileFlags2;
+  if (!flags2) return false;
+  for (const [sx, sy] of [[tx, ty], [tx + 1, ty], [tx, ty + 1], [tx + 1, ty + 1]]) {
+    for (const obj of activeObjectsAnchoredAt(state, sx, sy, tz)) {
+      for (const cell of objectFootprintCells(obj, state.worldObjects?.tileFlags)) {
+        if ((cell.x | 0) === (tx | 0) && (cell.y | 0) === (ty | 0) && ((flags2[Number(cell.tile_id) & 0x07ff] ?? 0) & 0x04) !== 0) return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** Avatar and browser prediction share terrain/object collision semantics. */
+export function canAvatarStepInto(state: WorldObjectRuntimeState, step: NpcStepTarget): boolean {
+  if (!state.worldObjects || !state.mapRuntime) return true;
+  const objects = state.worldObjects;
+  return !isBlockedAtRuntime(Number(step.to_x), Number(step.to_y), Number(step.to_z), {
+    avatarEntityId: 1,
+    mapTileAt: (x, y, z) => state.mapRuntime?.tileAt(x, y, z) || 0,
+    tileFlagsForTile: tile => objects.tileFlags?.[tile & 0x7ff] || 0,
+    terrainFlagsForTile: tile => objects.terrainType?.[tile & 0x7ff] || 0,
+    tileFlags2ForTile: tile => objects.tileFlags2?.[tile & 0x7ff] || 0,
+    objectsAt: (x, y, z) => activeObjectsAnchoredAt(state, x, y, z).map(obj => ({ ...obj, type: Number(obj.type) })),
+    isDoorObject: obj => isCloseableDoorType(obj.type),
+    isDoorOpen: obj => isDoorFrameOpen(obj.type, obj.frame),
+    isSolidEnvObject,
+    isImplicitSolidObjectTile: (type, tile) => isImplicitSolidObjectTile({ type }, tile, objects.tileFlags),
+    objectFootprintTiles: obj => objectFootprintCells(obj, objects.tileFlags).map(cell => ({ x: cell.x, y: cell.y, tileId: cell.tile_id }))
+  });
 }

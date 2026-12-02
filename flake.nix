@@ -35,6 +35,7 @@
               pkg-config
               python3
               nodejs_22
+              bun
               ripgrep
               shellcheck
               shfmt

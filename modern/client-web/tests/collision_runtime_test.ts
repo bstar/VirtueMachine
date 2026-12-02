@@ -18,6 +18,7 @@ function deps(overrides: {
   terrainFlags?: number;
   tileFlags?: number | ((tileId: number) => number);
   tiles?: readonly ObjectFootprintTileRuntime[];
+  tileFlags2?: (tileId: number) => number;
 } = {}) {
   const tileFlags = overrides.tileFlags ?? 0;
   return {
@@ -31,13 +32,24 @@ function deps(overrides: {
     objectFootprintTiles: () => overrides.tiles ?? [{ x: 10, y: 20, tileId: 0x400 }],
     objectsAt: overrides.objectsAt ?? null,
     terrainFlagsForTile: () => overrides.terrainFlags ?? 0,
-    tileFlagsForTile: typeof tileFlags === "function" ? tileFlags : () => tileFlags
+    tileFlagsForTile: typeof tileFlags === "function" ? tileFlags : () => tileFlags,
+    tileFlags2ForTile: overrides.tileFlags2 ?? null
   };
 }
 
 assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ tileFlags: 0x04 })), true);
 assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ terrainFlags: 0x04 })), true);
 assert.equal(isBlockedAtRuntime(10, 20, 0, deps()), false);
+// C_1E0F_000F: TERRAIN_FLAG_02 (water is 0x13) stops walkers, unless a bridge tile (IsTileBr) covers the cell.
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({ terrainFlags: 0x13 })), true, "water");
+const loweredBridge = { renderable: true, type: 0x10d };
+const bridgeFlags2 = (tileId: number) => (tileId >= 0x392 && tileId <= 0x397 ? 0x44 : 0x40);
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({
+  terrainFlags: 0x13, objectsAt: (x, y) => (x === 10 && y === 20 ? [loweredBridge] : []), tiles: [{ x: 10, y: 20, tileId: 0x393 }], tileFlags2: bridgeFlags2
+})), false, "a lowered drawbridge over water");
+assert.equal(isBlockedAtRuntime(10, 20, 0, deps({
+  terrainFlags: 0x13, objectsAt: (x, y) => (x === 10 && y === 20 ? [loweredBridge] : []), tiles: [{ x: 10, y: 20, tileId: 0x399 }], tileFlags2: bridgeFlags2
+})), true, "a raised one is no bridge");
 
 assert.equal(
   isBlockedAtRuntime(10, 20, 0, deps({

@@ -40,6 +40,7 @@ const baseline: NpcBaselineRuntime = {
   movePts: [],
   leader: [],
   npcFlag: [],
+  actorStats: [],
   level: [],
   party: [],
   partySize: 0,

@@ -1,7 +1,9 @@
 import {
+  coordUseOfStatus,
   OBJ_COORD_USE_EQUIP,
   OBJ_COORD_USE_LOCXYZ
 } from "../../common/u6_object_constants.ts";
+import { u6EquipmentLayoutRuntime, u6EquipSlotForTileRuntime } from "../../common/u6_equipment.ts";
 
 export const LEGACY_PAPERDOLL_SLOT_KEYS = Object.freeze([
   "head",
@@ -142,26 +144,9 @@ export function selectLegacyEquipmentAssocRowsRuntime(args: {
     });
 }
 
-/*
-  Mirrors STAT_GetEquipSlot tile->slot family with SLOT_2HND/SLOT_RING pseudo slots.
-*/
+/** STAT_GetEquipSlot: a slot, 8 (SLOT_2HND) or 9 (SLOT_RING), or -1. */
 export function legacyEquipSlotForTileRuntime(tileId: number): number {
-  const t = Number(tileId) & 0xffff;
-  if (t === 0x21a || t === 0x21b) return 7; /* SLOT_FEET */
-  if (t === 0x258 || (t >= 0x37d && t <= 0x37f)) return 9; /* SLOT_RING pseudo */
-  if (t === 0x219 || (t >= 0x250 && t <= 0x252) || t === 0x217 || t === 0x101) return 1; /* SLOT_NECK */
-  if (t >= 0x200 && t <= 0x207) return 0; /* SLOT_HEAD */
-  if ((t >= 0x210 && t <= 0x216) || t === 0x218 || t === 0x219 || t === 0x28c || t === 0x28e || t === 0x29d || t === 0x257) return 4; /* SLOT_CHST */
-  if (t === 0x228 || t === 0x229 || t === 0x231 || t === 0x235 || (t >= 0x22b && t <= 0x22e)) return 8; /* SLOT_2HND pseudo */
-  if ((t >= 0x208 && t <= 0x20f) || t === 0x222) return 5; /* SLOT_LHND */
-  if (
-    t === 0x220 || t === 0x221 || t === 0x223 || t === 0x224 || t === 0x225 || t === 0x226 || t === 0x227 || t === 0x22a
-    || t === 0x22f || t === 0x230 || t === 0x238 || t === 0x254 || t === 0x256 || t === 0x255 || t === 0x259 || t === 0x262
-    || t === 0x263 || t === 0x264 || t === 0x270 || t === 0x271 || t === 0x272 || t === 0x273 || t === 0x274 || t === 0x275
-    || t === 0x279 || t === 0x27d || t === 0x27e || t === 0x27f || t === 0x280 || t === 0x281 || t === 0x2a2 || t === 0x2a3
-    || t === 0x2b9
-  ) return 2; /* SLOT_RHND */
-  return -1;
+  return u6EquipSlotForTileRuntime(tileId);
 }
 
 function resolveLegacySlotHintRuntime(
@@ -355,4 +340,42 @@ export function buildLegacyEquipmentResolutionRegressionProbesRuntime(): {
   });
 
   return { cases };
+}
+
+/** A paperdoll slot filled from the player's own readied objects. */
+export type LegacyPaperdollSlotRuntime = {
+  slot: number;
+  slot_key: string;
+  /** "" for the left hand a two-handed object also fills. */
+  object_key: string;
+  tile_hex: string;
+  /** Party_1Hand: the left hand shows TIL_185 (C_155D_08F4). */
+  both_hands?: true;
+};
+
+/** The two-hands mark C_155D_08F4 draws in the left hand. */
+export const LEGACY_PAPERDOLL_BOTH_HANDS_TILE = 0x185;
+
+/**
+ * C_155D_07E0 for the player: the paperdoll slots filled from the readied
+ * (coord use EQUIP) objects among `objects`, in inventory order.
+ */
+export function legacyPaperdollSlotsFromInventoryRuntime(
+  objects: ReadonlyArray<{ object_key?: unknown; status?: unknown; tile_id?: unknown }> | null | undefined
+): LegacyPaperdollSlotRuntime[] {
+  const readied = (objects || []).filter((obj) => coordUseOfStatus(obj?.status) === OBJ_COORD_USE_EQUIP);
+  const layout = u6EquipmentLayoutRuntime(readied, (obj) => Number(obj.tile_id) & 0xffff);
+  const out: LegacyPaperdollSlotRuntime[] = [];
+  layout.forEach((entry, slot) => {
+    if (entry === null) {
+      return;
+    }
+    const slotKey = LEGACY_PAPERDOLL_SLOT_KEYS[slot];
+    if (entry === "both_hands") {
+      out.push({ slot, slot_key: slotKey, object_key: "", tile_hex: `0x${LEGACY_PAPERDOLL_BOTH_HANDS_TILE.toString(16)}`, both_hands: true });
+      return;
+    }
+    out.push({ slot, slot_key: slotKey, object_key: String(entry.object_key || ""), tile_hex: `0x${(Number(entry.tile_id) & 0xffff).toString(16)}` });
+  });
+  return out;
 }

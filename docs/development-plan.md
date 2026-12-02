@@ -5,8 +5,8 @@
 Create a modern, browser-based Ultima VI implementation that:
 
 - preserves core gameplay behavior from the original engine as closely as practical
-- supports a larger world viewport and redesigned interface
-- enables future multiplayer experiments
+- preserves the classic framed presentation with a modern browser runtime
+- supports existing account-based multiplayer as a foundational architecture constraint
 - retains strong traceability to the decompiled legacy source
 
 Note: legacy source references such as `SRC/...` are relative to `legacy/u6-decompiled/`.
@@ -14,12 +14,16 @@ Note: legacy source references such as `SRC/...` are relative to `legacy/u6-deco
 ## Principles
 
 1. Simulation authority first: core rules run in `sim-core`, independent of renderer/UI.
-2. Determinism first: no multiplayer work without deterministic single-player stepping.
+2. Determinism first: gameplay changes must preserve repeatable server transitions and the existing multiplayer foundation.
 3. Behavior parity over code parity: preserve outcomes/timing/order where it matters.
 4. Explicit provenance: no undocumented renames or inferred mechanics.
 5. Phase gates: each milestone requires tests and documentation updates.
 6. Authority contract before stack cleanup: do not expand client/server architecture (TS/Vite/Bun consolidation, orchestration refactors, broad module moves) beyond local slices until a documented C/WASM sim-core authority contract is locked and adopted.
 7. Canonical core first, extensions second: future MMO-oriented systems (quest abstractions, expanded party mechanics, housing, crafting/farming) must be implemented as opt-in extension slices and never silently replace canonical baseline behavior.
+
+## Current authority milestone
+
+The adopted implementation boundary is documented in [multiplayer authority](architecture/new/multiplayer-authority.md). It supersedes historical instructions to defer multiplayer. The long-term C/WASM destination remains unchanged: migrate mechanics behind the shared simulation contract incrementally while retaining working server adapters.
 
 ## Workstreams
 
@@ -84,8 +88,8 @@ Rationale:
 
 Multiplayer handling policy during this phase:
 
-- Do not start full multiplayer feature implementation yet.
-- Make multiplayer decisions only when an active rendering/simulation slice creates an architectural fork.
+- Keep basic multiplayer and accounts working while completing canonical mechanics; establish each mechanic's shared versus avatar-owned state before implementation.
+- Quest and dialogue progression are avatar-owned. Original world pickup sources respawn after five minutes; NPC item grants are independently eligible per avatar.
 - Record each decision as an ADR/decision-log entry and keep interfaces network-neutral where practical.
 
 ## Milestones

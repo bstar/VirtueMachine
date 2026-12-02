@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import {
+  U6_DEFAULT_ACTOR_STATS,
+  U6_NPC_STATUS,
+  normalizeU6ActorStatsRuntime,
+  u6GetDexRuntime,
+  u6GetIntRuntime,
+  u6GetStrRuntime,
+  u6MaxHpRuntime
+} from "../u6_actor_stats.ts";
+
+const avatar = normalizeU6ActorStatsRuntime({ str: 25, dex: 21, int: 22, hp: 139, level: 6, exp: 1826, magic: 44, npc_status: 0xc0, cursed: false });
+assert.deepEqual(avatar, { str: 25, dex: 21, int: 22, hp: 139, level: 6, exp: 1826, magic: 44, npc_status: 0xc0, cursed: false, invisible: false });
+assert.deepEqual(normalizeU6ActorStatsRuntime(null), { ...U6_DEFAULT_ACTOR_STATS });
+assert.equal(normalizeU6ActorStatsRuntime({ dex: "x" }, avatar).dex, 21, "bad values fall back");
+assert.equal(normalizeU6ActorStatsRuntime({ str: 0x123 }).str, 0x23, "attributes are bytes");
+assert.equal(normalizeU6ActorStatsRuntime({ exp: 20000 }).exp, 9999);
+
+// seg_2337 accessors.
+assert.equal(u6GetStrRuntime(avatar), 25);
+assert.equal(u6GetDexRuntime({ ...avatar, cursed: true }), 18, "a curse costs 3");
+assert.equal(u6GetIntRuntime({ ...avatar, int: 2, cursed: true }), 1, "down to 1");
+assert.equal(u6GetDexRuntime({ ...avatar, npc_status: avatar.npc_status | U6_NPC_STATUS.ASLEEP }), 1, "sleepers have dexterity 1");
+assert.equal(u6MaxHpRuntime(6), 180);
+assert.equal(u6MaxHpRuntime(0), 1);
+assert.equal(u6MaxHpRuntime(9), 255);
+
+console.log("u6_actor_stats_test: ok");

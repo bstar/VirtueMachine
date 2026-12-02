@@ -9,6 +9,8 @@ const ENTITY_TYPE_ACTOR_MIN_RUNTIME = 0x153;
 const ENTITY_TYPE_ACTOR_MAX_RUNTIME = 0x1af;
 
 export type U6ObjectEntryRuntime = {
+  /** Quantity in the low byte, quality in the high byte (gold keeps a 16-bit count). */
+  amount?: number;
   assocChild0010Count?: number;
   assocChildCount?: number;
   assocIndex: number;
@@ -123,6 +125,7 @@ export class U6ObjectLayerRuntime {
       const coordUse = status & OBJ_COORD_USE_MASK;
       const assocIndex = (bytes[off + 1] | (bytes[off + 2] << 8)) & 0xffff;
       decoded.push({
+        amount: dv.getUint16(off + 6, true),
         index: i,
         assocIndex,
         x,

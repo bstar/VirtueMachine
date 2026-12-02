@@ -6,7 +6,7 @@ import { collectU6MPlaybackTraceRuntime } from "../client-web/audio/u6m_music_ru
 const ROOT = path.resolve(import.meta.dirname, "../..");
 const ASSETS = path.join(ROOT, "modern/assets/runtime");
 const OUT_DIR = path.join(ASSETS, "audio/adlib");
-const RENDERER = path.join(ROOT, "build/opl_register_render");
+const RENDERER = path.join(process.env.U6M_BUILD_DIR || path.join(ROOT, "build"), "opl_register_render");
 const SONGS = ["bootup.m", "intro.m", "stones.m", "ultima.m"];
 const TICK_HZ = 60;
 const SAMPLE_RATE = 44100;

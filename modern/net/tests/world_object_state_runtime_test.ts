@@ -2,6 +2,13 @@ import assert from "node:assert/strict";
 import {
   compareLegacyWorldObjectOrder,
   buildWorldObjectStateRuntime,
+  containedObjectsInFindInvOrderRuntime,
+  containedObjectsDeepRuntime,
+  consumeOneOfStackRuntime,
+  containerHasTrapRuntime,
+  deleteWorldObjectRuntime,
+  lookSearchWorldObjectRuntime,
+  spillContainerContentsRuntime,
   findActiveObjectByKey,
   inventorySafetyIssuesForSpawnedWorldObjectsRuntime,
   normalizeWorldObjectDeltas,
@@ -9,9 +16,15 @@ import {
   parseObjBlkRecordsRuntime,
   persistPatchedObject,
   spawnedWorldObjectDeltaFromObjectRuntime,
+  useUpOneRuntime,
+  persistObjectTypeRuntime,
+  spawnMapObjectRuntime,
+  giveInventoryObjectRuntime,
   worldObjectMeta
 } from "../world_object_state_runtime.ts";
-import type { WorldObjectStateContainer } from "../world_object_types.ts";
+import type { WorldObject, WorldObjectStateContainer } from "../world_object_types.ts";
+import { OBJ_COORD_USE_EQUIP, OBJ_COORD_USE_INVEN, OBJ_COORD_USE_MASK } from "../../common/u6_object_constants.ts";
+import { buildObjectAnchorIndex } from "../world_object_collision.ts";
 
 function writeU16LE(bytes: Uint8Array, off: number, value: number) {
   bytes[off] = value & 0xff;
@@ -727,5 +740,245 @@ assert.deepEqual(inventorySafetyIssuesForSpawnedWorldObjectsRuntime([{
   "held_inventory_missing_holder",
   "held_inventory_has_drop_timer"
 ]);
+
+// C_27A1_09A1 container search: FindInv order, traps stay, nested contents stay nested.
+const inChest = (key: string, index: number, type: number, amount = 0) => ({
+  object_key: key, source_index: index, status: 0x08, type, amount, x: 0, y: 0, z: 0,
+  holder_kind: "object" as const, holder_id: "chest", holder_key: "chest"
+});
+const searchBaseline = {
+  objects: [
+    { object_key: "chest", source_index: 1, status: 0, type: 0x062, frame: 1, x: 40, y: 41, z: 2 },
+    inChest("bread", 5, 0x080, 2),
+    inChest("trap", 2, 0x151, 0x1600),
+    inChest("bag", 3, 0x0bc),
+    { ...inChest("ring", 4, 0x0fc), holder_id: "bag", holder_key: "bag" },
+    inChest("other", 6, 0x150)
+  ]
+};
+const searchWorld = {
+  worldObjects: buildWorldObjectStateRuntime({
+    baseline: searchBaseline,
+    buildObjectAnchorIndex: () => new Map(),
+    nowMs: 0,
+    rawDeltas: null,
+    terrainType: new Uint8Array(0),
+    tileFlags: new Uint8Array(0)
+  })
+} as WorldObjectStateContainer;
+const searchChest = findActiveObjectByKey(searchWorld, "chest");
+assert.ok(searchChest);
+assert.deepEqual(
+  containedObjectsInFindInvOrderRuntime(searchWorld, searchChest).map((obj) => obj.object_key),
+  ["trap", "bag", "bread", "other"],
+  "direct contents in Link order"
+);
+assert.equal(containerHasTrapRuntime(searchWorld, searchChest), true, "OBJ_151 with quality SPELL_16");
+assert.equal(containerHasTrapRuntime(searchWorld, findActiveObjectByKey(searchWorld, "bag")!), false);
+const spilledContents = spillContainerContentsRuntime(searchWorld, searchChest);
+assert.deepEqual(spilledContents.map((obj) => obj.object_key), ["bag", "bread"], "OBJ_150 and OBJ_151 stay inside");
+for (const obj of spilledContents) {
+  assert.deepEqual([obj.x, obj.y, obj.z, obj.status, obj.holder_kind, obj.holder_key], [40, 41, 2, 0, "none", ""]);
+}
+assert.equal(findActiveObjectByKey(searchWorld, "ring")?.holder_key, "bag", "nested contents stay in the bag");
+assert.equal(findActiveObjectByKey(searchWorld, "trap")?.holder_key, "chest");
+// A moved baseline object that now has no holder must not regain its baseline holder on reload.
+const reloadedSearch = buildWorldObjectStateRuntime({
+  baseline: searchBaseline,
+  buildObjectAnchorIndex: () => new Map(),
+  nowMs: 0,
+  rawDeltas: searchWorld.worldObjects.deltas,
+  terrainType: new Uint8Array(0),
+  tileFlags: new Uint8Array(0)
+});
+const reloadedBread = reloadedSearch.active.find((obj) => obj.object_key === "bread");
+assert.deepEqual([reloadedBread?.x, reloadedBread?.holder_kind, reloadedBread?.holder_key], [40, "none", ""]);
+
+// Look's search (C_27A1_09A1 from C_27A1_0C67): secret doors, ignorable tiles, closed containers.
+const lookTileFlags = new Uint8Array(0x800);
+lookTileFlags[0x300] = 0x10; // an ignorable rug
+const lookTerrain = new Uint8Array(0x800);
+lookTerrain[0x301] = 0x08; // a terrain-damage tile (fire field)
+const onFloor = (key: string, type: number, tile: number, x: number, extra: Record<string, unknown> = {}) => ({
+  object_key: key, source_index: x, status: 0, type, frame: 0, tile_id: tile, x, y: 7, z: 0, ...extra
+});
+const inside = (key: string, holder: string, index: number, type: number) => ({
+  object_key: key, source_index: index, status: 0x08, type, amount: 1, x: 0, y: 0, z: 0, tile_id: 0x200,
+  holder_kind: "object" as const, holder_id: holder, holder_key: holder
+});
+const lookWorld = {
+  worldObjects: buildWorldObjectStateRuntime({
+    baseline: {
+      objects: [
+        onFloor("secret", 0x14e, 0x4e4, 1),
+        onFloor("rug", 0x0ae, 0x300, 2),
+        onFloor("sack", 0x0bc, 0x302, 2),
+        inside("apple", "sack", 100, 0x080),
+        inside("pouch", "sack", 101, 0x0bc),
+        inside("gem", "pouch", 102, 0x04d),
+        onFloor("chest", 0x062, 0x303, 3, { frame: 1 }),
+        inside("coin", "chest", 103, 0x058),
+        onFloor("fire", 0x13b, 0x301, 4),
+        inside("ash", "fire", 104, 0x080),
+        onFloor("book", 0x039, 0x304, 5),
+        inside("page", "book", 105, 0x080)
+      ]
+    },
+    buildObjectAnchorIndex,
+    nowMs: 0,
+    rawDeltas: null,
+    terrainType: lookTerrain,
+    tileFlags: lookTileFlags
+  })
+} as WorldObjectStateContainer;
+const lookAt = (key: string) => {
+  const obj = findActiveObjectByKey(lookWorld, key);
+  assert.ok(obj, key);
+  return obj;
+};
+assert.deepEqual(containedObjectsDeepRuntime(lookWorld, lookAt("sack")).map((obj) => obj.object_key), ["apple", "pouch", "gem"], "Encumbrance counts nested contents");
+assert.deepEqual(lookSearchWorldObjectRuntime(lookWorld, lookAt("secret")), { secretDoor: true, found: [] });
+assert.equal(lookAt("secret").frame, 1, "the secret door is revealed");
+assert.deepEqual(lookSearchWorldObjectRuntime(lookWorld, lookAt("secret")), { secretDoor: false, found: [] }, "a revealed door finds nothing");
+assert.equal(lookAt("secret").frame, 1);
+const underRug = lookSearchWorldObjectRuntime(lookWorld, lookAt("rug"));
+assert.deepEqual(underRug?.found.map((obj) => obj.object_key), ["apple", "pouch"], "an ignorable object searches what lies with it (C_27A1_0919)");
+assert.equal(lookAt("gem").holder_key, "pouch");
+assert.deepEqual(lookSearchWorldObjectRuntime(lookWorld, lookAt("chest")), { secretDoor: false, found: [] }, "a closed chest keeps its contents");
+assert.equal(lookAt("coin").holder_key, "chest");
+assert.equal(lookSearchWorldObjectRuntime(lookWorld, lookAt("fire")), null, "terrain-damage tiles are not searched");
+assert.equal(lookSearchWorldObjectRuntime(lookWorld, lookAt("book")), null, "spellbooks are not searched");
+assert.equal(lookAt("page").holder_key, "book");
+
+// Lock picks (QuanType 2): SetQuan writes only the quantity byte, and the last one is deleted.
+const pickWorld = {
+  worldObjects: buildWorldObjectStateRuntime({
+    baseline: { objects: [
+      { object_key: "picks", source_index: 1, status: 0, type: 0x03f, frame: 0, amount: 0x0703, x: 10, y: 11, z: 0 },
+      { object_key: "pick", source_index: 2, status: 0, type: 0x03f, frame: 0, amount: 1, x: 12, y: 11, z: 0 }
+    ] },
+    buildObjectAnchorIndex: () => new Map(),
+    nowMs: 0,
+    rawDeltas: null,
+    terrainType: new Uint8Array(0),
+    tileFlags: new Uint8Array(0)
+  })
+} as WorldObjectStateContainer;
+const picks = findActiveObjectByKey(pickWorld, "picks")!;
+assert.equal(consumeOneOfStackRuntime(pickWorld, picks), true);
+assert.equal(picks.amount, 0x0702, "the quality byte stays");
+assert.equal(pickWorld.worldObjects.deltas.moved.picks?.amount, 0x0702, "the new amount persists");
+const reloadedPicks = buildWorldObjectStateRuntime({
+  baseline: { objects: [{ object_key: "picks", source_index: 1, status: 0, type: 0x03f, frame: 0, amount: 0x0703, x: 10, y: 11, z: 0 }] },
+  buildObjectAnchorIndex: () => new Map(),
+  nowMs: 0,
+  rawDeltas: JSON.parse(JSON.stringify(pickWorld.worldObjects.deltas)),
+  terrainType: new Uint8Array(0),
+  tileFlags: new Uint8Array(0)
+});
+assert.equal(reloadedPicks.active.find((obj) => obj.object_key === "picks")?.amount, 0x0702, "amount survives a reload");
+const lastPick = findActiveObjectByKey(pickWorld, "pick")!;
+assert.equal(consumeOneOfStackRuntime(pickWorld, lastPick), false, "the last pick is deleted");
+assert.equal(findActiveObjectByKey(pickWorld, "pick"), null);
+assert.equal(pickWorld.worldObjects.deltas.removed.pick, true, "a baseline object stays removed");
+deleteWorldObjectRuntime(pickWorld, picks);
+assert.equal(pickWorld.worldObjects.deltas.moved.picks, undefined, "a deleted object leaves no moved delta");
+
+// Food (C_27A1_5F43): SubQuan only for a counted type with more than one; anything else is deleted.
+const foodWorld = {
+  worldObjects: buildWorldObjectStateRuntime({
+    baseline: { objects: [
+      { object_key: "loaves", source_index: 1, status: 0, type: 0x080, frame: 0, amount: 0x0003, x: 10, y: 11, z: 0 },
+      { object_key: "ham", source_index: 2, status: 0, type: 0x084, frame: 0, amount: 0x0005, x: 11, y: 11, z: 0 },
+      { object_key: "loaf", source_index: 3, status: 0, type: 0x080, frame: 0, amount: 0x0001, x: 12, y: 11, z: 0 }
+    ] },
+    buildObjectAnchorIndex: () => new Map(),
+    nowMs: 0,
+    rawDeltas: null,
+    terrainType: new Uint8Array(0),
+    tileFlags: new Uint8Array(0)
+  })
+} as WorldObjectStateContainer;
+const loaves = findActiveObjectByKey(foodWorld, "loaves")!;
+assert.equal(useUpOneRuntime(foodWorld, loaves), true);
+assert.equal(loaves.amount, 0x0002, "a counted stack loses one");
+assert.equal(useUpOneRuntime(foodWorld, findActiveObjectByKey(foodWorld, "ham")!), false, "an uncounted type is deleted whatever its amount");
+assert.equal(findActiveObjectByKey(foodWorld, "ham"), null);
+assert.equal(useUpOneRuntime(foodWorld, findActiveObjectByKey(foodWorld, "loaf")!), false, "the last of a stack is deleted");
+assert.equal(foodWorld.worldObjects.deltas.removed.loaf, true);
+
+// The beehive (SetType) and churn/well (GiveObj) keep their results across a reload.
+const baseTiles = new Uint16Array(0x400);
+baseTiles[0x0b7] = 700; baseTiles[0x0b8] = 710; baseTiles[0x060] = 400;
+const hiveWorld = {
+  worldObjects: buildWorldObjectStateRuntime({
+    baseline: { objects: [{ object_key: "jar", source_index: 1, status: 0, type: 0x0b7, frame: 0, amount: 0, x: 10, y: 11, z: 0 }] },
+    buildObjectAnchorIndex: () => new Map(), nowMs: 0, rawDeltas: null,
+    terrainType: new Uint8Array(0), tileFlags: new Uint8Array(0)
+  })
+} as WorldObjectStateContainer;
+persistObjectTypeRuntime(hiveWorld, findActiveObjectByKey(hiveWorld, "jar")!, 0x0b8, baseTiles);
+const butter = giveInventoryObjectRuntime(hiveWorld, { characterId: "c1", type: 0x060, objectKey: "inv:butter", baseTiles });
+assert.deepEqual([butter.holder_kind, butter.holder_id, butter.tile_id, butter.amount], ["npc", "c1", 400, 1]);
+const reloadedHive = buildWorldObjectStateRuntime({
+  baseline: { objects: [{ object_key: "jar", source_index: 1, status: 0, type: 0x0b7, frame: 0, amount: 0, x: 10, y: 11, z: 0 }] },
+  buildObjectAnchorIndex: () => new Map(), nowMs: 0,
+  rawDeltas: JSON.parse(JSON.stringify(hiveWorld.worldObjects.deltas)),
+  terrainType: new Uint8Array(0), tileFlags: new Uint8Array(0)
+});
+const reloadedJar = reloadedHive.active.find((obj) => obj.object_key === "jar");
+assert.deepEqual([reloadedJar?.type, reloadedJar?.tile_id], [0x0b8, 710], "the new type survives a reload");
+const reloadedButter = reloadedHive.active.find((obj) => obj.object_key === "inv:butter");
+assert.deepEqual([reloadedButter?.type, reloadedButter?.holder_kind, reloadedButter?.holder_id], [0x060, "npc", "c1"], "a given object survives a reload");
+
+// GiveObj of a counted type (meat, QuanType 2) adds to the first carried quality-0 stack below 0x90.
+const meat = (key: string, amount: number, status = 0x01 | OBJ_COORD_USE_INVEN) => ({ object_key: key, source_index: 1, status, type: 0x081, frame: 0, amount, x: 0, y: 0, z: 0 });
+const pantry = {
+  worldObjects: buildWorldObjectStateRuntime({
+    baseline: { objects: [] }, buildObjectAnchorIndex: () => new Map(), nowMs: 0, rawDeltas: null,
+    terrainType: new Uint8Array(0), tileFlags: new Uint8Array(0)
+  })
+} as WorldObjectStateContainer;
+const held = (obj: ReturnType<typeof meat>) => Object.assign(obj, { holder_kind: "npc", holder_id: "c1", holder_key: "", coord_use: obj.status & OBJ_COORD_USE_MASK }) as unknown as WorldObject;
+const blessed = held(meat("blessed", 0x0105));
+const full = held(meat("full", 0x90));
+const ready = held(meat("ready", 3, 0x01 | OBJ_COORD_USE_EQUIP));
+const plain = held(meat("plain", 4));
+pantry.worldObjects.active.push(blessed, full, ready, plain);
+const overflow = giveInventoryObjectRuntime(pantry, { characterId: "c1", type: 0x081, objectKey: "inv:meat", baseTiles });
+assert.equal(full.amount, 0x90, "the first quality-0 stack is the one found, and a full one stays at 0x90");
+assert.deepEqual([overflow.object_key, overflow.amount, pantry.worldObjects.active.at(-1)], ["inv:meat", 1, overflow], "the portion goes on a new stack");
+pantry.worldObjects.active.splice(pantry.worldObjects.active.indexOf(full), 1);
+pantry.worldObjects.active.pop();
+assert.equal(giveInventoryObjectRuntime(pantry, { characterId: "c1", type: 0x081, objectKey: "inv:meat2", baseTiles }), plain, "readied food and a stack of quality 1 are passed over");
+assert.deepEqual([plain.amount, blessed.amount, ready.amount], [5, 0x0105, 3]);
+
+// A later move keeps a type, frame or amount persisted earlier.
+const movedJar = findActiveObjectByKey(hiveWorld, "jar")!;
+movedJar.x = 12;
+persistPatchedObject(hiveWorld, movedJar);
+const reloadedMovedJar = buildWorldObjectStateRuntime({
+  baseline: { objects: [{ object_key: "jar", source_index: 1, status: 0, type: 0x0b7, frame: 0, amount: 0, x: 10, y: 11, z: 0 }] },
+  buildObjectAnchorIndex: () => new Map(), nowMs: 0,
+  rawDeltas: JSON.parse(JSON.stringify(hiveWorld.worldObjects.deltas)),
+  terrainType: new Uint8Array(0), tileFlags: new Uint8Array(0)
+}).active.find((obj) => obj.object_key === "jar");
+assert.deepEqual([reloadedMovedJar?.x, reloadedMovedJar?.type, reloadedMovedJar?.tile_id], [12, 0x0b8, 710], "moving does not undo SetType");
+
+// A lever's AddObj puts a lasting barrier on the map; deleting it again leaves no trace.
+baseTiles[0x136] = 900;
+const gate = spawnMapObjectRuntime(hiveWorld, { type: 0x136, frame: 3, x: 20, y: 21, z: 0, objectKey: "mech:gate", baseTiles });
+assert.deepEqual(
+  [gate.status, gate.shape_type, gate.tile_id, gate.amount, gate.holder_kind],
+  [0, 0x136 | (3 << 10), 903, 0, "none"]
+);
+const reloadedGate = buildWorldObjectStateRuntime({
+  baseline: { objects: [] }, buildObjectAnchorIndex: () => new Map(), nowMs: 10 ** 12,
+  rawDeltas: JSON.parse(JSON.stringify(hiveWorld.worldObjects.deltas)),
+  terrainType: new Uint8Array(0), tileFlags: new Uint8Array(0)
+}).active.find((obj) => obj.object_key === "mech:gate");
+assert.deepEqual([reloadedGate?.x, reloadedGate?.y, reloadedGate?.frame, reloadedGate?.despawn_at_ms], [20, 21, 3, 0], "a spawned barrier never despawns");
+deleteWorldObjectRuntime(hiveWorld, gate);
+assert.equal(hiveWorld.worldObjects.deltas.spawned.some((row) => row.object_key === "mech:gate"), false);
 
 console.log("world_object_state_runtime_test: ok");

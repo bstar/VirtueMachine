@@ -28,6 +28,7 @@ import {
   nearestTalkTargetAtCellRuntime,
   resolveAttackTargetAtCellRuntime,
   resolveLegacyGetSelectionRuntime,
+  resolveLegacyUseSelectionRuntime,
   resolveLookTargetAtCellRuntime,
   resolvePickupTargetAtCellRuntime,
   resolveTalkTargetAtCellRuntime,
@@ -102,7 +103,15 @@ function testLookTargetResolution() {
     ty: 10,
     avatarEntityId: 1,
     deps
-  }), { ok: true, source: "object", tileId: 0x302, x: 12, y: 10, z: 0 });
+  }), {
+    object: { key: "item", renderable: true, baseTile: 0x300, frame: 2, type: 0x90 },
+    ok: true,
+    source: "object",
+    tileId: 0x302,
+    x: 12,
+    y: 10,
+    z: 0
+  });
   assert.deepEqual(resolveLookTargetAtCellRuntime({
     world: { map_x: 10, map_y: 10, map_z: 0 },
     objectLayer: null,
@@ -235,6 +244,23 @@ function testLegacyGetSelectionResolution() {
     deps
   });
   assert.equal(footprintObject.ok && footprintObject.object.object_key, "jug", "server footprint objects should be selectable at occupied cells");
+}
+
+function testLegacyUseSelectionResolution() {
+  const deps = {
+    isObjectRemoved: (_sim: unknown, _obj: TargetWorldObjectRuntime) => false,
+    isLikelyPickupObjectType: isLikelyPickupObjectTypeRuntime,
+    isTileIgnored: (tileId: number) => tileId === 0x777
+  };
+  const world = { map_x: 10, map_y: 10, map_z: 0 };
+  const use = (objects: TargetWorldObjectRuntime[]) => resolveLegacyUseSelectionRuntime({ world, objects, sim: {}, tx: 11, ty: 10, deps });
+  const fireplace = { object_key: "fireplace", renderable: true, legacy_order: 2, type: 0x0a4, frame: 3, tile_id: 0x300, status: 0, x: 11, y: 10, z: 0 };
+  assert.equal(use([fireplace])?.object_key, "fireplace", "Use selects fixtures that Get would reject");
+  assert.equal(use([
+    { object_key: "rug", renderable: true, legacy_order: 1, type: 0x090, frame: 0, tile_id: 0x777, status: 0, x: 11, y: 10, z: 0 },
+    fireplace
+  ])?.object_key, "fireplace", "tile-ignored objects fall through like C_27A1_0919");
+  assert.equal(use([{ ...fireplace, object_key: "far", x: 12 }]), null, "objects elsewhere are not selected");
 }
 
 function testLegacyGetTileFlagPredicates() {
@@ -390,7 +416,7 @@ function testLegacyLookTalkTextFormatting() {
     x: 12,
     y: 13,
     z: 0
-  }, ""), {
+  }, []), {
     diagClass: "warn",
     diagText: "Look: 12,13 is out of range.",
     ledgerLines: ["Thou dost see nothing."],
@@ -403,10 +429,10 @@ function testLegacyLookTalkTextFormatting() {
     x: 12,
     y: 13,
     z: 0
-  }, "Thou dost see a cup."), {
+  }, ["Thou dost see a cup", "", "The time is 1:05 P.M."]), {
     diagClass: "ok",
-    diagText: "Look: Thou dost see a cup. @ 12,13,0",
-    ledgerLines: ["Thou dost see a cup."],
+    diagText: "Look: Thou dost see a cup @ 12,13,0",
+    ledgerLines: ["Thou dost see a cup", "", "The time is 1:05 P.M."],
     ok: true
   });
   assert.equal(
@@ -538,6 +564,7 @@ testLookTargetResolution();
 testTalkTargetResolution();
 testPickupTargetResolution();
 testLegacyGetSelectionResolution();
+testLegacyUseSelectionResolution();
 testLegacyGetTileFlagPredicates();
 testObjectLayerTargetProjection();
 testLegacyGetFailureTextFormatting();

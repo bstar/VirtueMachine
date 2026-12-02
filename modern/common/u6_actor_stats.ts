@@ -1,0 +1,87 @@
+/**
+ * Actor attributes as the original keeps them in savegame\objlist (seg_0C9C
+ * load): STREN, DEXTE, INTEL, HitPoints, Level, ExpPoints, MAGIC and the
+ * NPCStatus bits, plus the CURSED and INVISIBLE bits of ObjStatus. Accessors follow seg_2337.
+ */
+export const U6_NPC_STATUS = {
+  PROTECTED: 0x01,
+  PARALYZED: 0x02,
+  ASLEEP: 0x04,
+  POISONED: 0x08,
+  DEAD: 0x10,
+  PLRCONTROL: 0x80
+} as const;
+
+export type U6ActorStatsRuntime = {
+  str: number;
+  dex: number;
+  int: number;
+  hp: number;
+  level: number;
+  exp: number;
+  magic: number;
+  /** NPCStatus byte: alignment and the U6_NPC_STATUS bits. */
+  npc_status: number;
+  /** ObjStatus CURSED (0x40). */
+  cursed: boolean;
+  /** ObjStatus INVISIBLE (0x02). */
+  invisible: boolean;
+};
+
+/** A new character before objlist values are known. */
+export const U6_DEFAULT_ACTOR_STATS: Readonly<U6ActorStatsRuntime> = Object.freeze({
+  str: 10, dex: 10, int: 10, hp: 30, level: 1, exp: 0, magic: 0, npc_status: U6_NPC_STATUS.PLRCONTROL, cursed: false, invisible: false
+});
+
+const byte = (value: unknown, fallback: number): number => {
+  const n = Number(value);
+  return Number.isInteger(n) ? n & 0xff : fallback;
+};
+
+export function normalizeU6ActorStatsRuntime(raw: unknown, fallback: Readonly<U6ActorStatsRuntime> = U6_DEFAULT_ACTOR_STATS): U6ActorStatsRuntime {
+  const src = raw && typeof raw === "object" ? raw as Partial<Record<keyof U6ActorStatsRuntime, unknown>> : {};
+  const exp = Number(src.exp);
+  return {
+    str: byte(src.str, fallback.str),
+    dex: byte(src.dex, fallback.dex),
+    int: byte(src.int, fallback.int),
+    hp: byte(src.hp, fallback.hp),
+    level: byte(src.level, fallback.level),
+    exp: Number.isInteger(exp) ? Math.max(0, Math.min(9999, exp)) : fallback.exp,
+    magic: byte(src.magic, fallback.magic),
+    npc_status: byte(src.npc_status, fallback.npc_status),
+    cursed: typeof src.cursed === "boolean" ? src.cursed : fallback.cursed,
+    invisible: typeof src.invisible === "boolean" ? src.invisible : fallback.invisible
+  };
+}
+
+/** Cursed actors lose 3 points of an attribute, down to 1 (C_2337_03E7 and its siblings). */
+function cursedAttribute(value: number, cursed: boolean): number {
+  return cursed ? Math.max(1, value - 3) : value;
+}
+
+/** GetStr (C_2337_03E7). */
+export function u6GetStrRuntime(stats: U6ActorStatsRuntime): number {
+  return cursedAttribute(stats.str, stats.cursed);
+}
+
+/**
+ * GetDex (C_2337_0411). The SpellFx[14] rule only touches actors not under
+ * player control, so it never applies to a player character.
+ */
+export function u6GetDexRuntime(stats: U6ActorStatsRuntime): number {
+  if (stats.npc_status & U6_NPC_STATUS.ASLEEP) return 1;
+  return cursedAttribute(stats.dex, stats.cursed);
+}
+
+/** GetInt (C_2337_0458). */
+export function u6GetIntRuntime(stats: U6ActorStatsRuntime): number {
+  return cursedAttribute(stats.int, stats.cursed);
+}
+
+/** MaxHP (C_2337_0529): 30 per level, at least 1 and at most 255. */
+export function u6MaxHpRuntime(level: number): number {
+  const hp = (Number(level) | 0) * 30;
+  if (hp === 0) return 1;
+  return Math.min(255, hp);
+}

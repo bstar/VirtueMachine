@@ -51,6 +51,7 @@ type ConversationTalkFlagsRuntime = {
 };
 
 export type ConversationVmContextRuntime = {
+  giveObject?: (pc: number, owner: number, type: number, quality: number, quantity: number) => void;
   objNum?: unknown;
   talkFlags?: ConversationTalkFlagsRuntime;
   varInt?: ConversationVmMutableSlotsRuntime;
@@ -488,6 +489,18 @@ export function decodeConversationResponseOpcodeAware(
       const bitOut = conversationVmEvalFactor(scriptBytes, pc, vmContext, end);
       pc = bitOut.nextPc;
       conversationVmWriteTalkFlag(vmContext, npcOut.value, bitOut.value, op === CONV_OP_SET);
+      continue;
+    }
+    // seg_1703 OP_GIVEOBJ: four factors, passed to GiveObj via QualQuan.
+    if (op === 0xb9) {
+      const values: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        const factor = conversationVmEvalFactor(scriptBytes, pc, vmContext, end);
+        if (factor.nextPc <= pc) throw new Error("Malformed GIVEOBJ factor");
+        values.push(Number(factor.value) | 0);
+        pc = factor.nextPc;
+      }
+      vmContext.giveObject?.(opPc, values[0] === CONV_OP_NPC ? Number(vmContext.objNum) : values[0], values[1], values[2], values[3]);
       continue;
     }
     if (op === CONV_OP_LET) {

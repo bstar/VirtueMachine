@@ -80,6 +80,8 @@ export async function performNetDropInventoryObjectRuntime(args: {
   applyDiag: (diag: WorldInteractionDiagRuntime) => void;
   legacyHudSelection: WorldRuntimeInventorySelection;
   netRequest: WorldRuntimeRequest;
+  /** "How many?" answered with part of the stack. */
+  quantity?: number;
   queueDropThrowEffect: (effect: WorldInteractionDropEffectRuntime) => void;
   sim: WorldInteractionSimRuntime;
   syncInventoryProjection: () => Promise<unknown>;
@@ -105,6 +107,7 @@ export async function performNetDropInventoryObjectRuntime(args: {
     dropX: tx,
     dropY: ty,
     dropZ: Number(world.map_z) | 0,
+    ...(args.quantity === undefined ? {} : { quantity: args.quantity }),
     targetKey: item.object_key
   }, args.netRequest);
   args.queueDropThrowEffect({

@@ -522,6 +522,7 @@ assert.deepEqual(runtimeAssetFallbackPatchRuntime(), {
   entityLayer: null,
   legacyPaperPixmap: null,
   lookStringEntries: null,
+  bookDat: null,
   mapCtx: null,
   objectLayer: null,
   palette: null,

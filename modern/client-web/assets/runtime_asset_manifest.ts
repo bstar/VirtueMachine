@@ -24,7 +24,8 @@ export type RuntimeAssetName =
   | "u6mcga.ptr"
   | "look.lzd"
   | "converse.a"
-  | "converse.b";
+  | "converse.b"
+  | "book.dat";
 
 export type RuntimeAssetFetchEntry = {
   name: RuntimeAssetName;
@@ -64,7 +65,8 @@ export const RUNTIME_ASSET_NAMES: readonly RuntimeAssetName[] = Object.freeze([
   "u6mcga.ptr",
   "look.lzd",
   "converse.a",
-  "converse.b"
+  "converse.b",
+  "book.dat"
 ]);
 
 export const RUNTIME_ASSET_FETCH_MANIFEST: readonly RuntimeAssetFetchEntry[] = Object.freeze(RUNTIME_ASSET_NAMES.map((name) => ({

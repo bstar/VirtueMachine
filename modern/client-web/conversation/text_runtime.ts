@@ -11,6 +11,7 @@ export function conversationMacroSymbolToIndex(sym: unknown): number {
 }
 
 export type ConversationVmContext = {
+  giveObject?: (pc: number, owner: number, type: number, quality: number, quantity: number) => void;
   varStr: string[];
   varInt: number[];
   talkFlags: ConversationTalkFlagMap;

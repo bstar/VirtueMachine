@@ -14,6 +14,10 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 256
+    },
+    "create": {
+      "type": "boolean",
+      "description": "Register a new account. Without it, an unknown username is rejected like a wrong password."
     }
   },
   "additionalProperties": false

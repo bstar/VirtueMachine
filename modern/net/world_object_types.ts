@@ -52,6 +52,13 @@ export interface SpawnedWorldObjectDelta {
 }
 
 export interface MovedWorldObjectDelta {
+  /** Set once the object's Amount (quality and quantity) changes. */
+  amount?: number;
+  /** Set once SetType changes the object's type. */
+  type?: number;
+  frame?: number;
+  shape_type?: number;
+  tile_id?: number;
   x: number;
   y: number;
   z: number;
@@ -85,9 +92,13 @@ export interface WorldObjectState {
   };
   terrainType?: Uint8Array;
   tileFlags?: Uint8Array;
+  /** D_B3EF: IsTileBr (0x04) and IsTileIg (0x10). */
+  tileFlags2?: Uint8Array;
   typeWeights?: Uint8Array;
   active: WorldObject[];
   activeByAnchor?: Map<string, WorldObject[]>;
+  /** Bumped whenever the active objects change; clients refetch nearby objects when it moves. In memory only. */
+  revision?: number;
   deltas: WorldObjectDeltas;
 }
 

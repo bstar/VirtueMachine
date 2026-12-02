@@ -1,5 +1,6 @@
-import { coordUseOfStatus } from "../common/u6_object_constants.ts";
+import { OBJ_COORD_USE_EQUIP, OBJ_COORD_USE_INVEN, OBJ_COORD_USE_MASK, coordUseOfStatus, u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
 import { normalizeWorldObjectHolderKindRuntime } from "../common/world_object_contract.ts";
+import { activeObjectsAnchoredAt } from "./world_object_collision.ts";
 import {
   DEFAULT_DROPPED_CLONE_DESPAWN_MS,
   DEFAULT_PICKUP_RESPAWN_MS,
@@ -36,6 +37,11 @@ type WorldObjectRespawnDeltaMapSourceRuntime = {
 };
 
 type MovedWorldObjectDeltaSourceRuntime = {
+  amount?: unknown;
+  type?: unknown;
+  frame?: unknown;
+  shape_type?: unknown;
+  tile_id?: unknown;
   holder_id?: unknown;
   holder_key?: unknown;
   holder_kind?: unknown;
@@ -148,7 +154,8 @@ export function parseBaseTileMapRuntime(bytes: Uint8Array | Buffer | null | unde
 export function parseObjBlkRecordsRuntime(
   bytes: Uint8Array | Buffer | null | undefined,
   areaId: number,
-  baseTileMap: Uint16Array | readonly number[]
+  baseTileMap: Uint16Array | readonly number[],
+  includeContained = false
 ): WorldObject[] {
   if (!bytes || bytes.length < 2) {
     return [];
@@ -238,11 +245,18 @@ export function parseObjBlkRecordsRuntime(
     }
   }
   for (const row of decoded) {
-    if ((Number(row.coord_use) | 0) !== 0) {
-      continue;
+    const use = Number(row.coord_use) | 0;
+    if (use !== 0 && !(includeContained && use === 0x08)) continue;
+    if (use === 0x08) {
+      row.holder_kind = "object";
+      row.holder_id = `a${areaId.toString(16).padStart(2, "0")}i${Number(row.assoc_index).toString(16).padStart(3, "0")}`;
+      row.holder_key = row.holder_id;
     }
+    // Assoc pointers are represented by stable keys in persisted/runtime records.
+    const { assoc_obj: _assocObject, ...record } = row;
     out.push({
-      ...row,
+      ...record,
+      ...(!includeContained ? { assoc_obj: row.assoc_obj } : {}),
       legacy_order: legacyOrderByIndex[Number(row.index) | 0] | 0,
       assoc_child_count: Number(childCounts[Number(row.index) | 0] || 0) >>> 0,
       assoc_child_0010_count: Number(child0010Counts[Number(row.index) | 0] || 0) >>> 0
@@ -365,6 +379,11 @@ export function normalizeWorldObjectDeltas(raw: unknown): WorldObjectDeltas {
         continue;
       }
       out.moved[String(key)] = {
+        ...(entry.amount != null && Number.isFinite(Number(entry.amount)) ? { amount: Number(entry.amount) & 0xffff } : {}),
+        ...(entry.type != null && Number.isFinite(Number(entry.type)) ? { type: Number(entry.type) & 0x3ff } : {}),
+        ...(entry.frame != null && Number.isFinite(Number(entry.frame)) ? { frame: Number(entry.frame) & 0x3f } : {}),
+        ...(entry.shape_type != null && Number.isFinite(Number(entry.shape_type)) ? { shape_type: Number(entry.shape_type) & 0xffff } : {}),
+        ...(entry.tile_id != null && Number.isFinite(Number(entry.tile_id)) ? { tile_id: Number(entry.tile_id) & 0xffff } : {}),
         x: Number(entry.x) | 0,
         y: Number(entry.y) | 0,
         z: Number(entry.z) | 0,
@@ -421,6 +440,7 @@ export function buildWorldObjectStateRuntime(args: {
   rawDeltas: unknown;
   terrainType: Uint8Array;
   tileFlags: Uint8Array;
+  tileFlags2?: Uint8Array;
   typeWeights?: Uint8Array;
 }): WorldObjectState {
   const baselineObjects = Array.isArray(args.baseline.objects) ? args.baseline.objects : [];
@@ -448,13 +468,19 @@ export function buildWorldObjectStateRuntime(args: {
     if (moved) {
       active.push({
         ...b,
+        amount: moved.amount ?? b.amount,
+        type: moved.type ?? b.type,
+        frame: moved.frame ?? b.frame,
+        shape_type: moved.shape_type ?? b.shape_type,
+        tile_id: moved.tile_id ?? (moved.frame != null ? ((Number(b.tile_id) - Number(b.frame) + moved.frame) & 0xffff) : b.tile_id),
         x: moved.x | 0,
         y: moved.y | 0,
         z: moved.z | 0,
         status: Number.isFinite(Number(moved.status)) ? (Number(moved.status) & 0xff) : (Number(b.status) & 0xff),
+        // A moved holder replaces the baseline one, even when it is now "none".
         holder_kind: normalizeWorldObjectHolderKindRuntime(moved.holder_kind || b.holder_kind),
-        holder_id: String(moved.holder_id || b.holder_id || ""),
-        holder_key: String(moved.holder_key || b.holder_key || ""),
+        holder_id: String((moved.holder_kind ? moved.holder_id : b.holder_id) || ""),
+        holder_key: String((moved.holder_kind ? moved.holder_key : b.holder_key) || ""),
         source_kind: "baseline_moved"
       });
     } else {
@@ -472,6 +498,7 @@ export function buildWorldObjectStateRuntime(args: {
   return {
     baseline: args.baseline,
     tileFlags: args.tileFlags,
+    tileFlags2: args.tileFlags2,
     terrainType: args.terrainType,
     typeWeights: args.typeWeights,
     deltas,
@@ -656,5 +683,295 @@ export function persistPatchedObject(state: WorldObjectStateContainer, obj: Worl
     }
     return;
   }
-  state.worldObjects.deltas.moved[String(obj.object_key)] = movedWorldObjectDeltaFromObject(obj);
+  // Keep a frame, amount or type persisted earlier (SetFrame, SetQuan, SetType): a move does not undo them.
+  const key = String(obj.object_key);
+  state.worldObjects.deltas.moved[key] = { ...state.worldObjects.deltas.moved[key], ...movedWorldObjectDeltaFromObject(obj) };
+}
+
+export function persistObjectFrameRuntime(state: WorldObjectStateContainer, obj: WorldObject, frame: number): void {
+  const baseTile = (Number(obj.tile_id) - Number(obj.frame)) & 0xffff;
+  obj.frame = frame;
+  obj.shape_type = (Number(obj.type) & 0x3ff) | (frame << 10);
+  obj.tile_id = (baseTile + frame) & 0xffff;
+  persistPatchedObject(state, obj);
+  const frameState = { frame: obj.frame, shape_type: obj.shape_type, tile_id: obj.tile_id };
+  const spawned = state.worldObjects.deltas.spawned.find(row => row.object_key === obj.object_key);
+  if (spawned) Object.assign(spawned, frameState);
+  else if (obj.object_key) Object.assign(state.worldObjects.deltas.moved[obj.object_key], frameState);
+}
+
+/** SetType: the object becomes another type with the same frame, and keeps it across restarts. */
+export function persistObjectTypeRuntime(state: WorldObjectStateContainer, obj: WorldObject, type: number, baseTiles: ArrayLike<number>): void {
+  const frame = Number(obj.frame) & 0x3f;
+  obj.type = type & 0x3ff;
+  obj.shape_type = obj.type | (frame << 10);
+  obj.tile_id = ((Number(baseTiles[obj.type]) || 0) + frame) & 0xffff;
+  persistPatchedObject(state, obj);
+  const typeState = { type: obj.type, shape_type: obj.shape_type, tile_id: obj.tile_id };
+  const spawned = state.worldObjects.deltas.spawned.find(row => row.object_key === obj.object_key);
+  if (spawned) Object.assign(spawned, typeState);
+  else if (obj.object_key) Object.assign(state.worldObjects.deltas.moved[obj.object_key], typeState);
+}
+
+/** GiveObj adds to a counted stack only up to this quantity (C_1184_2241). */
+const GIVE_STACK_MAX = 0x90;
+
+/**
+ * GiveObj (C_1184_2241) of one object, quality 0, to a character. A counted
+ * type (QuanType 2) adds one to the first quality-0 stack carried, not
+ * readied, below 0x90; gold-like QuanType 4 adds to the first one held.
+ * Otherwise, or when there is no such stack, a new object of quantity 1 goes
+ * at the end of the inventory. `objectKey` names that new object.
+ */
+export function giveInventoryObjectRuntime(state: WorldObjectStateContainer, args: {
+  characterId: string; type: number; objectKey: string; baseTiles: ArrayLike<number>;
+}): WorldObject {
+  const type = args.type & 0x3ff;
+  const quanType = u6QuanTypeRuntime(type);
+  if (quanType === 2 || quanType === 4) {
+    // FindInvType(owner, type, quality): objects the character holds directly, not in containers.
+    const stack = state.worldObjects.active.find((obj) => obj.holder_kind === "npc"
+      && String(obj.holder_key || obj.holder_id || "") === args.characterId
+      && (Number(obj.type) & 0x3ff) === type
+      && (quanType === 4 || (coordUseOfStatus(obj.status) === OBJ_COORD_USE_INVEN && ((Number(obj.amount) >> 8) & 0xff) === 0)));
+    const amount = Number(stack?.amount) & 0xffff;
+    if (stack && quanType === 4) {
+      persistObjectAmountRuntime(state, stack, amount + 1);
+      return stack;
+    }
+    // SetQuan(si, 0x90) of a full stack changes nothing when the stack is already at 0x90.
+    if (stack && (amount & 0xff) < GIVE_STACK_MAX) {
+      persistObjectAmountRuntime(state, stack, (amount & 0xff00) | ((amount & 0xff) + 1));
+      return stack;
+    }
+  }
+  return addInventoryObjectRuntime(state, { ...args, coordUse: OBJ_COORD_USE_INVEN, amount: 1 });
+}
+
+/** AddInvObj(type, coordUse, amount, owner): a new object, frame 0, held by the character. */
+export function addInventoryObjectRuntime(state: WorldObjectStateContainer, args: {
+  characterId: string; type: number; objectKey: string; baseTiles: ArrayLike<number>;
+  coordUse: typeof OBJ_COORD_USE_INVEN | typeof OBJ_COORD_USE_EQUIP; amount: number;
+}): WorldObject {
+  const type = args.type & 0x3ff;
+  const object: WorldObject = {
+    object_key: args.objectKey,
+    source_object_key: args.objectKey,
+    source_kind: "spawned", source_area: 0, source_index: 0,
+    status: args.coordUse | 0x01, type, shape_type: type, frame: 0, coord_use: args.coordUse,
+    tile_id: (Number(args.baseTiles[type]) || 0) & 0xffff,
+    amount: args.amount & 0xffff,
+    x: 0, y: 0, z: 0, holder_kind: "npc", holder_id: args.characterId, holder_key: "",
+    despawn_at_ms: 0, dropped_at_ms: 0
+  };
+  state.worldObjects.active.push(object);
+  state.worldObjects.deltas.spawned.push(spawnedWorldObjectDeltaFromObjectRuntime(object));
+  return object;
+}
+
+/** SetCoordUse: the held object is readied or goes back to the bag, and stays so across restarts. */
+export function persistObjectCoordUseRuntime(state: WorldObjectStateContainer, obj: WorldObject, coordUse: number): void {
+  obj.status = ((Number(obj.status) & ~OBJ_COORD_USE_MASK) | (coordUse & OBJ_COORD_USE_MASK)) & 0xff;
+  obj.coord_use = coordUse & OBJ_COORD_USE_MASK;
+  persistPatchedObject(state, obj);
+}
+
+/** AddObj(status 0, x/y/z, type, frame, amount 0) with ClrLocal: a lasting new object on the map. */
+export function spawnMapObjectRuntime(state: WorldObjectStateContainer, args: {
+  type: number; frame: number; x: number; y: number; z: number; objectKey: string; baseTiles: ArrayLike<number>; amount?: number;
+}): WorldObject {
+  const type = args.type & 0x3ff;
+  const frame = args.frame & 0x3f;
+  const object: WorldObject = {
+    object_key: args.objectKey,
+    source_object_key: args.objectKey,
+    source_kind: "spawned", source_area: 0, source_index: 0,
+    status: 0, type, shape_type: type | (frame << 10), frame, coord_use: 0,
+    tile_id: ((Number(args.baseTiles[type]) || 0) + frame) & 0xffff,
+    amount: (Number(args.amount) || 0) & 0xffff,
+    x: args.x & 0x3ff, y: args.y & 0x3ff, z: args.z & 0x0f, holder_kind: "none", holder_id: "", holder_key: "",
+    despawn_at_ms: 0, dropped_at_ms: 0
+  };
+  state.worldObjects.active.push(object);
+  state.worldObjects.active.sort(compareLegacyWorldObjectOrder);
+  state.worldObjects.deltas.spawned.push(spawnedWorldObjectDeltaFromObjectRuntime(object));
+  return object;
+}
+
+/** SetQuan/QualQuan: stores a new Amount and keeps it across restarts. */
+export function persistObjectAmountRuntime(state: WorldObjectStateContainer, obj: WorldObject, amount: number): void {
+  obj.amount = amount & 0xffff;
+  persistPatchedObject(state, obj);
+  const spawned = state.worldObjects.deltas.spawned.find(row => row.object_key === obj.object_key);
+  if (spawned) spawned.amount = obj.amount;
+  else if (obj.object_key) state.worldObjects.deltas.moved[obj.object_key].amount = obj.amount;
+}
+
+/**
+ * TakeObj of part of a stack with an AddObj of that part (Drop's "How
+ * many?"): the part is a new object, otherwise a copy of `obj`, and `obj`
+ * keeps the rest. The caller moves the part and persists it.
+ */
+export function splitStackRuntime(state: WorldObjectStateContainer, obj: WorldObject, args: {
+  droppedAmount: number; remainingAmount: number; objectKey: string;
+}): WorldObject {
+  const part: WorldObject = {
+    ...obj,
+    object_key: args.objectKey,
+    source_object_key: args.objectKey,
+    source_kind: "spawned", source_area: 0, source_index: 0,
+    amount: args.droppedAmount & 0xffff
+  };
+  state.worldObjects.active.push(part);
+  persistObjectAmountRuntime(state, obj, args.remainingAmount);
+  return part;
+}
+
+/**
+ * DeleteObj for an object without contents: a spawned object is dropped from
+ * the deltas, a baseline one is marked removed for good (no respawn).
+ */
+export function deleteWorldObjectRuntime(state: WorldObjectStateContainer, obj: WorldObject): void {
+  const key = String(obj.object_key || "");
+  const deltas = state.worldObjects.deltas;
+  if (String(obj.source_kind || "").startsWith("spawned")) {
+    deltas.spawned = deltas.spawned.filter((row) => String(row.object_key || "") !== key);
+  } else if (key) {
+    deltas.removed[key] = true;
+    delete deltas.moved[key];
+    delete deltas.respawns[key];
+  }
+  state.worldObjects.active = state.worldObjects.active.filter((row) => row !== obj);
+}
+
+/**
+ * Uses up one of a counted stack (QuanType 2): the quantity byte drops by one,
+ * and the last one is deleted, as C_27A1_2D8E does with a broken lock pick.
+ * Returns false when the object was deleted.
+ */
+export function consumeOneOfStackRuntime(state: WorldObjectStateContainer, obj: WorldObject): boolean {
+  const amount = Number(obj.amount) & 0xffff;
+  const quantity = amount & 0xff;
+  if (quantity === 1) {
+    deleteWorldObjectRuntime(state, obj);
+    return false;
+  }
+  // SetQuan(obj, GetQuan(obj) - 1) writes only the quantity byte.
+  persistObjectAmountRuntime(state, obj, (amount & 0xff00) | ((quantity - 1) & 0xff));
+  return true;
+}
+
+/**
+ * C_27A1_5F43's use of one: SubQuan for a counted type (QuanType) with more
+ * than one, DeleteObj otherwise. Returns false when the object was deleted.
+ */
+export function useUpOneRuntime(state: WorldObjectStateContainer, obj: WorldObject): boolean {
+  if (u6QuanTypeRuntime(obj.type) !== 0 && (Number(obj.amount) & 0xff) > 1) return consumeOneOfStackRuntime(state, obj);
+  deleteWorldObjectRuntime(state, obj);
+  return false;
+}
+
+/** OBJ_150 and OBJ_151 (traps) stay in a searched container. */
+const SEARCH_HIDDEN_OBJECT_TYPES: ReadonlySet<number> = new Set([0x150, 0x151]);
+
+/**
+ * FindInv/NextInv (seg_1184): the objects directly inside `container`. Contents
+ * follow their container in the original's Link chain, so baseline objects keep
+ * their file order; objects put in later follow them.
+ */
+export function containedObjectsInFindInvOrderRuntime(state: WorldObjectStateContainer, container: WorldObject): WorldObject[] {
+  const key = String(container.object_key || "");
+  if (!key) return [];
+  const contents = state.worldObjects.active.filter((obj) => (
+    obj.holder_kind === "object" && String(obj.holder_key || obj.holder_id || "") === key
+  ));
+  const spawned = (obj: WorldObject) => String(obj.source_kind || "").startsWith("spawned");
+  const baseline = contents.filter((obj) => !spawned(obj))
+    .sort((a, b) => (Number(a.source_index) | 0) - (Number(b.source_index) | 0));
+  return [...baseline, ...contents.filter(spawned)];
+}
+
+/** FindInvType(container, OBJ_151, SPELL_16) != -1: the container holds a trap. */
+export function containerHasTrapRuntime(state: WorldObjectStateContainer, container: WorldObject): boolean {
+  return containedObjectsInFindInvOrderRuntime(state, container)
+    .some((obj) => (Number(obj.type) & 0x3ff) === 0x151 && ((Number(obj.amount) >> 8) & 0xff) === 0x16);
+}
+
+/**
+ * The search in C_27A1_09A1: every object inside `container` except OBJ_150 and
+ * OBJ_151 moves onto the container's cell, in FindInv order, which is also the
+ * order the search line names them. Nested contents stay in their own holders.
+ */
+export function spillContainerContentsRuntime(state: WorldObjectStateContainer, container: WorldObject): WorldObject[] {
+  const spilled = containedObjectsInFindInvOrderRuntime(state, container)
+    .filter((obj) => !SEARCH_HIDDEN_OBJECT_TYPES.has(Number(obj.type) & 0x3ff));
+  for (const obj of spilled) {
+    obj.x = Number(container.x) | 0;
+    obj.y = Number(container.y) | 0;
+    obj.z = Number(container.z) | 0;
+    obj.status = Number(obj.status) & ~0x18 & 0xff;
+    obj.coord_use = 0;
+    obj.holder_kind = "none";
+    obj.holder_id = "";
+    obj.holder_key = "";
+    persistPatchedObject(state, obj);
+  }
+  return spilled;
+}
+
+/** Every object nested inside `container` at any depth: the Link-chain walk of Encumbrance (C_155D_0707). */
+export function containedObjectsDeepRuntime(state: WorldObjectStateContainer, container: WorldObject): WorldObject[] {
+  const out: WorldObject[] = [];
+  const seen = new Set<WorldObject>([container]);
+  const visit = (holder: WorldObject) => {
+    for (const obj of containedObjectsInFindInvOrderRuntime(state, holder)) {
+      if (seen.has(obj)) continue;
+      seen.add(obj);
+      out.push(obj);
+      visit(obj);
+    }
+  };
+  visit(container);
+  return out;
+}
+
+const U6_OBJ_SPELLBOOK = 0x039;
+const U6_OBJ_SECRET_DOOR = 0x14e;
+/** C_27A1_08D3: chests, crates and barrels are only searched when open (frame 0). */
+const U6_CLOSABLE_CONTAINER_TYPES: ReadonlySet<number> = new Set([0x062, 0x0c0, 0x0ba]);
+
+export type WorldLookSearchRuntime =
+  | { secretDoor: true; found: [] }
+  | { secretDoor: false; found: WorldObject[] };
+
+/**
+ * C_27A1_09A1 as Look runs it on a map object, after its reach check: a hidden
+ * secret door is revealed (frame bit 0 set); otherwise the object, or the first
+ * non-ignorable object under an ignorable one (C_27A1_0919), spills its contents
+ * unless it is a closed chest, crate or barrel. Returns null when the original
+ * prints nothing at all (terrain-damage tiles and spellbooks).
+ */
+export function lookSearchWorldObjectRuntime(state: WorldObjectStateContainer, target: WorldObject): WorldLookSearchRuntime | null {
+  const tileFlags = state.worldObjects.tileFlags;
+  const terrainType = state.worldObjects.terrainType;
+  const tileOf = (obj: WorldObject) => Number(obj.tile_id) & 0x7ff;
+  const ignorable = (obj: WorldObject) => !!tileFlags && (tileFlags[tileOf(obj)] & 0x10) !== 0;
+  const type = Number(target.type) & 0x3ff;
+  if (terrainType && (terrainType[tileOf(target)] & 0x08) !== 0) return null;
+  if (type === U6_OBJ_SPELLBOOK) return null;
+  if (type === U6_OBJ_SECRET_DOOR) {
+    const frame = Number(target.frame) | 0;
+    if (frame & 1) return { secretDoor: false, found: [] };
+    persistObjectFrameRuntime(state, target, frame ^ 1);
+    return { secretDoor: true, found: [] };
+  }
+  const searched = ignorable(target)
+    ? activeObjectsAnchoredAt(state, target.x, target.y, target.z).find((obj) => obj !== target && !ignorable(obj)) ?? null
+    : target;
+  if (!searched) return { secretDoor: false, found: [] };
+  const searchedType = Number(searched.type) & 0x3ff;
+  const closed = (U6_CLOSABLE_CONTAINER_TYPES.has(searchedType) && (Number(searched.frame) | 0) !== 0)
+    || searchedType === U6_OBJ_SPELLBOOK;
+  if (closed) return { secretDoor: false, found: [] };
+  return { secretDoor: false, found: spillContainerContentsRuntime(state, searched) };
 }

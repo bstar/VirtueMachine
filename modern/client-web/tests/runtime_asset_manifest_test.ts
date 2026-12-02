@@ -36,7 +36,8 @@ assert.deepEqual(RUNTIME_ASSET_NAMES, [
   "u6mcga.ptr",
   "look.lzd",
   "converse.a",
-  "converse.b"
+  "converse.b",
+  "book.dat"
 ]);
 assert.deepEqual(RUNTIME_ASSET_FETCH_MANIFEST.map((entry) => entry.name), RUNTIME_ASSET_NAMES);
 assert.deepEqual(RUNTIME_ASSET_FETCH_MANIFEST.map((entry) => entry.path), RUNTIME_ASSET_NAMES.map((name) => `../assets/runtime/${name}`));

@@ -240,4 +240,40 @@ assert.equal(resumed, true);
 assert.equal(persisted, "http://net|avatar|Avatar|avatar@example.com");
 assert.deepEqual(statuses, ["connecting:Authenticating...", "online:avatar/Avatar (resumed)"]);
 
+let createBody: unknown = null;
+await performNetLoginFlow({
+  apiBaseInput: "http://net",
+  usernameInput: "Newcomer",
+  passwordInput: "quest",
+  createAccount: true
+}, {
+  setStatus: () => {},
+  setBackgroundSyncPaused: () => {},
+  setApiBase: () => {},
+  request: async (route, init) => {
+    if (route === "/api/auth/login") {
+      createBody = JSON.parse(String(init?.body || "{}"));
+      return { token: "token", user: { username: "newcomer" } };
+    }
+    throw new Error("no snapshot yet");
+  },
+  applyLogin: () => {},
+  ensureCharacter: async () => {},
+  snapshotRoute: () => "/snapshot",
+  decodeSnapshot: () => null,
+  applyLoadedSim: () => {},
+  pollWorldClock: async () => {},
+  pollPresence: async () => {},
+  setResumeFromSnapshot: () => {},
+  resetBackgroundFailures: () => {},
+  updateSessionStat: () => {},
+  getUsername: () => "newcomer",
+  getCharacterName: () => "Avatar",
+  getEmail: () => "",
+  syncEmailInput: () => {},
+  persistLoginSettings: () => {},
+  onProfileUpdated: () => {}
+});
+assert.deepEqual(createBody, { username: "newcomer", password: "quest", create: true }, "Create Account asks the server to register explicitly");
+
 console.log("net_auth_runtime_test: ok");

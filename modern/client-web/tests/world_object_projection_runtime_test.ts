@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  staleRuntimeLayerKeysRuntime,
   objectLayerProjectionActionsFromServerObjectsRuntime,
   objectLayerEntryFromServerObjectRuntime,
   targetObjectsFromServerObjectsRuntime
@@ -54,6 +55,7 @@ const layerBaseTiles = new Uint16Array(0x400);
 layerBaseTiles[0x0e8] = 0x350;
 
 assert.deepEqual(objectLayerEntryFromServerObjectRuntime({
+  amount: 0x10305,
   frame: 2,
   legacy_order: 123,
   object_key: "a1ai228",
@@ -65,6 +67,7 @@ assert.deepEqual(objectLayerEntryFromServerObjectRuntime({
   y: 409,
   z: 0
 }, layerBaseTiles), {
+  amount: 0x0305,
   assocIndex: 0,
   baseTile: 0x350,
   coordUse: 0,
@@ -116,6 +119,7 @@ assert.deepEqual(objectLayerProjectionActionsFromServerObjectsRuntime([{
   z: 0
 }], layerBaseTiles, (key) => key === "a1ai228"), [{
   entry: {
+    amount: 0,
     assocIndex: 0,
     baseTile: 0x350,
     coordUse: 0,
@@ -138,5 +142,18 @@ assert.deepEqual(objectLayerProjectionActionsFromServerObjectsRuntime([{
 }]);
 
 assert.deepEqual(objectLayerProjectionActionsFromServerObjectsRuntime(null, layerBaseTiles, () => false), []);
+
+// Runtime entries the server stopped reporting near the player are dropped.
+const layerEntries = [
+  { objectKey: "a12i10b", x: 10, y: 10, z: 0 },
+  { objectKey: "drop:gone", x: 11, y: 10, z: 0 },
+  { objectKey: "drop:kept", x: 12, y: 10, z: 0 },
+  { objectKey: "drop:far", x: 30, y: 10, z: 0 },
+  { objectKey: "drop:below", x: 11, y: 10, z: 1 }
+];
+const nearWindow = { x: 10, y: 10, z: 0, radius: 12 };
+assert.deepEqual(staleRuntimeLayerKeysRuntime(layerEntries, nearWindow, [{ object_key: "drop:kept" }], 2048), ["drop:gone"]);
+assert.deepEqual(staleRuntimeLayerKeysRuntime(layerEntries, nearWindow, [{ object_key: "drop:kept" }], 1), [], "a truncated answer removes nothing");
+assert.deepEqual(staleRuntimeLayerKeysRuntime(layerEntries, nearWindow, null, 2048), []);
 
 console.log("world_object_projection_runtime_test: ok");

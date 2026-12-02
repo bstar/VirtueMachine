@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://virtuemachine/contracts/world_ready_request.schema.json",
+  "title": "WorldReadyRequest",
+  "type": "object",
+  "required": [
+    "actor_id",
+    "target_key",
+    "ready"
+  ],
+  "properties": {
+    "actor_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "target_key": {
+      "description": "With ready true, an object in the caller's bag (coord use INVEN); with ready false, one the caller has readied (EQUIP).",
+      "type": "string",
+      "minLength": 1
+    },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9:_-]{8,180}$"
+    },
+    "ready": {
+      "description": "true for Ready (C_155D_144B), false for Unready (C_155D_1738).",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}
