@@ -537,6 +537,7 @@ import { u6DateLineRuntime } from "../common/u6_date_line.ts";
 import { U6_DIRECTION_NAMES, U6_DIRECTION_STEPS, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
 import { u6TelescopePathRuntime } from "../common/u6_telescope.ts";
 import { U6_BELL_SWING_STEPS, U6_OBJ_BELL, u6BellSwingFrameRuntime } from "../common/u6_bell.ts";
+import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
 import { U6_PEER_PICTURE_PIXELS, U6_PEER_AREA_TILES, u6PeerAreaRuntime, u6PeerPictureRuntime } from "../common/u6_peer.ts";
 import { unseenWorldEffectsRuntime } from "../common/world_effects.ts";
 import {
@@ -6141,6 +6142,25 @@ function showPeerPicture(at: { x: number; y: number; z: number }): Promise<void>
   });
 }
 
+/** The storm cloak's static, rolled again each animation step as the original redraws its view. */
+let stormCloakStatic: { tick: number; dots: Array<{ x: number; y: number }> } | null = null;
+
+function drawStormCloakStatic(): void {
+  if (!wearsStormCloakRuntime(state.sim?.inventoryObjects)) {
+    stormCloakStatic = null;
+    return;
+  }
+  const tick = animationTick();
+  if (!stormCloakStatic || stormCloakStatic.tick !== tick) {
+    const rand = (lo: number, hi: number) => lo + Math.floor(Math.random() * (hi - lo + 1));
+    stormCloakStatic = { tick, dots: stormCloakStaticRuntime(rand) };
+  }
+  const color = getRenderPalette()?.[STORM_CLOAK_STATIC_COLOR] ?? [0x55, 0x55, 0x55];
+  const scale = TILE_SIZE / 16;
+  ctx.fillStyle = `rgb(${color[0]}, ${color[1]}, ${color[2]})`;
+  for (const dot of stormCloakStatic.dots) ctx.fillRect(dot.x * scale, dot.y * scale, scale, scale);
+}
+
 /** The peer picture covers the view from its top left, four screen pixels to a picture pixel. */
 function drawPeerPicture(): void {
   if (!peerView) return;
@@ -8137,6 +8157,7 @@ function drawTileGrid(): void {
   renderLegacyHudStubOnBackdrop();
   renderCharacterStubPanel();
   statTile.textContent = `0x${centerTile.toString(16).padStart(2, "0")}`;
+  drawStormCloakStatic();
   drawMissiles();
   drawPeerPicture();
 }

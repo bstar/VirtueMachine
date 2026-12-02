@@ -388,3 +388,4 @@ Then continue R5/R3 closure and M5:
 9. Continue M5 backend/game-state authority slices.
 
 After these interaction closures, execute UI parity harness slices U0-U5 before major gameplay-system rollout.
+- Storm cloak static (2026-12-02): while the player's character wears a storm cloak, the view shows the original's static, 100 grey points scattered anew at each redraw (`SpellFx[13]`, `client-web/ui/storm_cloak_static_runtime.ts`).
