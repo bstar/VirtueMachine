@@ -6,8 +6,9 @@
  * Pure: it mutates nothing it is given, and draws `rand` in the original order.
  *
  * Left out: charm (player characters are never charmed on the server),
- * terrain damage (C_0A33_0FEB), the light radius (bp_0c), the storm cloak's
- * SpellFx[13], and the eruption and other world-wide rolls.
+ * the light radius (bp_0c), the storm cloak's
+ * SpellFx[13], and the eruption and other world-wide rolls. Terrain damage
+ * (C_0A33_0FEB) follows it in `terrain_damage_runtime.ts`.
  */
 import {
   U6_NPC_STATUS, u6GetIntRuntime, u6GetStrRuntime, u6MaxHpRuntime, type U6ActorStatsRuntime

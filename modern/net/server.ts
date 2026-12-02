@@ -74,6 +74,9 @@ const { isU6DigToolTypeRuntime, u6DigUseRuntime, U6_OBJ_DUG_HOLE }: typeof impor
 const { u6DropHowManyCountRuntime, u6SplitStackAmountsRuntime }: typeof import("../common/u6_drop_quantity.ts") = require("../common/u6_drop_quantity.ts");
 const { u6QuanTypeRuntime }: typeof import("../common/u6_object_constants.ts") = require("../common/u6_object_constants.ts");
 const {
+  U6_OBJ_SWAMP_BOOTS, u6TerrainDamageRuntime, u6TerrainDamageTileRuntime
+}: typeof import("./terrain_damage_runtime.ts") = require("./terrain_damage_runtime.ts");
+const {
   u6CellHasSurfaceRuntime, u6DropLandingRuntime, u6DropsIntoContainerRuntime
 }: typeof import("./drop_landing_runtime.ts") = require("./drop_landing_runtime.ts");
 const {
@@ -1311,6 +1314,17 @@ function runStatusMinute(): void {
       readied: readied.map((obj) => ({ key: String(obj.object_key), type: Number(obj.type), frame: Number(obj.frame), amount: Number(obj.amount) })),
       minutes: 1, rand: clockOsiRand
     });
+    // C_0A33_0FEB after the pass, unless a step struck since the last minute (IsSkipSomeTest).
+    const id = String(c.character_id);
+    if (!terrainStruckSinceMinute.has(id)) {
+      const terrain = strikeTerrain(c, outcome.stats, clockOsiRand);
+      if (terrain) {
+        outcome.stats = terrain.stats;
+        outcome.lines.push(...terrain.lines);
+        outcome.changed = true;
+      }
+    }
+    terrainStruckSinceMinute.delete(id);
     if (!outcome.changed) continue;
     progress.stats = outcome.stats;
     for (const { key, amount } of outcome.amounts) {
@@ -1325,6 +1339,31 @@ function runStatusMinute(): void {
     for (const line of outcome.lines) pushAvatarConsoleLineRuntime(progress, line);
   }
   if (objectsChanged) refreshWorldObjectIndexes(state);
+}
+
+/** Characters that harmful ground struck as they stepped, since the last game minute (IsSkipSomeTest). */
+const terrainStruckSinceMinute = new Set<string>();
+
+/**
+ * C_0A33_0FEB: the harmful ground under the character, if any, strikes it
+ * (`terrain_damage_runtime.ts`). Returns the outcome when something changed.
+ */
+function strikeTerrain(c: ServerCharacterRuntime, stats: U6ActorStatsRuntime, rand: (lo: number, hi: number) => number) {
+  const at = (c.progress as AvatarProgressRuntime).position;
+  const objectTiles = activeObjectsAnchoredAt(state, at.x, at.y, at.z)
+    .filter((obj: WorldObject) => coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ)
+    .sort(compareLegacyWorldObjectOrder)
+    .reverse()
+    .map((obj: WorldObject) => Number(obj.tile_id) & 0x7ff);
+  const tile = u6TerrainDamageTileRuntime(state.mapRuntime?.tileAt(at.x, at.y, at.z) ?? 0, objectTiles, state.worldObjects.terrainType);
+  if (tile === null) return null;
+  const id = String(c.character_id);
+  terrainStruckSinceMinute.add(id);
+  const outcome = u6TerrainDamageRuntime({
+    tile, name: String(c.name || ""), stats, rand,
+    swampBoots: readiedObjectsOf(id).some((obj) => (Number(obj.type) & 0x3ff) === U6_OBJ_SWAMP_BOOTS)
+  });
+  return outcome.changed || outcome.lines.length > 0 ? outcome : null;
 }
 
 /**
@@ -1964,10 +2003,20 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const character = requireCharacter(user, result.body.actor_id, res);
     if (!character) return;
     const progress = character.progress as AvatarProgressRuntime;
+    const before = { ...progress.position };
     try {
       applyAvatarMoveRuntime(progress, { seq: Number(result.body.seq), dx: Number(result.body.dx), dy: Number(result.body.dy) },
         (x, y, z) => x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5 && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }));
     } catch { sendError(res, 409, "invalid_move_command", "Movement sequence or direction is invalid"); return; }
+    // MoveObj ends in C_0A33_0FEB: stepping onto harmful ground strikes at once.
+    const moved = progress.position.x !== before.x || progress.position.y !== before.y || progress.position.z !== before.z;
+    if (moved) {
+      const terrain = strikeTerrain(character, progress.stats, osiRand);
+      if (terrain) {
+        progress.stats = terrain.stats;
+        for (const line of terrain.lines) pushAvatarConsoleLineRuntime(progress, line);
+      }
+    }
     updateAuthoritativeClock(state);
     persistState(state);
     sendJson(res, 200, { progress, checkpoint: stateCheckpoint }); return;

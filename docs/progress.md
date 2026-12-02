@@ -21,6 +21,7 @@
 - Torches and Drop quantities (2026-12-02): Use a torch to light it into a free hand (one split off a stack) or put it out for good (`C_27A1_2FD1`). Drop asks "How many? " for a stack (`C_27A1_13BE`) and the server splits it; dropping a readied lit torch burns it out. The world clock's rolls (the wind) now have their own seeded stream, which fixed a timing-dependent contract test.
 - Time passing (2026-12-02): every game minute, characters in the world run the original status pass (`C_0A33_1355`). Lit torches burn down and out, magic rings and the storm cloak may vanish, a regeneration ring heals, invisibility, protection, the curse, paralysis and sleep wear off, and poison takes hit points. The lines it prints reach the player through the clock's `console` log.
 - Throwing and containers (2026-12-02): a breakable object dropped more than a step away breaks ("It broke!"), and one dropped on an open container goes inside it (`C_27A1_14DA`).
+- Harmful ground (2026-12-02): webs, swamps, poison, fire and sleep fields and lava strike characters who step on them and each minute they stay (`C_0A33_0FEB`).
 - Worn magic (2026-12-02): readying the invisibility ring makes its wearer invisible, and taking it off, dropping it or putting it away ends that (`C_155D_144B`, `C_155D_16E7`).
 
 Current contract and remaining gameplay sequence: [multiplayer authority](architecture/new/multiplayer-authority.md).
