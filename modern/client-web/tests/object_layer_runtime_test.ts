@@ -107,7 +107,7 @@ assert.deepEqual(filtered.objectsAt(5, 6, 0).map((obj) => obj.index), []);
 assert.equal(filtered.objectsAt(5, 5, 0)[0].frame, 0);
 
 const fetched = new U6ObjectLayerRuntime(baseTiles);
-await fetched.loadOutdoor(async (name) => {
+await fetched.loadBaseline(async (name) => {
   if (name === "objblkaa") {
     return {
       ok: true,

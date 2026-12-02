@@ -116,6 +116,20 @@ else
   echo "Missing optional world object assets: objblk?? (checked: $SRC_DIR and $SRC_DIR/savegame)"
 fi
 
+# Dungeon objects (levels 1-5): a new game's come from lzdngblk, as objblkai..objblkei.
+if [[ -f "$SRC_DIR/lzdngblk" ]]; then
+  tmp_dng_source="$(mktemp -d "${TMPDIR:-/tmp}/u6m_lzdngblk_XXXXXX")"
+  bun "$ROOT_DIR/modern/tools/extract_lzdngblk.ts" "$SRC_DIR/lzdngblk" "$tmp_dng_source"
+  for name in objblkai objblkbi objblkci objblkdi objblkei; do
+    cp -f "$tmp_dng_source/$name" "$DEST_DIR/savegame/$name"
+    cp -f "$tmp_dng_source/$name" "$PRISTINE_DIR/$name"
+    savegame_copied=$((savegame_copied + 1))
+  done
+  rm -rf "$tmp_dng_source"
+else
+  echo "Missing optional world object asset: lzdngblk (dungeon objects)"
+fi
+
 echo "Copied $copied assets into $DEST_DIR"
 echo "Copied $savegame_copied savegame assets into $DEST_DIR/savegame"
 echo "Copied pristine object baseline into $PRISTINE_DIR"

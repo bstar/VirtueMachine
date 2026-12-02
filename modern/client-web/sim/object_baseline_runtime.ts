@@ -65,7 +65,7 @@ export async function loadObjectBaselineFromPathRuntime(
     args.baseTiles,
     args.isObjectRemoved || ((_obj: U6ObjectEntryRuntime) => false)
   );
-  await objectLayer.loadOutdoor((name) => fetchImpl(`${objectPath}/${name}`, { cache: "no-store" }));
+  await objectLayer.loadBaseline((name) => fetchImpl(`${objectPath}/${name}`, { cache: "no-store" }));
   const objListRes = await fetchImpl(`${objectPath}/objlist`, { cache: "no-store" });
   if (objectLayer.filesLoaded < 64 || !objListRes.ok) {
     throw new Error(`missing object baseline at ${objectPath}`);

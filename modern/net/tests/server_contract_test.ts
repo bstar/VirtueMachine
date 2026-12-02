@@ -1010,6 +1010,10 @@ async function main() {
     const climbed = await rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, { actor_id: aliasCharacterId, target_key: "a0fi001", request_id: "ladder-down" }));
     assert.equal(climbed.status, 200, JSON.stringify(climbed.body));
     assert.deepEqual(climbed.body?.position, { x: 234, y: 50, z: 1 }, JSON.stringify(climbed.body));
+    // Up the dungeon's ladder there (frame 1, quality 8: the block 16 tiles south) comes back out beside the first.
+    const climbedUp = await rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, { actor_id: aliasCharacterId, target_key: "a40i12b", request_id: "ladder-up" }));
+    assert.equal(climbedUp.status, 200, JSON.stringify(climbedUp.body));
+    assert.deepEqual(climbedUp.body?.position, { x: 930, y: 210, z: 0 }, JSON.stringify(climbedUp.body));
     // A cave entrance (C_1E0F_184D): stepping onto it goes down too.
     await placeDoorTestActor(366, 265);
     const intoCave = await rawJsonFetch(baseUrl, "/api/world/avatar/move", jsonPost(authHeaders, { actor_id: aliasCharacterId, seq: 1, dx: -1, dy: 0 }));

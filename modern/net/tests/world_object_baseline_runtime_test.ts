@@ -22,7 +22,14 @@ const baseline = loadWorldObjectBaselineRuntime({
   runtimeDir: RUNTIME_DIR
 });
 assert.equal(baseline.loaded_at, "2026-06-14T00:00:00.000Z");
-assert.equal(baseline.files_loaded, 64);
+assert.ok([64, 69].includes(baseline.files_loaded), "the surface's 64 areas, and the five dungeon levels when synced");
+if (baseline.files_loaded === 69) {
+  for (let level = 1; level <= 5; level += 1) {
+    const area = (0x40 + level - 1).toString(16);
+    assert.ok(baseline.objects.some((obj) => String(obj.object_key).startsWith(`a${area}i`) && obj.z === level && (obj.coord_use ?? 0) === 0),
+      `dungeon level ${level} has objects on its map`);
+  }
+}
 assert.ok(baseline.baseline_count > 8000, "expected full pristine object baseline");
 assert.equal(baseline.objects.length, baseline.baseline_count);
 
@@ -34,7 +41,7 @@ const state = buildWorldObjectStateFromBaselineRuntime({
   runtimeDir: RUNTIME_DIR
 });
 assert.ok(state.baseline);
-assert.equal(state.baseline.files_loaded, 64);
+assert.equal(state.baseline.files_loaded, baseline.files_loaded);
 assert.equal(state.active.length, state.baseline.baseline_count);
 assert.ok(state.activeByAnchor instanceof Map);
 

@@ -104,9 +104,12 @@ Now supports canonical object baseline resolution:
 2. `lzobjblk` extraction
 3. `savegame/objblk??` fallback
 
-Extractor:
+The dungeon levels' blocks, `objblkai`..`objblkei`, are always expanded from a new game's `lzdngblk`.
+
+Extractors:
 
 - `modern/tools/extract_lzobjblk_savegame.ts`
+- `modern/tools/extract_lzdngblk.ts` (shares the LZW decoder in `modern/tools/u6_lzw.ts`)
 
 ## Practical Takeaway
 

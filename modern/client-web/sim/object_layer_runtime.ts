@@ -3,6 +3,7 @@ import {
   OBJ_COORD_USE_MASK
 } from "../../common/u6_object_constants.ts";
 import { compareLegacyObjectOrderStable } from "../legacy_object_order.ts";
+import { u6ObjblkFilesRuntime } from "../../common/u6_objblk_files.ts";
 
 const OBJ_STATUS_INVISIBLE_RUNTIME = 0x02;
 const ENTITY_TYPE_ACTOR_MIN_RUNTIME = 0x153;
@@ -138,7 +139,7 @@ export class U6ObjectLayerRuntime {
         frame,
         tileId,
         order: i,
-        sourceArea: areaId & 0x3f,
+        sourceArea: areaId & 0x7f,
         sourceIndex: i,
         renderable: isRenderableWorldObjectTypeRuntime(type)
       });
@@ -309,25 +310,21 @@ export class U6ObjectLayerRuntime {
     };
   }
 
-  async loadOutdoor(fetcher: U6ObjectLayerFetchRuntime): Promise<void> {
+  async loadBaseline(fetcher: U6ObjectLayerFetchRuntime): Promise<void> {
     this.byCoord.clear();
     this.entries = [];
     this.assocEntries = [];
     this.totalLoaded = 0;
     this.filesLoaded = 0;
 
-    for (let ay = 0; ay < 8; ay += 1) {
-      for (let ax = 0; ax < 8; ax += 1) {
-        const name = `objblk${String.fromCharCode(97 + ax)}${String.fromCharCode(97 + ay)}`;
-        const res = await fetcher(name);
-        if (!res || !res.ok) {
-          continue;
-        }
-        const buf = new Uint8Array(await res.arrayBuffer());
-        const areaId = ((ay & 0x7) << 3) | (ax & 0x7);
-        this.addEntries(this.parseObjBlk(buf, areaId));
-        this.filesLoaded += 1;
+    // The surface's 64 areas, then the five dungeon levels (C_1184_30A6).
+    for (const { name, areaId } of u6ObjblkFilesRuntime()) {
+      const res = await fetcher(name);
+      if (!res || !res.ok) {
+        continue;
       }
+      this.addEntries(this.parseObjBlk(new Uint8Array(await res.arrayBuffer()), areaId));
+      this.filesLoaded += 1;
     }
     this.entries.sort((a, b) => this.compareLegacyRenderOrder(a, b));
     for (const list of this.byCoord.values()) {

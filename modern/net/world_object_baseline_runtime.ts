@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { u6ObjblkFilesRuntime } from "../common/u6_objblk_files.ts";
 import { buildObjectAnchorIndex } from "./world_object_collision.ts";
 import {
   buildWorldObjectStateRuntime,
@@ -54,26 +55,16 @@ export function loadWorldObjectBaselineRuntime(args: {
   const baseTileMap = loadBaseTileMapForWorldObjectsRuntime(args.runtimeDir);
   const objects: WorldObject[] = [];
   let filesLoaded = 0;
-  for (let ay = 0; ay < 8; ay += 1) {
-    for (let ax = 0; ax < 8; ax += 1) {
-      const name = `objblk${String.fromCharCode(97 + ax)}${String.fromCharCode(97 + ay)}`;
-      const full = path.join(sourceDir, name);
-      let bytes: Buffer | null = null;
-      try {
-        bytes = fs.readFileSync(full);
-      } catch (_err) {
-        bytes = null;
-      }
-      if (!bytes) {
-        continue;
-      }
-      const areaId = ((ay << 3) | ax) >>> 0;
-      const parsed = parseObjBlkRecordsRuntime(bytes, areaId, baseTileMap, true);
-      for (const row of parsed) {
-        objects.push(row);
-      }
-      filesLoaded += 1;
+  // The surface's 64 areas, then the five dungeon levels; a missing file loads nothing.
+  for (const { name, areaId } of u6ObjblkFilesRuntime()) {
+    let bytes: Buffer | null = null;
+    try {
+      bytes = fs.readFileSync(path.join(sourceDir, name));
+    } catch (_err) {
+      continue;
     }
+    for (const row of parseObjBlkRecordsRuntime(bytes, areaId, baseTileMap, true)) objects.push(row);
+    filesLoaded += 1;
   }
   return {
     source_dir: sourceDir,

@@ -129,7 +129,7 @@ assert.deepEqual(objectLayerProjectionActionsFromServerObjectsRuntime([{
     objectKey: "inv:a1ai228:avatar:1",
     order: 0xde13,
     renderable: true,
-    sourceArea: 0x3f,
+    sourceArea: 0x7f,
     sourceIndex: 0xde13,
     status: 0,
     tileId: 0x352,

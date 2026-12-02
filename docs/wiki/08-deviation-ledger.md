@@ -73,7 +73,8 @@ Observed impact archetype:
 
 - Status: `faithful` (current policy)
 - Legacy expectation: canonical world object blocks, not arbitrary mutated save snapshots
-- Modern policy: root `objblk??` -> `lzobjblk` extraction -> `savegame` fallback
+- Modern policy: root `objblk??` -> `lzobjblk` extraction -> `savegame` fallback; dungeon levels from `lzdngblk`
+- The runtime `objlist` still comes from the source's `savegame/objlist`, not the new game's copy at the end of `lzdngblk`. The two differ
 - Notes: this closed major one-cell object parity failures in British’s study / bedroom paths
 
 ### Cross-Layer Object Ordering

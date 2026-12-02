@@ -111,7 +111,7 @@ export function objectLayerEntryFromServerObjectRuntime(
     objectKey,
     order: sourceIndex,
     renderable: true,
-    sourceArea: Number.isFinite(Number(src.source_area)) ? Number(src.source_area) & 0x3f : 0x3f,
+    sourceArea: Number.isFinite(Number(src.source_area)) ? Number(src.source_area) & 0x7f : 0x7f,
     sourceIndex,
     status,
     tileId,
