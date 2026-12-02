@@ -7,7 +7,8 @@ import {
   worldUseLedgerLinesRuntime,
   worldUseMessageTextRuntime,
   worldTrapLinesRuntime,
-  parseWorldTrapResultRuntime
+  parseWorldTrapResultRuntime,
+  parseWorldCannonShotRuntime
 } from "../world_use_contract.ts";
 
 // Ported handlers: doors, secret door, chest, barrel, crate and the seg_27a1 light sources.
@@ -75,8 +76,12 @@ assert.deepEqual(
   ["Use-chest", "", "Poison!", "", "Searching here, you find nothing."],
   "a trap stands in for opened! before the search"
 );
-assert.deepEqual(parseWorldTrapResultRuntime({ kind: "gas", hits: [{ character_id: "c", severity: "" }] }), { kind: "gas", hits: [{ severity: "" }] });
+assert.deepEqual(parseWorldTrapResultRuntime({ kind: "gas", hits: [{ character_id: "c", severity: "" }] }), { kind: "gas", hits: [{ severity: "" }], at: null });
+assert.deepEqual(parseWorldTrapResultRuntime({ kind: "bomb", hits: [], at: { x: 3, y: 4, z: 0 } })?.at, { x: 3, y: 4, z: 0 }, "where the bomb goes off");
 assert.equal(parseWorldTrapResultRuntime(null), null);
+assert.deepEqual(parseWorldCannonShotRuntime({ from: { x: 1, y: 2, z: 0 }, aim: { x: 7, y: 2, z: 0 }, to: { x: 7, y: 2, z: 0 }, exploded: true }),
+  { from: { x: 1, y: 2, z: 0 }, aim: { x: 7, y: 2, z: 0 }, to: { x: 7, y: 2, z: 0 }, exploded: true });
+assert.equal(parseWorldCannonShotRuntime({ from: { x: 1, y: 2, z: 0 }, to: { x: 7, y: 2, z: 0 } }), null, "no aim, no shot");
 assert.equal(parseWorldTrapResultRuntime({ kind: "lava", hits: [] }), null);
 assert.equal(parseWorldTrapResultRuntime({ kind: "toString", hits: [] }), null);
 assert.equal(parseWorldTrapResultRuntime({ kind: "acid" }), null);

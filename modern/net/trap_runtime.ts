@@ -1,13 +1,10 @@
 import { U6_NPC_STATUS, u6MaxHpRuntime, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import type { OsiRandRuntime } from "./server_rng_runtime.ts";
+import { U6_EXPLOSION_OFFSETS, U6_EXPLOSION_RANGE, U6_MISSILE_ATTR, u6MissileFlightRuntime } from "../common/u6_missiles.ts";
 
 /** C_27A1_28A3: OSI_rand(0, 3) picks the trap. */
 export const U6_TRAP_KINDS = ["acid", "poison", "bomb", "gas"] as const;
 export type U6TrapKindRuntime = typeof U6_TRAP_KINDS[number];
-
-/** Explosion (C_2FC1_10D2) fires 16 missiles at these offsets (D_2BDA, D_2BEA). */
-const EXPLOSION_DX = [2, 1, 0, 1, -1, -1, -2, -1, 0, -1, -2, -2, 2, 2, 1, 1] as const;
-const EXPLOSION_DY = [-1, 2, -2, -1, 2, -1, 0, 1, 2, -2, -1, 1, 1, 0, 1, -2] as const;
 
 /** An object on a cell, in FindLoc order: an actor, or something whose tile may stop missiles. */
 export type ExplosionCellEntryRuntime<A> = { actor: A | null; nos: boolean };
@@ -32,48 +29,28 @@ function collectCell<A>(entries: readonly ExplosionCellEntryRuntime<A>[], into: 
 }
 
 /**
- * The actors an explosion at (x, y) hits: Missiles' (C_2FC1_042D) Bresenham
- * paths, traced in 16ths of a tile, with every actor on a cell a path enters,
- * in actor order; then the actors on the centre cell. A path stops at a tile
- * that blocks missiles (windows next to the centre let it through) or at a
- * cell holding a blocking object, after collecting the actors before it.
+ * The actors an explosion at (x, y) hits: Missiles' (`u6MissileFlightRuntime`)
+ * 16 paths collect every actor on each cell they enter, in actor order; then
+ * the actors on the centre cell. A path stops at a tile that blocks missiles
+ * (windows next to the centre let it through) or at a cell holding a blocking
+ * object, after collecting the actors before it.
  */
 export function u6ExplosionHitsRuntime<A>(x: number, y: number, world: ExplosionWorldRuntime<A>): A[] {
   const lineHits = new Set<A>();
-  for (let dst = 0; dst < EXPLOSION_DX.length; dst++) {
-    let major = Math.abs(EXPLOSION_DX[dst] * 16);
-    let minor = Math.abs(EXPLOSION_DY[dst] * 16);
-    const sx = EXPLOSION_DX[dst] < 0 ? -1 : 1;
-    const sy = EXPLOSION_DY[dst] < 0 ? -1 : 1;
-    // dir 0 steps along the major axis only, dir 1 diagonally.
-    let step: [[number, number], [number, number]] = [[sx, 0], [sx, sy]];
-    if (major < minor) {
-      [major, minor] = [minor, major];
-      step = [[0, sy], [sx, sy]];
-    }
-    let error = minor * 2 - major;
-    const errorStep = [minor * 2, (minor - major) * 2];
-    let px = x * 16 + 8;
-    let py = y * 16 + 8;
-    let tx = x;
-    let ty = y;
-    for (let i = 0; i < major; i++) {
-      const dir = error >= 0 ? 1 : 0;
-      error += errorStep[dir];
-      px += step[dir][0];
-      py += step[dir][1];
-      if ((px >> 4) === tx && (py >> 4) === ty) continue;
-      tx = px >> 4;
-      ty = py >> 4;
-      // D_196C range is at most 2 here, inside Explosion's max range of 3.
-      const adjacent = Math.abs(tx - x) <= 1 && Math.abs(ty - y) <= 1;
-      if (!((adjacent && world.tileWin(tx, ty)) || !world.tileNos(tx, ty))) break;
+  u6MissileFlightRuntime({
+    from: { x, y },
+    to: U6_EXPLOSION_OFFSETS.map((o) => ({ x: x + o.dx, y: y + o.dy })),
+    maxRange: U6_EXPLOSION_RANGE,
+    tile: 0,
+    attr: U6_MISSILE_ATTR.TRAIL | U6_MISSILE_ATTR.EXPLOSION_SOUND,
+    enters: (tx, ty, adjacent) => {
+      if (!((adjacent && world.tileWin(tx, ty)) || !world.tileNos(tx, ty))) return false;
       const hits: A[] = [];
       const stopped = collectCell(world.cellEntries(tx, ty), hits);
       for (const actor of hits) lineHits.add(actor);
-      if (stopped) break;
+      return !stopped;
     }
-  }
+  });
   const ordered = [...lineHits].sort((a, b) => world.actorOrder(a) - world.actorOrder(b));
   collectCell(world.cellEntries(x, y), ordered);
   return ordered;

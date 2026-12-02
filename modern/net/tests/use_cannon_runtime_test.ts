@@ -1,29 +1,40 @@
 import assert from "node:assert/strict";
 import { u6CannonShotRuntime, u6LooseObjectHpRuntime, type CannonWorldRuntime } from "../use_cannon_runtime.ts";
 
-const open: CannonWorldRuntime = { actorOnTop: () => false, tileNos: () => false, tileWin: () => false, objectNos: () => false };
+type Cells = { actorOnTop?: (x: number, y: number) => boolean; tileNos?: (x: number) => boolean; tileWin?: (x: number) => boolean; objectNos?: (x: number, y: number) => boolean };
+function world(cells: Cells = {}): CannonWorldRuntime {
+  const no = () => false;
+  const { actorOnTop = no, tileNos = no, tileWin = no, objectNos = no } = cells;
+  return {
+    actorOnTop,
+    enters: (x, y, adjacent) => ((adjacent && tileWin(x)) || !tileNos(x)) && !objectNos(x, y)
+  };
+}
 
 // Nothing in the way: the ball aims six tiles off, is out of range after five, and explodes on the sixth.
-assert.deepEqual(u6CannonShotRuntime(1, 10, 10, open), { aim: { x: 16, y: 10 }, hit: { x: 16, y: 10 }, exploded: true });
+// The explosion's first missile, to (+2, -1), then carries D_EBFE: the blow lands there.
+assert.deepEqual(u6CannonShotRuntime(1, 10, 10, world()), { aim: { x: 16, y: 10 }, to: { x: 16, y: 10 }, exploded: true, hit: { x: 18, y: 9 } });
 // Frame 0 faces north, 2 south, 3 west.
-assert.deepEqual(u6CannonShotRuntime(0, 10, 10, open).hit, { x: 10, y: 4 });
-assert.deepEqual(u6CannonShotRuntime(2, 10, 10, open).hit, { x: 10, y: 16 });
-assert.deepEqual(u6CannonShotRuntime(3, 10, 10, open).hit, { x: 4, y: 10 });
+assert.deepEqual(u6CannonShotRuntime(0, 10, 10, world()).to, { x: 10, y: 4 });
+assert.deepEqual(u6CannonShotRuntime(2, 10, 10, world()).to, { x: 10, y: 16 });
+assert.deepEqual(u6CannonShotRuntime(3, 10, 10, world()).to, { x: 4, y: 10 });
 
 // An actor three tiles off: the ball reaches it and does not explode.
-const actor = { ...open, actorOnTop: (x: number) => x === 13 };
-assert.deepEqual(u6CannonShotRuntime(1, 10, 10, actor), { aim: { x: 13, y: 10 }, hit: { x: 13, y: 10 }, exploded: false });
+assert.deepEqual(u6CannonShotRuntime(1, 10, 10, world({ actorOnTop: (x) => x === 13 })),
+  { aim: { x: 13, y: 10 }, to: { x: 13, y: 10 }, exploded: false, hit: { x: 13, y: 10 } });
 
-// A wall two tiles off: the ball stops before it, and the explosion is on the wall.
-const wall = { ...open, actorOnTop: (x: number) => x === 14, tileNos: (x: number) => x === 12 };
-assert.deepEqual(u6CannonShotRuntime(1, 10, 10, wall), { aim: { x: 14, y: 10 }, hit: { x: 12, y: 10 }, exploded: true });
+// A wall two tiles off: the ball stops before it and explodes on the wall. The
+// explosion's first missile leaves the wall and flies clear, and the blow lands where it ends.
+const wall = world({ actorOnTop: (x) => x === 14, tileNos: (x) => x === 12 });
+assert.deepEqual(u6CannonShotRuntime(1, 10, 10, wall), { aim: { x: 14, y: 10 }, to: { x: 12, y: 10 }, exploded: true, hit: { x: 14, y: 9 } });
 // A wall right in front: D_EBFE starts at the cannon, so the explosion is on that wall.
-assert.deepEqual(u6CannonShotRuntime(1, 10, 10, { ...open, tileNos: (x) => x === 11 }).hit, { x: 11, y: 10 });
+assert.deepEqual(u6CannonShotRuntime(1, 10, 10, world({ tileNos: (x) => x === 11 })).to, { x: 11, y: 10 });
 // A window next to the cannon lets the ball through; one further away does not.
-const windows = { ...open, tileNos: (x: number) => x === 11 || x === 13, tileWin: (x: number) => x === 11 || x === 13 };
-assert.deepEqual(u6CannonShotRuntime(1, 10, 10, windows).hit, { x: 13, y: 10 });
+assert.deepEqual(u6CannonShotRuntime(1, 10, 10, world({ tileNos: (x) => x === 11 || x === 13, tileWin: (x) => x === 11 || x === 13 })).to, { x: 13, y: 10 });
 // A blocking object (a closed door) stops it like a wall.
-assert.deepEqual(u6CannonShotRuntime(1, 10, 10, { ...open, objectNos: (x) => x === 14 }).hit, { x: 14, y: 10 });
+assert.deepEqual(u6CannonShotRuntime(1, 10, 10, world({ objectNos: (x) => x === 14 })).to, { x: 14, y: 10 });
+// The explosion's first missile is stopped at once: the blow lands at the explosion's centre.
+assert.deepEqual(u6CannonShotRuntime(1, 10, 10, world({ objectNos: (x, y) => x === 14 || (x === 15 && y === 10) })).hit, { x: 14, y: 10 });
 
 // LooseHP on objects: the quantity byte is hit points.
 assert.deepEqual(u6LooseObjectHpRuntime({ type: 0x12a, frame: 4, amount: 0x0328, quanType: 0, damage: 10 }), { kind: "damaged", amount: 0x031e });

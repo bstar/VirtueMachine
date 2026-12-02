@@ -215,6 +215,63 @@ export function buildPcSpeakerAmbientSfxRuntime(sfxId: number, options: PcSpeake
   return buildPcSpeakerSfxRuntime(id);
 }
 
+/** OSI_sDelay(8, 1): the speed count shifted right by D_3066[8] = 2, a quarter of a delay unit. */
+const MISSILE_SOUND_STEP_SAMPLES = PC_SPEAKER_OUTPUT_RATE / 1255 / 4;
+/** MUS_0065's missile and explosion sounds run 40 steps. */
+const MISSILE_SOUND_STEPS = 40;
+
+/**
+ * A square wave whose frequency may change at each step without restarting its
+ * phase, the way OSI_sound reprograms the timer; 0 is OSI_nosound.
+ */
+function renderSpeakerSteps(freqs: readonly number[], samplesPerStep: number): Float32Array {
+  const out = new Float32Array(Math.max(1, Math.round(freqs.length * samplesPerStep)));
+  let phase = 0;
+  for (let step = 0; step < freqs.length; step++) {
+    const freq = freqs[step];
+    const end = Math.min(out.length, Math.round((step + 1) * samplesPerStep));
+    for (let i = Math.round(step * samplesPerStep); i < end; i++) {
+      if (freq <= 0) continue;
+      phase = (phase + freq / PC_SPEAKER_OUTPUT_RATE) % 1;
+      out[i] = phase < 0.5 ? SPKR_VOLUME : -SPKR_VOLUME;
+    }
+  }
+  return out;
+}
+
+/**
+ * MUS_0065's sound at one redraw of Missiles. Sound 5 (a missile, index the
+ * pixel step) keeps a falling pitch around 2000 - 16 * index a quarter of the
+ * time; sound 16 (an explosion) crackles below 1000 - 8 * index half the
+ * time. Each runs 40 quarter delay units; a pitch of 19 or less leaves the
+ * speaker as it was (sound 5) or silent (sound 16).
+ */
+export function buildPcSpeakerMissileSoundRuntime(sound: number, index: number, seedValue = 0x6d2b79f5): PcSpeakerSample | null {
+  const seed = { value: seedValue >>> 0 };
+  const freqs: number[] = [];
+  if (sound === 5) {
+    const di = 2000 - ((index | 0) << 4);
+    let freq = 0;
+    for (let i = 0; i < MISSILE_SOUND_STEPS; i++) {
+      if (osiRand(seed, 0, 3) === 0) {
+        const pitch = osiRand(seed, 0, 200) + di - 100;
+        if (pitch > 19) freq = pitch;
+      } else {
+        freq = 0;
+      }
+      freqs.push(freq);
+    }
+  } else if (sound === 16) {
+    const di = 1000 - ((index | 0) << 3);
+    for (let i = 0; i < MISSILE_SOUND_STEPS; i++) {
+      freqs.push(osiRand(seed, 0, 1) && di > 20 ? osiRand(seed, 19, osiRand(seed, 20, di)) : 0);
+    }
+  } else {
+    return null;
+  }
+  return sampleFromData(renderSpeakerSteps(freqs, MISSILE_SOUND_STEP_SAMPLES));
+}
+
 /**
  * One instrument note (MUS_0065 with an instrument's sound and a D_1CEE
  * frequency): OSI_playWavedNote(a8, a6, a4, a2, a0) is a stutter segment.

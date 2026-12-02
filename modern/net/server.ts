@@ -73,6 +73,12 @@ const {
 const {
   U6_CANNON_DAMAGE, U6_CANNON_FIRE_TEXT, U6_OBJ_CANNON, u6CannonShotRuntime, u6LooseObjectHpRuntime
 }: typeof import("./use_cannon_runtime.ts") = require("./use_cannon_runtime.ts");
+const {
+  U6_TILE_BOMB_EXPLOSION, U6_TILE_EXPLOSION, U6_TILE_GAS_EXPLOSION
+}: typeof import("../common/u6_missiles.ts") = require("../common/u6_missiles.ts");
+const {
+  WORLD_EFFECTS_KEPT, WORLD_EFFECT_SIGHT, worldEffectPlaceRuntime
+}: typeof import("../common/world_effects.ts") = require("../common/world_effects.ts");
 const { U6_OBJ_BALLOON, U6_OBJ_BALLOON_PLANS, u6BalloonPlansUseRuntime }: typeof import("./use_balloon_plans_runtime.ts") = require("./use_balloon_plans_runtime.ts");
 const { U6_OBJ_BELL, U6_OBJ_BELL_PULL }: typeof import("../common/u6_bell.ts") = require("../common/u6_bell.ts");
 const { u6InstrumentSoundRuntime }: typeof import("../common/u6_instrument.ts") = require("../common/u6_instrument.ts");
@@ -1274,6 +1280,28 @@ function usePowderKeg(target: WorldObject, character: ServerCharacterRuntime, on
  * yet); a broken mirror costs no karma (not ported), and a trap in a broken
  * container does not spring.
  */
+/**
+ * The latest explosions and cannon shots, for the clock to show players near
+ * them (`common/world_effects.ts`). Kept in memory only: a restart starts the
+ * numbers again, and clients notice.
+ */
+const worldEffects: import("../common/world_effects.ts").WorldEffectRuntime[] = [];
+let worldEffectSeq = 0;
+
+function noteWorldEffect(effect: import("../common/world_effects.ts").WorldEffectBodyRuntime, by: ServerCharacterRuntime | null): void {
+  worldEffects.push({ ...effect, seq: ++worldEffectSeq, by: by ? String(by.character_id) : null });
+  if (worldEffects.length > WORLD_EFFECTS_KEPT) worldEffects.shift();
+}
+
+/** The effects a character at `place` is near enough to see. */
+function worldEffectsSeenFrom(place: { x: number; y: number; z: number } | null | undefined) {
+  if (!place) return [];
+  return worldEffects.filter((effect) => {
+    const at = worldEffectPlaceRuntime(effect);
+    return at.z === place.z && Math.max(Math.abs(at.x - place.x), Math.abs(at.y - place.y)) <= WORLD_EFFECT_SIGHT;
+  });
+}
+
 function useCannon(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
   const refused = useOutOfRange(target, (character.progress as AvatarProgressRuntime).position, onMap);
   if (refused) return refused;
@@ -1286,15 +1314,15 @@ function useCannon(target: WorldObject, character: ServerCharacterRuntime, onMap
   const npcAt = (x: number, y: number) => (state.npcStates || []).some(at(x, y));
   const shot = u6CannonShotRuntime(Number(target.frame), place.x, place.y, {
     actorOnTop: (x, y) => !!characterAt(x, y) || npcAt(x, y),
-    tileNos: (x, y) => (flagsAt(x, y) & 0x20) !== 0,
-    tileWin: (x, y) => (flagsAt(x, y) & 0x08) !== 0,
-    objectNos: (x, y) => findLocObjects(x, y, z).some((obj) => ((tileFlags?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x20) !== 0)
+    enters: (x, y, adjacent) => ((adjacent && (flagsAt(x, y) & 0x08) !== 0) || (flagsAt(x, y) & 0x20) === 0)
+      && !findLocObjects(x, y, z).some((obj) => ((tileFlags?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x20) !== 0)
   });
   const result = {
     ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: U6_CANNON_FIRE_TEXT,
-    shot: { from: { x: place.x, y: place.y, z }, to: { ...shot.hit, z }, exploded: shot.exploded },
+    shot: { from: { x: place.x, y: place.y, z }, aim: { ...shot.aim, z }, to: { ...shot.to, z }, exploded: shot.exploded },
     broken: null as { tile_id: number } | null, object_revision: (stateCheckpoint?.seq || 0) + 1
   };
+  noteWorldEffect({ kind: "shot", shot: result.shot }, character);
   const victim = characterAt(shot.hit.x, shot.hit.y);
   if (victim) {
     u6LooseHpRuntime((victim.progress as AvatarProgressRuntime).stats, osiRand(U6_CANNON_DAMAGE.min, U6_CANNON_DAMAGE.max));
@@ -1393,6 +1421,7 @@ function detonatePowderKeg(keg: WorldObject): void {
   deleteWorldObjectRuntime(state, keg);
   refreshWorldObjectIndexes(state);
   if (!place) return;
+  noteWorldEffect({ kind: "explosion", at: { x: place.x, y: place.y, z: place.z }, tile: U6_TILE_EXPLOSION }, null);
   for (const victim of explosionVictims(place, state.characters.filter(characterIsPresent))) {
     u6LooseHpRuntime(victim.stats, clockOsiRand(U6_POWDER_KEG_DAMAGE.min, U6_POWDER_KEG_DAMAGE.max));
   }
@@ -2103,11 +2132,15 @@ function springWorldTrap(target: WorldObject, character: ServerCharacterRuntime,
     victim,
     explosion: () => explosionHits(centre, victims)
   });
+  if (sprung.kind === "bomb" || sprung.kind === "gas") {
+    noteWorldEffect({ kind: "explosion", at: { x: centre.x, y: centre.y, z: centre.z }, tile: sprung.kind === "bomb" ? U6_TILE_BOMB_EXPLOSION : U6_TILE_GAS_EXPLOSION }, character);
+  }
   const trapObject = containedObjectsInFindInvOrderRuntime(state, target)
     .find((obj) => (Number(obj.type) & 0x3ff) === 0x151 && qualityOf(obj) === 0x16);
   if (trapObject) deleteWorldObjectRuntime(state, trapObject);
   return {
     kind: sprung.kind,
+    at: sprung.kind === "bomb" || sprung.kind === "gas" ? { x: centre.x, y: centre.y, z: centre.z } : null,
     hits: sprung.hits.map((hit) => ({
       character_id: String(hit.actor.character.character_id), name: hit.actor.name, damage: hit.damage,
       poisoned: hit.poisoned, killed: hit.killed, hp: hit.actor.stats.hp, severity: hit.severity
@@ -2900,6 +2933,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       runtimeContract
     }), door_states: doorStates, door_revision: stateCheckpoint?.seq || 0, world_objects_revision: state.worldObjects.revision || 0,
     wind_dir: u6WindAtLevelRuntime(clock.wind_dir, Number(position?.z) || 0),
+    effects: worldEffectsSeenFrom(position), effects_seq: worldEffectSeq,
     // What the world printed to the character as time passed; the client prints lines newer than it has seen.
     console: (character?.progress as AvatarProgressRuntime | undefined)?.console_log ?? [] });
     return;

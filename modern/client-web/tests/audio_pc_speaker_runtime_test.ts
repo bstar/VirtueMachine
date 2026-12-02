@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { buildPcSpeakerAmbientSfxRuntime, buildPcSpeakerInstrumentNoteRuntime, buildPcSpeakerSfxRuntime, PC_SPEAKER_OUTPUT_RATE } from "../audio/pc_speaker_sfx_runtime.ts";
+import { buildPcSpeakerAmbientSfxRuntime, buildPcSpeakerInstrumentNoteRuntime, buildPcSpeakerMissileSoundRuntime, buildPcSpeakerSfxRuntime, PC_SPEAKER_OUTPUT_RATE } from "../audio/pc_speaker_sfx_runtime.ts";
 import { U6_SFX } from "../audio/sfx_ids_runtime.ts";
 
 const blocked = buildPcSpeakerSfxRuntime(U6_SFX.BLOCKED);
@@ -56,5 +56,17 @@ for (const sound of [2, 3, 0x12, 0x13, 0x14]) {
 assert.equal(buildPcSpeakerInstrumentNoteRuntime(1, 0x103f), null, "only instrument sounds render as notes");
 // OSI_playNote(di >> 2, 200): 200 units at 1255 a second.
 assert.ok(Math.abs(buildPcSpeakerInstrumentNoteRuntime(0x13, 0x103f)!.durationMs - 200 / 1255 * 1000) < 1, "the 0x13 note holds 200 units");
+
+
+// MUS_0065's missile (5) and explosion (16) sounds: 40 steps of OSI_sDelay(8, 1), a quarter unit each.
+for (const sound of [5, 16]) {
+  const step = buildPcSpeakerMissileSoundRuntime(sound, 6, 1234);
+  assert.ok(step, `sound ${sound} renders`);
+  assert.ok(Math.abs(step!.durationMs - 40 / 4 / 1255 * 1000) < 0.1, `sound ${sound} lasts 40 quarter units`);
+  assert.ok(step!.channelData.some((v) => v !== 0), `sound ${sound} is heard`);
+}
+// The explosion's pitch ceiling falls to nothing: 1000 - 8 * 123 is 16, and the speaker stays silent.
+assert.ok(buildPcSpeakerMissileSoundRuntime(16, 123, 1)!.channelData.every((v) => v === 0), "a spent explosion is silent");
+assert.equal(buildPcSpeakerMissileSoundRuntime(6, 0), null, "only the missile and explosion sounds");
 
 console.log("audio_pc_speaker_runtime_test: ok");

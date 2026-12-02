@@ -181,6 +181,8 @@ export function worldUseKeyLedgerLinesRuntime(toolName: unknown, targetName: unk
 export type WorldTrapResultRuntime = {
   kind: "acid" | "poison" | "bomb" | "gas";
   hits: ReadonlyArray<{ severity: string }>;
+  /** Where a bomb or gas explodes: the trapped object on the map, else its holder. */
+  at?: { x: number; y: number; z: number } | null;
 };
 
 const TRAP_HEADINGS: Record<WorldTrapResultRuntime["kind"], string> = { acid: "Acid!", poison: "Poison!", bomb: "Bomb!", gas: "Gas!" };
@@ -203,10 +205,34 @@ export function worldTrapLinesRuntime(trap: WorldTrapResultRuntime): string[] {
 /** The `trap` field of a Use response, or null when none sprang or it is malformed. */
 export function parseWorldTrapResultRuntime(value: unknown): WorldTrapResultRuntime | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const { kind, hits } = value as { kind?: unknown; hits?: unknown };
+  const { kind, hits, at } = value as { kind?: unknown; hits?: unknown; at?: unknown };
   if (typeof kind !== "string" || !Object.hasOwn(TRAP_HEADINGS, kind) || !Array.isArray(hits)) return null;
+  const place = at && typeof at === "object" ? at as { x?: unknown; y?: unknown; z?: unknown } : null;
   return {
     kind: kind as WorldTrapResultRuntime["kind"],
-    hits: hits.map((hit) => ({ severity: hit && typeof hit === "object" ? String((hit as { severity?: unknown }).severity || "") : "" }))
+    hits: hits.map((hit) => ({ severity: hit && typeof hit === "object" ? String((hit as { severity?: unknown }).severity || "") : "" })),
+    at: place && [place.x, place.y, place.z].every((n) => Number.isInteger(n))
+      ? { x: Number(place.x), y: Number(place.y), z: Number(place.z) } : null
   };
+}
+
+type WorldCellRuntime = { x: number; y: number; z: number };
+
+/** The cannon's shot (C_27A1_3A35): the ball flies from the cannon at its aim, and explodes at `to` when it stops short. */
+export type WorldCannonShotRuntime = { from: WorldCellRuntime; aim: WorldCellRuntime; to: WorldCellRuntime; exploded: boolean };
+
+function parseWorldCell(value: unknown): WorldCellRuntime | null {
+  if (!value || typeof value !== "object") return null;
+  const { x, y, z } = value as { x?: unknown; y?: unknown; z?: unknown };
+  return [x, y, z].every((n) => Number.isInteger(n)) ? { x: Number(x), y: Number(y), z: Number(z) } : null;
+}
+
+/** The `shot` field of a Use response, or null when there is none or it is malformed. */
+export function parseWorldCannonShotRuntime(value: unknown): WorldCannonShotRuntime | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as { from?: unknown; aim?: unknown; to?: unknown; exploded?: unknown };
+  const from = parseWorldCell(row.from);
+  const aim = parseWorldCell(row.aim);
+  const to = parseWorldCell(row.to);
+  return from && aim && to ? { from, aim, to, exploded: row.exploded === true } : null;
 }

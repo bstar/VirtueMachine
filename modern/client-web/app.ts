@@ -481,6 +481,8 @@ import {
   isWorldUsePortedTypeRuntime,
   U6_OBJ_COW,
   parseWorldTrapResultRuntime,
+  parseWorldCannonShotRuntime,
+  type WorldCannonShotRuntime,
   worldTrapLinesRuntime,
   worldUseKeyLedgerLinesRuntime,
   worldUseLedgerLinesRuntime
@@ -536,6 +538,20 @@ import { U6_DIRECTION_NAMES, U6_DIRECTION_STEPS, u6DirectionForKeyRuntime } from
 import { u6TelescopePathRuntime } from "../common/u6_telescope.ts";
 import { U6_BELL_SWING_STEPS, U6_OBJ_BELL, u6BellSwingFrameRuntime } from "../common/u6_bell.ts";
 import { U6_PEER_PICTURE_PIXELS, U6_PEER_AREA_TILES, u6PeerAreaRuntime, u6PeerPictureRuntime } from "../common/u6_peer.ts";
+import { unseenWorldEffectsRuntime } from "../common/world_effects.ts";
+import {
+  U6_EXPLOSION_OFFSETS,
+  U6_EXPLOSION_RANGE,
+  U6_MISSILE_ATTR,
+  U6_TILE_BOMB_EXPLOSION,
+  U6_TILE_CANNONBALL,
+  U6_TILE_EXPLOSION,
+  U6_TILE_GAS_EXPLOSION,
+  u6MissileFlightRuntime,
+  type MissileFlightInputRuntime,
+  type MissileFlightRuntime,
+  type MissileSpriteRuntime
+} from "../common/u6_missiles.ts";
 import {
   U6_CRYSTAL_BALL_DONE_TEXT, U6_CRYSTAL_BALL_LATITUDE_TEXT, U6_CRYSTAL_BALL_LONGITUDE_TEXT, U6_CRYSTAL_BALL_MAX_CHARS,
   U6_CRYSTAL_BALL_REFUSED_ANSWER, U6_OBJ_WIZARD_EYE, U6_WIZARD_EYE_MOVES,
@@ -4469,6 +4485,22 @@ function applyAuthoritativeWorldClock(clock: WorldClockPayload | null): void {
   applyAuthoritativeDoorStates(clock?.door_states, clock?.door_revision);
   noteAuthoritativeWorldObjectsRevision(clock?.world_objects_revision);
   printWorldConsoleLines(clock?.console);
+  showWorldEffects(clock?.effects, clock?.effects_seq);
+}
+
+/** The number of the last world effect seen (null: none polled yet), and the effects still being drawn, one after another. */
+let worldEffectSeen: number | null = null;
+let worldEffectsShown: Promise<void> = Promise.resolve();
+
+/** Explosions and cannon shots near the user that another player or the world caused (`common/world_effects.ts`). */
+function showWorldEffects(rows: unknown, latest: unknown): void {
+  const next = unseenWorldEffectsRuntime(rows, latest, worldEffectSeen, state.net.characterId);
+  worldEffectSeen = next.seen;
+  for (const effect of next.effects) {
+    worldEffectsShown = worldEffectsShown
+      .then(() => effect.kind === "shot" ? showCannonShot(effect.shot) : showExplosion(effect.at, effect.tile))
+      .catch(() => { /* A missed effect is only a missed picture. */ });
+  }
 }
 
 /** The number of the last world console line printed this session (null: none seen yet). */
@@ -5938,10 +5970,18 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
     const broken = out.broken && typeof out.broken === "object" ? Number((out.broken as NetJsonBody).tile_id) : NaN;
     // LooseHP broke what the cannonball struck: BrokenMsg, "`%s broken!", its backtick capitalising the name.
     const brokenName = Number.isFinite(broken) ? legacyLookupTileString(broken | 0).trim() : "";
-    const result = trap ? worldTrapLinesRuntime(trap)
-      : brokenName ? [String(out.message_text || ""), `${brokenName.charAt(0).toUpperCase()}${brokenName.slice(1)} broken!`]
-      : out.message_text;
-    for (const line of worldUseLedgerLinesRuntime(name, result, searchLine, out.message_directly === true)) pushLedgerMessage(line);
+    const shot = parseWorldCannonShotRuntime(out.shot);
+    const result = trap ? worldTrapLinesRuntime(trap) : out.message_text;
+    const lines = worldUseLedgerLinesRuntime(name, result, searchLine, out.message_directly === true);
+    // A bomb or gas prints its heading, explodes, then prints what it did.
+    const explodes = trap?.at && (trap.kind === "bomb" || trap.kind === "gas") ? trap.at : null;
+    const before = explodes ? lines.indexOf(worldTrapLinesRuntime({ kind: trap!.kind, hits: [] })[0]) + 1 : lines.length;
+    for (const line of lines.slice(0, before)) pushLedgerMessage(line);
+    if (explodes) await showExplosion(explodes, trap!.kind === "bomb" ? U6_TILE_BOMB_EXPLOSION : U6_TILE_GAS_EXPLOSION);
+    for (const line of lines.slice(before)) pushLedgerMessage(line);
+    // "Fire!", the shot, then what LooseHP broke.
+    if (shot) await showCannonShot(shot);
+    if (brokenName) pushLedgerMessage(`${brokenName.charAt(0).toUpperCase()}${brokenName.slice(1)} broken!`);
     // A ladder took the user to another level (C_101C_089E): follow the server's place.
     // ...or the crystal ball hurt the user (LooseHP): follow the server's hit points.
     if ((out.position && typeof out.position === "object") || typeof out.hp === "number" || out.shot) await syncAuthoritativeAvatar();
@@ -6099,6 +6139,110 @@ function drawPeerPicture(): void {
   const scale = TILE_SIZE / 16;
   ctx.imageSmoothingEnabled = false;
   ctx.drawImage(peerView.picture, 0, 0, U6_PEER_PICTURE_PIXELS * scale, U6_PEER_PICTURE_PIXELS * scale);
+}
+
+/** The missiles over the map view (Missiles, C_2FC1_042D): the sprites on screen now. */
+let missileView: { tile: number; flight: MissileFlightRuntime; sprites: MissileSpriteRuntime[] } | null = null;
+
+/** A redraw lasts at least a display frame; the original's lasts its sound and the drawing. */
+const MISSILE_REDRAW_MIN_MS = 16;
+
+/** The view's top left, in tiles, where Missiles measures its sprites from (MapX - 5, MapY - 5). */
+function missileViewOrigin(): { x: number; y: number } {
+  return { x: (state.sim.world.map_x | 0) - (VIEW_W >> 1), y: (state.sim.world.map_y | 0) - (VIEW_H >> 1) };
+}
+
+/**
+ * Flies missiles over the view, a redraw at a time, each with its sound. A
+ * sprite is drawn only half a tile or more inside the view's edge, as the
+ * original's 8 to 168 pixels of its 11 by 11 view.
+ */
+async function flyMissiles(input: Omit<MissileFlightInputRuntime, "visible">): Promise<MissileFlightRuntime> {
+  const origin = missileViewOrigin();
+  const flight = u6MissileFlightRuntime({
+    ...input,
+    visible: (px, py) => {
+      const vx = px - origin.x * 16;
+      const vy = py - origin.y * 16;
+      return vx >= 8 && vx < VIEW_W * 16 - 8 && vy >= 8 && vy < VIEW_H * 16 - 8;
+    }
+  });
+  const view = { tile: input.tile, flight, sprites: [] as MissileSpriteRuntime[] };
+  missileView = view;
+  try {
+    for (const redraw of flight.redraws) {
+      const audio = state.audio;
+      const ms = redraw.sound && audio && state.sim?.world?.sound_enabled
+        ? audio.playMissileSound(redraw.sound.id, redraw.sound.index, (Math.random() * 0x100000000) >>> 0)
+        : 0;
+      view.sprites = flight.trail ? [...view.sprites, ...redraw.sprites] : redraw.sprites;
+      await new Promise((resolve) => setTimeout(resolve, Math.max(MISSILE_REDRAW_MIN_MS, ms)));
+    }
+  } finally {
+    if (missileView === view) missileView = null;
+  }
+  return flight;
+}
+
+/**
+ * Whether a missile may enter a cell, from what the client sees: its map tile
+ * lets missiles pass (TILE_FLAG1_20 clear), or is a window (TILE_FLAG1_08)
+ * next to where it left; and no object there has a tile that stops missiles.
+ */
+function missileEntersOnClient(z: number): MissileFlightInputRuntime["enters"] {
+  const flags = (tile: number) => state.tileFlags?.[tile & 0x7ff] ?? 0;
+  return (tx, ty, adjacent) => {
+    const mapFlags = flags(state.mapCtx?.tileAt(tx, ty, z) ?? 0);
+    if (!((adjacent && (mapFlags & 0x08) !== 0) || (mapFlags & 0x20) === 0)) return false;
+    return !(state.objectLayer?.objectsAt(tx, ty, z) ?? []).some((obj) => (flags(obj.tileId) & 0x20) !== 0);
+  };
+}
+
+/** Explosion (C_2FC1_10D2): 16 missiles of `tile` out to two tiles from the centre, leaving a trail. */
+async function showExplosion(at: { x: number; y: number; z: number }, tile: number): Promise<void> {
+  if (at.z !== (state.sim.world.map_z | 0)) return;
+  await flyMissiles({
+    from: at,
+    to: U6_EXPLOSION_OFFSETS.map((o) => ({ x: at.x + o.dx, y: at.y + o.dy })),
+    maxRange: U6_EXPLOSION_RANGE,
+    tile,
+    attr: U6_MISSILE_ATTR.TRAIL | U6_MISSILE_ATTR.EXPLOSION_SOUND,
+    enters: missileEntersOnClient(at.z)
+  });
+}
+
+/** The cannonball's flight (COMBAT_Missile, range 5), then its explosion where it stopped short. */
+async function showCannonShot(shot: WorldCannonShotRuntime): Promise<void> {
+  if (shot.from.z !== (state.sim.world.map_z | 0)) return;
+  // The server traced the flight: the ball stops on entering the cell it explodes in.
+  await flyMissiles({
+    from: shot.from, to: [shot.aim], maxRange: 5, tile: U6_TILE_CANNONBALL, attr: 0,
+    enters: (tx, ty) => !(shot.exploded && tx === shot.to.x && ty === shot.to.y)
+  });
+  if (shot.exploded) await showExplosion(shot.to, U6_TILE_EXPLOSION);
+}
+
+/** The sprites of the missiles in flight, each turned about its pivot (GR_33, GR_36). */
+function drawMissiles(): void {
+  const view = missileView;
+  if (!view || !view.sprites.length || !state.tileSet) return;
+  const tc = state.tileSet.tileCanvas(view.tile, paletteForTile(view.tile), paletteKeyForTile(view.tile));
+  if (!tc) return;
+  const origin = missileViewOrigin();
+  const scale = TILE_SIZE / 16;
+  const pivotX = (view.flight.pivot.x / 0x100) * TILE_SIZE;
+  const pivotY = (view.flight.pivot.y / 0x100) * TILE_SIZE;
+  ctx.save();
+  ctx.imageSmoothingEnabled = false;
+  for (const sprite of view.sprites) {
+    ctx.save();
+    ctx.translate((sprite.px - origin.x * 16) * scale, (sprite.py - origin.y * 16) * scale);
+    // 0x80 to a turn, counterclockwise; the canvas turns clockwise.
+    if (!view.flight.unrotated) ctx.rotate(-(sprite.rot / 0x80) * Math.PI * 2);
+    ctx.drawImage(tc, -pivotX, -pivotY, TILE_SIZE, TILE_SIZE);
+    ctx.restore();
+  }
+  ctx.restore();
 }
 
 async function scanTelescopeView(from: { x: number; y: number; z: number }, dir: number): Promise<void> {
@@ -7985,6 +8129,7 @@ function drawTileGrid(): void {
   renderLegacyHudStubOnBackdrop();
   renderCharacterStubPanel();
   statTile.textContent = `0x${centerTile.toString(16).padStart(2, "0")}`;
+  drawMissiles();
   drawPeerPicture();
 }
 

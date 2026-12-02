@@ -1164,6 +1164,10 @@ async function main() {
     assert.deepEqual([fired.status, fired.body?.message_text, fired.body?.shot?.from?.x], [200, "Fire!", Number(cannon.x)], JSON.stringify(fired.body));
     const travelled = Math.abs(Number(fired.body?.shot?.to?.x) - Number(cannon.x)) + Math.abs(Number(fired.body?.shot?.to?.y) - Number(cannon.y));
     assert.ok(travelled >= 1 && travelled <= 6, "the ball flies at most six tiles");
+    // Players nearby see the shot on the clock; the shooter's own client drew it already and skips it by `by`.
+    const shotClock = await rawJsonFetch(baseUrl, "/api/world/clock", { headers: { ...authHeaders, "x-vm-character-id": aliasCharacterId } });
+    const seenShot = (shotClock.body?.effects as Array<{ kind?: string; by?: string; seq?: number }> | undefined)?.find((e) => e.kind === "shot");
+    assert.deepEqual([seenShot?.by, seenShot?.seq === shotClock.body?.effects_seq], [aliasCharacterId, true], JSON.stringify(shotClock.body?.effects));
 
     // The actor Use route (cows hatch from eggs, which the server does not hatch yet): unknown and unported actors.
     const actorEntries = loadNpcBaselineRuntime(RUNTIME_DIR).entries;

@@ -1,5 +1,5 @@
 import { U6AdlibMusicRuntime, type U6AdlibSongSource } from "./adlib_music_runtime.ts";
-import { buildPcSpeakerAmbientSfxRuntime, buildPcSpeakerInstrumentNoteRuntime, buildPcSpeakerSfxRuntime, type PcSpeakerAmbientOptions, type PcSpeakerSample } from "./pc_speaker_sfx_runtime.ts";
+import { buildPcSpeakerAmbientSfxRuntime, buildPcSpeakerInstrumentNoteRuntime, buildPcSpeakerMissileSoundRuntime, buildPcSpeakerSfxRuntime, type PcSpeakerAmbientOptions, type PcSpeakerSample } from "./pc_speaker_sfx_runtime.ts";
 import { U6_SFX } from "./sfx_ids_runtime.ts";
 import { errorMessageRuntime, errorNameRuntime } from "../error_runtime.ts";
 
@@ -24,6 +24,8 @@ export type U6AudioRuntime = {
   playAmbientSfx(sfxId: number, options?: PcSpeakerAmbientOptions & { volume?: number }): boolean;
   /** An instrument's note (MUS_0065); returns how long it sounds in ms, or 0 when nothing plays. */
   playInstrumentNote(sound: number, freq: number): number;
+  /** MUS_0065's missile (5) or explosion (16) sound at one redraw of a flight; its length in ms, 0 when none plays. */
+  playMissileSound(sound: number, index: number, seed: number): number;
   playMusic(songId: string): boolean;
   stopMusic(): void;
   status(): { enabled: boolean; sfxEnabled: boolean; musicEnabled: boolean; backendMode: AudioBackendMode; muted: boolean; ready: boolean; lastError: string; musicSong: string; musicLoading: boolean; musicPlaying: boolean; musicAwaitingGesture: boolean };
@@ -422,6 +424,18 @@ export function createU6AudioRuntime(): U6AudioRuntime {
       if (!ctx) return 0;
       try {
         const sample = buildPcSpeakerInstrumentNoteRuntime(sound, freq);
+        return sample && playSample(ctx, sample, 1) ? sample.durationMs : 0;
+      } catch (err) {
+        fail(err);
+        return 0;
+      }
+    },
+    playMissileSound(sound, index, seed) {
+      if (!enabled || !sfxEnabled || backendMode === "off") return 0;
+      const ctx = getContext();
+      if (!ctx) return 0;
+      try {
+        const sample = buildPcSpeakerMissileSoundRuntime(sound, index, seed);
         return sample && playSample(ctx, sample, 1) ? sample.durationMs : 0;
       } catch (err) {
         fail(err);

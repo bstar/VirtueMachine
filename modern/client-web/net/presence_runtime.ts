@@ -30,6 +30,9 @@ export interface WorldClockPayload {
   npc_states?: unknown;
   /** Lines the world printed to the character as time passed, as `{seq, text}`, oldest first. */
   console?: unknown;
+  /** Explosions and cannon shots near the character (`common/world_effects.ts`), and the latest effect's number. */
+  effects?: unknown;
+  effects_seq?: unknown;
 }
 
 /**
