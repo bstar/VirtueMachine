@@ -1,5 +1,5 @@
 import type { U6ObjectFootprintTileRuntime } from "./u6_object_footprint.ts";
-import { u6BoatFloatsRuntime } from "./u6_vehicle.ts";
+import { u6BoatFloatsRuntime, type U6MoverRuntime } from "./u6_vehicle.ts";
 
 export type CollisionRuntimeObject = {
   renderable?: boolean;
@@ -24,12 +24,20 @@ export type CollisionRuntimeDeps<TObject extends CollisionRuntimeObject> = {
   terrainFlagsForTile: (tileId: number) => number;
   /** D_B3EF; without it no object tile counts as a bridge. */
   tileFlags2ForTile?: ((tileId: number) => number) | null;
-  /** Who steps: a walker (the default), or a skiff or raft the character rides. */
-  mover?: "walker" | "boat";
+  /** TileFlag (flags1); only the balloon, a 2×2 mover, asks it. */
+  tileFlags1ForTile?: ((tileId: number) => number) | null;
+  /** Who steps: a walker (the default), a skiff or raft the character rides, or the balloon. */
+  mover?: U6MoverRuntime;
 };
+
+export type { U6MoverRuntime };
 
 /** TERRAIN_FLAG_02: a walker cannot stand on this tile (C_1E0F_000F). */
 export const TERRAIN_WALKER_BLOCK = 0x02;
+/** TERRAIN_FLAG_04: a flier cannot pass over this tile. */
+export const TERRAIN_FLIER_BLOCK = 0x04;
+/** TILE_FLAG1_80 and TILE_FLAG1_40: a tile double wide and double high; both make a 2×2 tile. */
+export const TILE_FLAG1_DOUBLE = 0xc0;
 /** IsTileBr: a walker may stand on this object tile whatever the ground under it (a lowered drawbridge, a cave mouth). */
 export const TILE_FLAG2_BRIDGE = 0x04;
 /** IsTileIg: after a bridge tile the search goes on to the objects below it. */
@@ -40,23 +48,32 @@ function footprintSources(wx: number, wy: number) {
   return [[wx, wy], [wx + 1, wy], [wx, wy + 1], [wx + 1, wy + 1]] as const;
 }
 
-/** The object tiles over a cell, top first: each covering object's tile at that cell. */
-function coveringTilesRuntime<TObject extends CollisionRuntimeObject>(
+/**
+ * The object tiles over a cell, top first: each covering object's tile at
+ * that cell, and whether the object is anchored there (FindLoc's D_0658 of 0).
+ */
+function coveringCellsRuntime<TObject extends CollisionRuntimeObject>(
   wx: number, wy: number, wz: number, deps: CollisionRuntimeDeps<TObject>
-): number[] {
+): Array<{ tile: number; anchored: boolean }> {
   if (!deps.objectsAt) return [];
   const tx = wx & 0x3ff;
   const ty = wy & 0x3ff;
-  const tiles: number[] = [];
+  const cells: Array<{ tile: number; anchored: boolean }> = [];
   for (const [ox, oy] of footprintSources(wx, wy)) {
     for (const obj of deps.objectsAt(ox, oy, wz)) {
       if (obj.renderable === false) continue;
       for (const cell of deps.objectFootprintTiles(obj, ox, oy)) {
-        if ((cell.x | 0) === tx && (cell.y | 0) === ty) tiles.push(cell.tileId & 0x07ff);
+        if ((cell.x | 0) === tx && (cell.y | 0) === ty) cells.push({ tile: cell.tileId & 0x07ff, anchored: ox === wx && oy === wy });
       }
     }
   }
-  return tiles;
+  return cells;
+}
+
+function coveringTilesRuntime<TObject extends CollisionRuntimeObject>(
+  wx: number, wy: number, wz: number, deps: CollisionRuntimeDeps<TObject>
+): number[] {
+  return coveringCellsRuntime(wx, wy, wz, deps).map((cell) => cell.tile);
 }
 
 /**
@@ -65,7 +82,10 @@ function coveringTilesRuntime<TObject extends CollisionRuntimeObject>(
  * bridge tile carries it, and ends the search unless it is also IsTileIg;
  * an object tile with TERRAIN_FLAG_02 stops it; any other is passed over.
  * Another creature on the cell stops it too. A boat (`mover: "boat"`) floats
- * by `u6BoatFloatsRuntime` instead.
+ * by `u6BoatFloatsRuntime` instead. The balloon (`mover: "balloon"`), a
+ * flier, passes over ground and object tiles without TERRAIN_FLAG_04; being
+ * 2×2, it is also stopped by any object anchored on the cell whose tile is
+ * double wide or double high.
  *
  * Not ported: the sacred quest's barrier `0x1A0`, and the D_17B4 refusal of
  * TERRAIN_FLAG_08 ground used only by the original's path search.
@@ -82,6 +102,15 @@ export function isBlockedAtRuntime<TObject extends CollisionRuntimeObject>(
     const covering = coveringTilesRuntime(wx, wy, wz, deps)
       .map((tile) => ({ terrain: terrain(tile), ignored: (flags2(tile) & TILE_FLAG2_IGNORE) !== 0 }));
     return !u6BoatFloatsRuntime(terrain(deps.mapTileAt(wx, wy, wz)), covering) || actorStandsAt(wx, wy, wz, deps);
+  }
+  if (deps.mover === "balloon") {
+    if ((terrain(deps.mapTileAt(wx, wy, wz)) & TERRAIN_FLIER_BLOCK) !== 0) return true;
+    const flags1 = (tile: number) => (deps.tileFlags1ForTile?.(tile & 0x07ff) ?? 0) | 0;
+    for (const cell of coveringCellsRuntime(wx, wy, wz, deps)) {
+      if (cell.anchored && (flags1(cell.tile) & TILE_FLAG1_DOUBLE) !== 0) return true;
+      if ((terrain(cell.tile) & TERRAIN_FLIER_BLOCK) !== 0) return true;
+    }
+    return actorStandsAt(wx, wy, wz, deps);
   }
   let passable = (terrain(deps.mapTileAt(wx, wy, wz)) & TERRAIN_WALKER_BLOCK) === 0;
   for (const tile of coveringTilesRuntime(wx, wy, wz, deps)) {

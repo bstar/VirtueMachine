@@ -64,6 +64,7 @@ const { buildLegacyViewContextRuntime, shouldBlackoutTileRuntime }: typeof impor
 const { u6SubKarmaRuntime, u6TalkAddKarmaRuntime }: typeof import("../common/u6_karma.ts") = require("../common/u6_karma.ts");
 const {
   U6_ABOARD_TARGET_KEY, U6_DIR_INCR_X, U6_DIR_INCR_Y, U6_NO_WIND, U6_NOT_ABOARD_SHIP, U6_OBJ_DEED, U6_UNBOARD_STATUS,
+  U6_BALLOON_INFLATED_FRAME, U6_BALLOON_ROOM_OFFSETS, U6_OBJ_BALLOON: U6_OBJ_INFLATED_BALLOON, u6MoverRuntime,
   u6BoardRuntime, u6UseRefusedAboardRuntime, u6VerbRefusedAboardRuntime, u6DirOfStepRuntime, u6IsBoardableBoatRuntime, u6UnboardObjectRuntime, u6VehicleFrameAfterStepRuntime,
   u6VehicleStepDirRuntime, u6VehicleUseRuntime
 }: typeof import("../common/u6_vehicle.ts") = require("../common/u6_vehicle.ts");
@@ -1321,6 +1322,34 @@ function useBalloonPlans(target: WorldObject, character: ServerCharacterRuntime,
   });
   refreshWorldObjectIndexes(state);
   return { ...result, inventory_changed: true, added: [{ ...balloon }], changed: true };
+}
+
+/**
+ * The deflated balloon (C_27A1_49C3), used on the surface or in the
+ * Gargoyle lands, carried or on the map: it is inflated at the user's place,
+ * then moved to the first cell round it that the balloon may fly over
+ * ("Done!"), or left there ("No room!").
+ */
+function useDeflatedBalloon(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const refused = useOutOfRange(target, actor, onMap);
+  if (refused) return refused;
+  const result = { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: "", object_revision: (stateCheckpoint?.seq || 0) + 1 };
+  if (actor.z !== 0 && actor.z !== 5) return { ...result, ok: false, message_text: "Not usable" };
+  const room = U6_BALLOON_ROOM_OFFSETS.map(([dx, dy]) => ({ x: actor.x + dx, y: actor.y + dy }))
+    .find((cell) => canAvatarStepInto(state, { to_x: cell.x, to_y: cell.y, to_z: actor.z }, "balloon")
+      && !state.npcStates.some((npc) => npc.x === cell.x && npc.y === cell.y && npc.z === actor.z));
+  deleteWorldObjectRuntime(state, target);
+  const at = room ?? actor;
+  const balloon = spawnMapObjectRuntime(state, {
+    type: U6_OBJ_INFLATED_BALLOON, frame: U6_BALLOON_INFLATED_FRAME, amount: 0, x: at.x, y: at.y, z: actor.z,
+    objectKey: `use:${U6_OBJ_INFLATED_BALLOON}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
+  });
+  refreshWorldObjectIndexes(state);
+  return {
+    ...result, message_text: room ? "Done!" : "No room!", inventory_changed: !onMap,
+    removed: [{ ...target }], added: [{ ...balloon }], changed: true
+  };
 }
 
 /**
@@ -2922,6 +2951,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       receipt.commit(payload);
       sendJson(res, 200, payload); return;
     }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_BALLOON) {
+      const payload = useDeflatedBalloon(target, character, onMap);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
     if ((Number(target.type) & 0x3ff) === U6_OBJ_BALLOON_PLANS) {
       const payload = useBalloonPlans(target, character, onMap);
       receipt.commit(payload);
@@ -3069,7 +3104,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const step = vehicleStep(vehicle, before, asked.dx, asked.dy);
     const canStepTo = (x: number, y: number, z: number) => takesTurn && !step.noWind
       && x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5
-      && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, vehicle ? "boat" : "walker");
+      && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, u6MoverRuntime(vehicle));
     try {
       applyAvatarMoveRuntime(progress, { seq: Number(result.body.seq), dx: step.dx, dy: step.dy },
         (x, y, z) => canStepTo(x, y, z) && !u6StepSqueezedRuntime(step.dx, step.dy, (ox, oy) => canStepTo(before.x + ox, before.y + oy, z)));
@@ -3570,6 +3605,10 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     // C_27A1_18F5: a moonstone taken up is no longer buried (D_2C74).
     if (verb === "take" && (Number(responseTarget.type) & 0x3ff) === U6_OBJ_MOONSTONE) {
       state.worldClock.moonstones[Number(responseTarget.frame) & 7] = { x: 0, y: 0, z: 0 };
+    }
+    // C_27A1_14DA: the balloon taken into the pack folds up (SetType OBJ_1A4).
+    if (verb === "take" && (Number(responseTarget.type) & 0x3ff) === U6_OBJ_INFLATED_BALLOON) {
+      persistObjectTypeRuntime(state, responseTarget, U6_OBJ_BALLOON, worldBaseTiles());
     }
     const theft = verb === "take" ? takeMayBeTheft(responseTarget, character) : null;
     // What the party drops or puts away is its own to take again (C_27A1_14DA's SetOkToGet).

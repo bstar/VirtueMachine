@@ -538,7 +538,7 @@ import { U6_DIRECTION_NAMES, U6_DIRECTION_STEPS, u6DirectionForKeyRuntime } from
 import { u6TelescopePathRuntime } from "../common/u6_telescope.ts";
 import { U6_BELL_SWING_STEPS, U6_OBJ_BELL, u6BellSwingFrameRuntime } from "../common/u6_bell.ts";
 import {
-  U6_ABOARD_TARGET_KEY, U6_DIR_INCR_X, U6_DIR_INCR_Y, U6_NOT_ABOARD_SHIP, normalizeU6VehicleRuntime, u6DirOfStepRuntime,
+  U6_ABOARD_TARGET_KEY, U6_DIR_INCR_X, U6_DIR_INCR_Y, U6_NOT_ABOARD_SHIP, normalizeU6VehicleRuntime, u6DirOfStepRuntime, u6DriftsOnPassRuntime, u6MoverRuntime,
   u6VehicleFrameAfterStepRuntime, u6VehicleStepDirRuntime, u6VerbRefusedAboardRuntime, type U6VehicleRuntime
 } from "../common/u6_vehicle.ts";
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
@@ -5713,7 +5713,8 @@ function isBlockedAt(sim: AppSimState, wx: number, wy: number, wz: number): bool
   }
   return isBlockedAtRuntime<U6ObjectEntryRuntime>(wx, wy, wz, {
     avatarEntityId: AVATAR_ENTITY_ID,
-    mover: state.vehicle ? "boat" : "walker",
+    mover: u6MoverRuntime(state.vehicle),
+    tileFlags1ForTile: (tileId) => interactionState.tileFlags ? (interactionState.tileFlags[tileId & 0x07ff] ?? 0) : 0,
     entities: interactionState.entityLayer?.entries ?? null,
     mapTileAt: (x, y, z) => mapCtx.tileAt(x, y, z),
     objectFootprintTiles: (o, ox, oy) => objectFootprintTiles(sim, o, ox, oy),
@@ -8015,6 +8016,20 @@ function drawTileGrid(): void {
     }
     ctx.drawImage(ec, px, py, TILE_SIZE, TILE_SIZE);
   };
+  /** An actor's tile and, for a double-width or double-height tile, the parts to its left and above. */
+  const drawEntityFootprint = (tileId: number, gx: number, gy: number): void => {
+    drawEntityTile(tileId, gx, gy);
+    const tf = state.tileFlags ? (state.tileFlags[tileId & 0x7ff] ?? 0) : 0;
+    if (tf & 0x80) {
+      drawEntityTile(tileId - 1, gx - 1, gy);
+      if (tf & 0x40) {
+        drawEntityTile(tileId - 2, gx, gy - 1);
+        drawEntityTile(tileId - 3, gx - 1, gy - 1);
+      }
+    } else if (tf & 0x40) {
+      drawEntityTile(tileId - 1, gx, gy - 1);
+    }
+  };
 
   let centerTile = 0;
   let centerRawTile = 0;
@@ -8102,25 +8117,14 @@ function drawTileGrid(): void {
       if (gx < 0 || gy < 0 || gx >= VIEW_W || gy >= VIEW_H) {
         continue;
       }
-      const animEntityTile = entityRenderTileId(e);
-      drawEntityTile(animEntityTile, gx, gy);
-      const tf = state.tileFlags ? (state.tileFlags[animEntityTile & 0x7ff] ?? 0) : 0;
-      if (tf & 0x80) {
-        drawEntityTile(animEntityTile - 1, gx - 1, gy);
-        if (tf & 0x40) {
-          drawEntityTile(animEntityTile - 2, gx, gy - 1);
-          drawEntityTile(animEntityTile - 3, gx - 1, gy - 1);
-        }
-      } else if (tf & 0x40) {
-        drawEntityTile(animEntityTile - 1, gx, gy - 1);
-      }
+      drawEntityFootprint(entityRenderTileId(e), gx, gy);
       entityCount += 1;
     }
   }
   if (state.tileSet && state.movementMode === "avatar") {
     const avatarTile = avatarRenderTileId();
     if (avatarTile != null) {
-      drawEntityTile(avatarTile, (state.sim.world.map_x | 0) - startX, (state.sim.world.map_y | 0) - startY);
+      drawEntityFootprint(avatarTile, (state.sim.world.map_x | 0) - startX, (state.sim.world.map_y | 0) - startY);
       entityCount += 1;
     }
   }
@@ -8143,7 +8147,7 @@ function drawTileGrid(): void {
       }
       const tileId = remotePlayerTileId(p);
       if (tileId != null && state.tileSet) {
-        drawEntityTile(tileId, gx, gy);
+        drawEntityFootprint(tileId, gx, gy);
       } else {
         const px = gx * TILE_SIZE;
         const py = gy * TILE_SIZE;
@@ -9571,6 +9575,9 @@ window.addEventListener("keydown", (ev) => {
   if (activePlan.action === "pass_turn") {
     clearTransientReconnectMessageOnCommand();
     applyDiag(activePlan.diag);
+    // Pass aboard a raft or the balloon calls C_1E0F_1B0E(WindDir): the wind carries it.
+    const wind = Number(state.sim.world.wind_dir);
+    if (u6DriftsOnPassRuntime(state.vehicle, wind)) queueMove(U6_DIR_INCR_X[wind], U6_DIR_INCR_Y[wind]);
     ev.preventDefault();
     return;
   }

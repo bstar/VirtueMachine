@@ -217,7 +217,17 @@ Taking an object that is not OK to get (`C_27A1_18F5`: the OWNED bit 0x01 clear 
 - **Refusals aboard.** Cast, Get, Drop and Move (moving things out in the world) are refused with "<Verb>-Not while aboard ship!", as the game loop does. Attack is too, except from a ship. Use of another vehicle, the balloon plans, the cannon, a ladder or the staff is refused with "Not while aboard ship!" (`C_27A1_60F5`). The server answers interact with `409 not_while_aboard_ship`. Look and Talk still work, and Look at "aboard" names the vehicle without searching.
 - **Others see it.** Presence rows carry `vehicle_tile`, and other players draw the vehicle in place of the avatar.
 - **Deviation.** A dead character comes back in Lord British's castle while the world goes on, so the vehicle it rode is set down where it was.
-- **Not ported yet.** The ship (three objects, bow to stern, and its skiff), the balloon, horses, the silver horn and the staff, and the raft's drift on Pass.
+- **Not ported yet.** The ship (three objects, bow to stern, and its skiff), horses, the silver horn and the staff.
+
+## The balloon
+
+The balloon is boarded and left like a raft, and its rules come from the same functions:
+
+- **Inflating.** Use of the deflated balloon (OBJ_1A4), carried or within a step, works only on the surface and in the Gargoyle lands. Anywhere else it prints "Not usable". It becomes the balloon (OBJ_1A7, frame 3) at the user's place (`C_27A1_49C3`). It then moves to the first cell round the user that it may fly over, in the original's loop order (x outer, y inner), and prints "Done!". With no room it prints "No room!" and stays on the user's cell. The user's own cell is always refused, as the party leader stands on it.
+- **Flying.** The balloon's monster class (0x3d) flies. It passes over ground and object tiles without `TERRAIN_FLAG_04`, and actors stop it. Being 2×2 (its tiles are double wide and double high), it is also stopped by any object anchored on the cell whose tile is double wide or double high. It goes only with the wind (`WindDir ^ 4`), whatever way is asked. With no wind it prints "Thou canst not move without wind!".
+- **Pass.** Pass aboard a raft or the balloon, with wind, moves it as a step in the wind's direction (`C_1E0F_1B0E(WindDir)`). The client sends that as a move, and the server turns it with the wind and the water as for any step.
+- **Leaving and getting.** Leaving it next to land sets it down folded up, as OBJ_1A4 frame 0. Get of an inflated balloon folds it into the pack too (`C_27A1_14DA`'s SetType).
+- **Drawing.** The client draws a 2×2 or double-width actor tile whole, for the avatar, the other players and the creatures, as it draws objects.
 
 ## Steps
 

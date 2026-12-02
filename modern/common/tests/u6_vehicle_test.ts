@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
-  U6_OBJ_RAFT, U6_OBJ_SKIFF, U6_OBJ_SHIP, U6_OBJ_BALLOON,
-  normalizeU6VehicleRuntime, u6BoardRuntime, u6BoatFloatsRuntime, u6DirOfStepRuntime, u6TurnFacingRuntime,
+  U6_OBJ_RAFT, U6_OBJ_SKIFF, U6_OBJ_SHIP, U6_OBJ_BALLOON, U6_OBJ_DEFLATED_BALLOON, U6_BALLOON_ROOM_OFFSETS,
+  u6DriftsOnPassRuntime, u6IsBoardableBoatRuntime, u6MoverRuntime, normalizeU6VehicleRuntime, u6BoardRuntime, u6BoatFloatsRuntime, u6DirOfStepRuntime, u6TurnFacingRuntime,
   u6UnboardObjectRuntime, u6VehicleFrameAfterStepRuntime, u6VehicleStepDirRuntime, u6VehicleUseRuntime
 } from "../u6_vehicle.ts";
 
@@ -59,5 +59,27 @@ assert.deepEqual(u6UnboardObjectRuntime(skiff), { type: U6_OBJ_SKIFF, frame: 1, 
 assert.deepEqual(normalizeU6VehicleRuntime({ type: U6_OBJ_RAFT, frame: 0, hp: 5 }), { type: U6_OBJ_RAFT, frame: 0, hp: 5 });
 assert.equal(normalizeU6VehicleRuntime(null), null);
 assert.equal(normalizeU6VehicleRuntime({ type: 1 }), null);
+
+// The balloon: boarded like a raft, flown, and left folded up (OBJ_1A4 frame 0).
+assert.equal(u6IsBoardableBoatRuntime(U6_OBJ_BALLOON), true);
+assert.equal(u6IsBoardableBoatRuntime(U6_OBJ_DEFLATED_BALLOON), false);
+assert.deepEqual(use({ type: U6_OBJ_BALLOON, quality: 3 }), { kind: "board" }, "the balloon wants no deed");
+const balloon = u6BoardRuntime({ type: U6_OBJ_BALLOON, frame: 3, amount: 0 });
+assert.deepEqual(u6UnboardObjectRuntime(balloon), { type: U6_OBJ_DEFLATED_BALLOON, frame: 0, amount: 0 });
+assert.equal(u6MoverRuntime(null), "walker");
+assert.equal(u6MoverRuntime(skiff), "boat");
+assert.equal(u6MoverRuntime(balloon), "balloon");
+
+// Pass aboard a raft or the balloon drifts with the wind; calm, or another vehicle, stays.
+assert.equal(u6DriftsOnPassRuntime(balloon, 2), true);
+assert.equal(u6DriftsOnPassRuntime({ type: U6_OBJ_RAFT, frame: 0, hp: 1 }, 0), true);
+assert.equal(u6DriftsOnPassRuntime(balloon, -1), false);
+assert.equal(u6DriftsOnPassRuntime(skiff, 2), false);
+assert.equal(u6DriftsOnPassRuntime(null, 2), false);
+
+// C_27A1_49C3's loop: x outer, y inner, from (-1, -1), which it skips.
+const loopOrder: Array<[number, number]> = [];
+for (let si = 0; si < 3; si += 1) for (let di = 0; di < 3; di += 1) if (si || di) loopOrder.push([si - 1, di - 1]);
+assert.deepEqual(U6_BALLOON_ROOM_OFFSETS, loopOrder.filter(([dx, dy]) => dx || dy), "the party's own cell is always taken");
 
 console.log("u6_vehicle_test: ok");

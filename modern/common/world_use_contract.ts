@@ -100,6 +100,8 @@ export const WORLD_USE_PORTED_TYPES: ReadonlySet<number> = new Set([
   0x0df, // powder keg (C_27A1_3B59)
   0x0dd, // cannon (C_27A1_3A35)
   0x19e, 0x19f, // skiff and raft (C_27A1_5289)
+  0x1a7, // the balloon (C_27A1_5289)
+  0x1a4, // the deflated balloon (C_27A1_49C3)
   0x129, 0x12a, 0x12b, 0x12c, // doors
   0x14e // secret door
 ]);

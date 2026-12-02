@@ -67,4 +67,18 @@ assert.equal(isBlockedAtRuntime(10, 20, 0, boat({ terrain: sea, objectsAt: on([{
 assert.equal(isBlockedAtRuntime(10, 20, 0, boat({ terrain: sea, objectsAt: on([{ type: 1 }]), tileFlags2: () => 0x10 })), false, "an ignored tile");
 assert.equal(isBlockedAtRuntime(10, 20, 0, boat({ terrain: sea, entities: [{ id: 2, x: 10, y: 20, z: 0 }] })), true, "a creature in the way");
 
+// The balloon flies over what lacks TERRAIN_FLAG_04, and being 2×2 is stopped
+// by a double-wide or double-high object anchored on the cell.
+const balloon = (o: Parameters<typeof deps>[0], flags1: (tile: number) => number = () => 0) =>
+  ({ ...deps(o), mover: "balloon" as const, tileFlags1ForTile: flags1 });
+assert.equal(isBlockedAtRuntime(10, 20, 0, balloon({ terrain: () => 0x13 })), false, "over water");
+assert.equal(isBlockedAtRuntime(10, 20, 0, balloon({ terrain: () => 0x04 })), true, "TERRAIN_FLAG_04 ground");
+assert.equal(isBlockedAtRuntime(10, 20, 0, balloon({ objectsAt: on([{ type: 0x129 }]), terrain: wallTerrain })), false, "over a wall's tile");
+assert.equal(isBlockedAtRuntime(10, 20, 0, balloon({ objectsAt: on([{ type: 1 }]), terrain: (t) => (t === 0x400 ? 0x04 : 0) })), true, "a tall object");
+assert.equal(isBlockedAtRuntime(10, 20, 0, balloon({ objectsAt: on([{ type: 1 }]) }, (t) => (t === 0x400 ? 0x80 : 0))), true, "a double-wide object anchored there");
+assert.equal(isBlockedAtRuntime(10, 20, 0, balloon({
+  objectsAt: on([{ type: 1, tiles: [{ x: 11, y: 20, tileId: 0x401 }, { x: 10, y: 20, tileId: 0x400 }] }], 11, 20)
+}, (t) => (t === 0x400 || t === 0x401 ? 0x80 : 0))), false, "one anchored beside it");
+assert.equal(isBlockedAtRuntime(10, 20, 0, balloon({ entities: [{ id: 2, x: 10, y: 20, z: 0 }] })), true, "a creature in the way");
+
 console.log("collision_runtime_test: ok");

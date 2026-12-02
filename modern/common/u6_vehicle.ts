@@ -6,7 +6,8 @@
  * as its amount and no quality, so no deed is asked for it again.
  *
  * Multiplayer: each character boards on its own, and the vehicle it rides is
- * kept in its progress. The ship and the balloon are not ported yet.
+ * kept in its progress. The balloon (C_27A1_49C3 inflates it) flies, and
+ * only with the wind. The ship is not ported yet.
  */
 
 export const U6_OBJ_DEED = 0x095;
@@ -14,6 +15,10 @@ export const U6_OBJ_SHIP = 0x19c;
 export const U6_OBJ_SKIFF = 0x19e;
 export const U6_OBJ_RAFT = 0x19f;
 export const U6_OBJ_BALLOON = 0x1a7;
+/** OBJ_1A4: the balloon folded up, as it is carried and as Unboard leaves it. */
+export const U6_OBJ_DEFLATED_BALLOON = 0x1a4;
+/** The frame the balloon is inflated to (C_27A1_49C3). */
+export const U6_BALLOON_INFLATED_FRAME = 3;
 
 /** The status Unboard gives the vehicle it sets down (AddMapObj(..., 1, ...)): OK to get. */
 export const U6_UNBOARD_STATUS = 0x01;
@@ -55,7 +60,22 @@ const FLOW_TILE_END = 0x010;
 /** Whether the type is one this port boards. */
 export function u6IsBoardableBoatRuntime(type: unknown): boolean {
   const t = Number(type) & 0x3ff;
-  return t === U6_OBJ_SKIFF || t === U6_OBJ_RAFT;
+  return t === U6_OBJ_SKIFF || t === U6_OBJ_RAFT || t === U6_OBJ_BALLOON;
+}
+
+/** Who steps, for C_1E0F_000F: a walker, a skiff or raft (they swim), or the balloon (class 0x3d flies). */
+export type U6MoverRuntime = "walker" | "boat" | "balloon";
+
+export function u6MoverRuntime(vehicle: U6VehicleRuntime | null): U6MoverRuntime {
+  if (!vehicle) return "walker";
+  return (vehicle.type & 0x3ff) === U6_OBJ_BALLOON ? "balloon" : "boat";
+}
+
+/** Whether Pass moves the vehicle with the wind (the game loop's Pass, aboard a raft or balloon, calls C_1E0F_1B0E). */
+export function u6DriftsOnPassRuntime(vehicle: U6VehicleRuntime | null, wind: number): boolean {
+  if (!vehicle || wind < 0) return false;
+  const t = vehicle.type & 0x3ff;
+  return t === U6_OBJ_RAFT || t === U6_OBJ_BALLOON;
 }
 
 /** The direction of a step of one, or -1. */
@@ -162,10 +182,25 @@ export function u6BoardRuntime(obj: { type: number; frame: number; amount: numbe
   return { type: obj.type & 0x3ff, frame: obj.frame & 0x3f, hp: obj.amount & 0xff };
 }
 
-/** The object Unboard sets down: the vehicle's type and frame, its hit points as amount. */
+/**
+ * The object Unboard sets down: the vehicle's type and frame, its hit points
+ * as amount; the balloon is left folded up, as OBJ_1A4 frame 0.
+ */
 export function u6UnboardObjectRuntime(vehicle: U6VehicleRuntime): { type: number; frame: number; amount: number } {
+  if ((vehicle.type & 0x3ff) === U6_OBJ_BALLOON) return { type: U6_OBJ_DEFLATED_BALLOON, frame: 0, amount: vehicle.hp & 0xff };
   return { type: vehicle.type & 0x3ff, frame: vehicle.frame & 0x3f, amount: vehicle.hp & 0xff };
 }
+
+/**
+ * C_27A1_49C3's search for room for the inflated balloon, in its loop order
+ * (x outer, y inner). The loop skips its first cell, north-west of the
+ * party, not the party's own; that one is still always refused, since the
+ * party leader stands on it. The first cell the balloon's walker rule allows
+ * is where it goes; with none, "No room!" and the balloon stays on the party.
+ */
+export const U6_BALLOON_ROOM_OFFSETS: ReadonlyArray<readonly [number, number]> = [
+  [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]
+];
 
 /** A stored vehicle, or null when it is not one. */
 export function normalizeU6VehicleRuntime(value: unknown): U6VehicleRuntime | null {

@@ -1262,6 +1262,25 @@ async function main() {
     assert.deepEqual(missingParts.body?.message_text,
       ["Missing a mammoth silk bag.", "Missing a balloon basket.", "Missing a cauldron.", "Missing a rope."], "the four parts are used up; the plans stay");
 
+    // The deflated balloon (C_27A1_49C3) inflates beside the user; boarded, then left next to land, it folds up again.
+    {
+      const useAt = (targetKey: string, requestId: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+        actor_id: aliasCharacterId, target_key: targetKey, request_id: requestId
+      }));
+      const inflated = await useAt(String(balloonRows[0].object_key), "balloon-inflate");
+      const flying = (inflated.body?.added as ContractWorldObjectRow[] | undefined)?.[0];
+      assert.equal(inflated.status, 200, JSON.stringify(inflated.body));
+      assert.ok(["Done!", "No room!"].includes(String(inflated.body?.message_text)), JSON.stringify(inflated.body));
+      assert.deepEqual([Number(flying?.type) & 0x3ff, Number(flying?.frame) & 0x3f], [0x1a7, 3], JSON.stringify(flying));
+      assert.ok(Math.abs(Number(flying?.x) - actorAt.x) <= 1 && Math.abs(Number(flying?.y) - actorAt.y) <= 1, "it stands round the user");
+      const boarded = await useAt(String(flying?.object_key), "balloon-board");
+      assert.deepEqual([boarded.status, boarded.body?.vehicle?.type], [200, 0x1a7], JSON.stringify(boarded.body));
+      const left = await useAt("aboard", "balloon-left");
+      const folded = (left.body?.added as ContractWorldObjectRow[] | undefined)?.[0];
+      assert.deepEqual([left.status, left.body?.vehicle, Number(folded?.type) & 0x3ff, Number(folded?.frame) & 0x3f],
+        [200, null, 0x1a4, 0], JSON.stringify(left.body));
+    }
+
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");
 
     await placeDoorTestActor(310, 360);

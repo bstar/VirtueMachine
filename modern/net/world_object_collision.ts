@@ -12,6 +12,7 @@ import {
   u6ObjectFootprintTilesRuntime
 } from "../common/u6_object_footprint.ts";
 import type { NpcStepTarget, WorldObject, WorldObjectRuntimeState } from "./world_object_types.ts";
+import type { U6MoverRuntime } from "../common/u6_vehicle.ts";
 
 function objectCoordUse(obj: WorldObject): number {
   return obj.status == null ? (Number(obj.coord_use) | 0) : coordUseOfStatus(obj.status);
@@ -226,7 +227,7 @@ function bridgeCoversCell(state: WorldObjectRuntimeState, tx: number, ty: number
 }
 
 /** Avatar and browser prediction share terrain/object collision semantics. */
-export function canAvatarStepInto(state: WorldObjectRuntimeState, step: NpcStepTarget, mover: "walker" | "boat" = "walker"): boolean {
+export function canAvatarStepInto(state: WorldObjectRuntimeState, step: NpcStepTarget, mover: U6MoverRuntime = "walker"): boolean {
   if (!state.worldObjects || !state.mapRuntime) return true;
   const objects = state.worldObjects;
   const topFirst = (a: WorldObject, b: WorldObject) => (Number(b.legacy_order) | 0) - (Number(a.legacy_order) | 0);
@@ -236,6 +237,7 @@ export function canAvatarStepInto(state: WorldObjectRuntimeState, step: NpcStepT
     mapTileAt: (x, y, z) => state.mapRuntime?.tileAt(x, y, z) || 0,
     terrainFlagsForTile: tile => objects.terrainType?.[tile & 0x7ff] || 0,
     tileFlags2ForTile: tile => objects.tileFlags2?.[tile & 0x7ff] || 0,
+    tileFlags1ForTile: tile => objects.tileFlags?.[tile & 0x7ff] || 0,
     objectsAt: (x, y, z) => activeObjectsAnchoredAt(state, x, y, z).slice().sort(topFirst).map(obj => ({ ...obj, type: Number(obj.type) })),
     objectFootprintTiles: obj => objectFootprintCells(obj, objects.tileFlags).map(cell => ({ x: cell.x, y: cell.y, tileId: cell.tile_id }))
   });
