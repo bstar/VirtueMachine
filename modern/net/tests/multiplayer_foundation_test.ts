@@ -24,8 +24,8 @@ const tipsy = normalizeAvatarProgressRuntime({ drunk_counter: 3, speaks_gargish:
 assert.deepEqual([tipsy.drunk_counter, tipsy.speaks_gargish], [3, true]);
 assert.deepEqual(
   [normalizeAvatarProgressRuntime({ drunk_counter: 0x10000, speaks_gargish: "yes" }).drunk_counter, normalizeAvatarProgressRuntime({ speaks_gargish: "yes" }).speaks_gargish],
-  [0xffff, false],
-  "the counter is clamped to a word and only true teaches Gargish"
+  [0xff, false],
+  "the counter is clamped to a byte, as DrunkCounter is, and only true teaches Gargish"
 );
 const migrated = migrateLegacyAvatarRuntime(Buffer.from(JSON.stringify({ world: { map_x: 400, map_y: 401, map_z: 1 } })).toString("base64"), [4], [1, 2, 3]);
 assert.deepEqual(migrated.position, { x: 400, y: 401, z: 1 });

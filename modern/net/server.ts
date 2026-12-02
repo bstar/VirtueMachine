@@ -68,6 +68,9 @@ const {
   u6VehicleStepDirRuntime, u6VehicleUseRuntime
 }: typeof import("../common/u6_vehicle.ts") = require("../common/u6_vehicle.ts");
 import type { U6VehicleRuntime } from "../common/u6_vehicle.ts";
+const {
+  U6_DRUNK_COUNTER_MASK, U6_HIC, u6DrunkStaggerRuntime, u6SoberHourRuntime, u6StepSqueezedRuntime
+}: typeof import("../common/u6_step.ts") = require("../common/u6_step.ts");
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
 const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
@@ -628,6 +631,14 @@ function advanceWorldClockMinute(clock: Parameters<typeof advanceWorldClockMinut
   });
 }
 
+/** DrunkCounter falls by one as each hour ends, for every character. */
+function soberHour(): void {
+  for (const c of state.characters) {
+    const progress = c.progress as AvatarProgressRuntime;
+    if (progress?.drunk_counter) progress.drunk_counter = u6SoberHourRuntime(progress.drunk_counter);
+  }
+}
+
 /** Advances the clock to wall time; reports whether any tick elapsed. */
 function updateAuthoritativeClock(state: ServerState): { clock: WorldClockRuntime; advanced: boolean } {
   const nowMs = requestTimeMs();
@@ -651,7 +662,10 @@ function updateAuthoritativeClock(state: ServerState): { clock: WorldClockRuntim
     if ((clock.tick % SERVER_TICKS_PER_MINUTE) === 0) {
       const hour = clock.time_h;
       advanceWorldClockMinute(clock);
-      if (clock.time_h !== hour) syncMoongates();
+      if (clock.time_h !== hour) {
+        syncMoongates();
+        soberHour();
+      }
       // C_0A33_1355 runs C_0A33_12F6(0) as time passes.
       clock.wind_dir = u6WindStepRuntime(clock.wind_dir, clockOsiRand);
       runStatusMinute();
@@ -1086,7 +1100,7 @@ function runHouseholdUse(character: ServerCharacterRuntime, type: number, target
         objectsChanged = inventoryChanged = true;
         break;
       case "drunk":
-        progress.drunk_counter = Math.min(0xffff, progress.drunk_counter + 1);
+        progress.drunk_counter = (progress.drunk_counter + 1) & U6_DRUNK_COUNTER_MASK;
         break;
       case "speaks_gargish":
         progress.speaks_gargish = true;
@@ -3040,18 +3054,27 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (!character) return;
     const progress = character.progress as AvatarProgressRuntime;
     // A dead character's turn is its return to Lord British's castle; the step is used up.
-    const revived = Number(result.body.seq) === progress.movement_seq + 1 && reviveIfDead(character);
+    const fresh = Number(result.body.seq) === progress.movement_seq + 1;
+    const revived = fresh && reviveIfDead(character);
+    // A character with no turn (paralyzed, asleep, dead) stays put; the step is used up.
+    const takesTurn = fresh && !revived && u6ActorTakesTurnRuntime(progress.stats);
     const before = { ...progress.position };
     const vehicle = progress.vehicle;
-    const step = vehicleStep(vehicle, before, Number(result.body.dx), Number(result.body.dy));
+    let asked = { dx: Number(result.body.dx), dy: Number(result.body.dy) };
+    const stagger = takesTurn && u6DirOfStepRuntime(asked.dx, asked.dy) >= 0 ? u6DrunkStaggerRuntime(progress.drunk_counter, osiRand) : null;
+    if (stagger !== null) {
+      pushAvatarConsoleLineRuntime(progress, U6_HIC);
+      asked = { dx: U6_DIR_INCR_X[stagger], dy: U6_DIR_INCR_Y[stagger] };
+    }
+    const step = vehicleStep(vehicle, before, asked.dx, asked.dy);
+    const canStepTo = (x: number, y: number, z: number) => takesTurn && !step.noWind
+      && x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5
+      && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, vehicle ? "boat" : "walker");
     try {
       applyAvatarMoveRuntime(progress, { seq: Number(result.body.seq), dx: step.dx, dy: step.dy },
-        // A character with no turn (paralyzed, asleep, dead) stays put; the step is used up.
-        (x, y, z) => !revived && !step.noWind && u6ActorTakesTurnRuntime(progress.stats)
-          && x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5
-          && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, vehicle ? "boat" : "walker"));
+        (x, y, z) => canStepTo(x, y, z) && !u6StepSqueezedRuntime(step.dx, step.dy, (ox, oy) => canStepTo(before.x + ox, before.y + oy, z)));
     } catch { sendError(res, 409, "invalid_move_command", "Movement sequence or direction is invalid"); return; }
-    if (step.noWind) pushAvatarConsoleLineRuntime(progress, U6_NO_WIND);
+    if (takesTurn && step.noWind) pushAvatarConsoleLineRuntime(progress, U6_NO_WIND);
     const moved = progress.position.x !== before.x || progress.position.y !== before.y || progress.position.z !== before.z;
     if (moved && vehicle) {
       vehicle.frame = u6VehicleFrameAfterStepRuntime(vehicle.type, vehicle.frame, u6DirOfStepRuntime(step.dx, step.dy));

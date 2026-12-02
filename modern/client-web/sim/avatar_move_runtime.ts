@@ -1,6 +1,7 @@
 import { clearFurnitureAvatarPoseRuntime, type FurnitureInteractionSimRuntime } from "./furniture_pose_runtime.ts";
 import { LEGACY_COMMAND_TYPE_RUNTIME } from "./legacy_command_runtime.ts";
 import { clampI32Runtime } from "./sim_utils_runtime.ts";
+import { u6StepSqueezedRuntime } from "../../common/u6_step.ts";
 
 export type AvatarMoveRuntimeMode = "avatar" | string;
 
@@ -125,7 +126,9 @@ export function applyAvatarMoveCommandRuntime(
     };
   }
 
-  if (deps.isBlockedAt(targetX, targetY, targetZ)) {
+  // C_1E0F_1B0E: a diagonal squeezed between two blocked cells is refused too.
+  if (deps.isBlockedAt(targetX, targetY, targetZ)
+      || u6StepSqueezedRuntime(dx, dy, (ox, oy) => !deps.isBlockedAt(sim.world.map_x + ox, sim.world.map_y + oy, targetZ))) {
     return {
       kind: "blocked",
       moved: false,

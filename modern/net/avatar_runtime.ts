@@ -109,7 +109,7 @@ export function normalizeAvatarProgressRuntime(
     party_members: Array.isArray(src.party_members) ? src.party_members.filter(Number.isInteger) : [1],
     stats: normalizeU6ActorStatsRuntime(src.stats, baselineStats),
     karma: normalizeU6KarmaRuntime(src.karma, baselineKarma),
-    drunk_counter: Number.isInteger(src.drunk_counter) ? Math.max(0, Math.min(0xffff, Number(src.drunk_counter))) : 0,
+    drunk_counter: Number.isInteger(src.drunk_counter) ? Math.max(0, Math.min(0xff, Number(src.drunk_counter))) : 0,
     speaks_gargish: src.speaks_gargish === true,
     on_quest: Number.isInteger(src.on_quest) ? Number(src.on_quest) & 0xff : 0,
     vehicle: normalizeU6VehicleRuntime(src.vehicle),

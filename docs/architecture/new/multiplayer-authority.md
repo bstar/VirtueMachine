@@ -217,4 +217,13 @@ Taking an object that is not OK to get (`C_27A1_18F5`: the OWNED bit 0x01 clear 
 - **Refusals aboard.** Cast, Get, Drop and Move (moving things out in the world) are refused with "<Verb>-Not while aboard ship!", as the game loop does. Attack is too, except from a ship. Use of another vehicle, the balloon plans, the cannon, a ladder or the staff is refused with "Not while aboard ship!" (`C_27A1_60F5`). The server answers interact with `409 not_while_aboard_ship`. Look and Talk still work, and Look at "aboard" names the vehicle without searching.
 - **Others see it.** Presence rows carry `vehicle_tile`, and other players draw the vehicle in place of the avatar.
 - **Deviation.** A dead character comes back in Lord British's castle while the world goes on, so the vehicle it rode is set down where it was.
-- **Not ported yet.** The ship (three objects, bow to stern, and its skiff), the balloon, horses, the silver horn and the staff, the raft's drift on Pass, and the rule that refuses a diagonal step squeezed between two blocked cells.
+- **Not ported yet.** The ship (three objects, bow to stern, and its skiff), the balloon, horses, the silver horn and the staff, and the raft's drift on Pass.
+
+## Steps
+
+`common/u6_step.ts` ports the rest of the leader's step (`C_1E0F_1B0E`), for every character on the server and in the client's prediction:
+
+- A diagonal step is refused when both cells beside it, along x and along y, are blocked, even if the cell it goes to is open. This applies on foot and by boat.
+- Past three drinks (`DrunkCounter > 3`), half the steps print "Hic!" and go a way rolled from 0 to 7. The client does not predict a drunk character's steps, and waits for the server's place instead.
+- `DrunkCounter` wraps as the original's unsigned char does, and falls by one as each game hour ends, for every character.
+- Not ported: the original slides a blocked diagonal step along x or y when walking with the mouse, but the client has no mouse walking.

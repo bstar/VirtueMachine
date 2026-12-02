@@ -1133,6 +1133,8 @@ type AppState = {
   speaksGargish: boolean;
   /** The skiff or raft the character rides (IN_VEHICLE), from the server; null on foot. */
   vehicle: U6VehicleRuntime | null;
+  /** DrunkCounter, from the server: past three, the server staggers steps the client cannot foresee. */
+  drunkCounter: number;
   loopHealth: AppLoopHealthState;
   mapCtx: U6MapRuntime | null;
   mouseInCanvas: boolean;
@@ -1556,6 +1558,7 @@ const state: AppState = {
   consolePlural: true,
   speaksGargish: false,
   vehicle: null,
+  drunkCounter: 0,
   converseArchiveA: null,
   converseArchiveB: null,
   converseArchiveDiag: "",
@@ -4023,7 +4026,7 @@ async function syncAuthoritativeAvatar(): Promise<void> {
 function applyAuthoritativeAvatarProgress(raw: unknown): void {
   if (!raw || typeof raw !== "object") throw new Error("Missing authoritative avatar state");
   const progress = raw as {
-    movement_seq?: unknown; party_members?: unknown; speaks_gargish?: unknown; vehicle?: unknown;
+    movement_seq?: unknown; party_members?: unknown; speaks_gargish?: unknown; vehicle?: unknown; drunk_counter?: unknown;
     position?: { x?: unknown; y?: unknown; z?: unknown };
   };
   const p = progress.position;
@@ -4031,6 +4034,7 @@ function applyAuthoritativeAvatarProgress(raw: unknown): void {
   authoritativeMoveSeq = Number(progress.movement_seq);
   if (typeof progress.speaks_gargish === "boolean") state.speaksGargish = progress.speaks_gargish;
   state.vehicle = normalizeU6VehicleRuntime(progress.vehicle);
+  state.drunkCounter = Number.isInteger(progress.drunk_counter) ? Number(progress.drunk_counter) : 0;
   if (Array.isArray(progress.party_members) && progress.party_members.every(v => typeof v === "number" && Number.isInteger(v))) {
     state.sim.partyMembers = progress.party_members.slice();
     state.sim.partySize = progress.party_members.length;
@@ -4043,11 +4047,12 @@ function applyAuthoritativeAvatarProgress(raw: unknown): void {
 /**
  * The step the client shows for a move asked: as asked on foot or steered,
  * or the raft's way with the wind and the flow. Null when the server must
- * answer first (no wind for the balloon).
+ * answer first: no wind for the balloon, or a drunk's stagger ("Hic!").
  */
 function vehicleStepPrediction(sim: AppSimState, dx: number, dy: number): { dx: number; dy: number } | null {
   const vehicle = state.vehicle;
   const asked = u6DirOfStepRuntime(dx, dy);
+  if (isNetAuthenticated() && state.drunkCounter > 3) return null;
   if (!vehicle || asked < 0) return { dx, dy };
   const { map_x: x, map_y: y, map_z: z } = sim.world;
   const dir = u6VehicleStepDirRuntime({
