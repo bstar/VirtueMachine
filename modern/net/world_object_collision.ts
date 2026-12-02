@@ -227,13 +227,17 @@ function bridgeCoversCell(state: WorldObjectRuntimeState, tx: number, ty: number
 }
 
 /** Avatar and browser prediction share terrain/object collision semantics. */
-export function canAvatarStepInto(state: WorldObjectRuntimeState, step: NpcStepTarget, mover: U6MoverRuntime = "walker"): boolean {
+export function canAvatarStepInto(
+  state: WorldObjectRuntimeState, step: NpcStepTarget, mover: U6MoverRuntime = "walker",
+  shipFrom: { x: number; y: number; facing: number } | null = null
+): boolean {
   if (!state.worldObjects || !state.mapRuntime) return true;
   const objects = state.worldObjects;
   const topFirst = (a: WorldObject, b: WorldObject) => (Number(b.legacy_order) | 0) - (Number(a.legacy_order) | 0);
   return !isBlockedAtRuntime(Number(step.to_x), Number(step.to_y), Number(step.to_z), {
     avatarEntityId: 1,
     mover,
+    shipFrom,
     mapTileAt: (x, y, z) => state.mapRuntime?.tileAt(x, y, z) || 0,
     terrainFlagsForTile: tile => objects.terrainType?.[tile & 0x7ff] || 0,
     tileFlags2ForTile: tile => objects.tileFlags2?.[tile & 0x7ff] || 0,

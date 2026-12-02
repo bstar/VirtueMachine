@@ -81,4 +81,14 @@ assert.equal(isBlockedAtRuntime(10, 20, 0, balloon({
 }, (t) => (t === 0x400 || t === 0x401 ? 0x80 : 0))), false, "one anchored beside it");
 assert.equal(isBlockedAtRuntime(10, 20, 0, balloon({ entities: [{ id: 2, x: 10, y: 20, z: 0 }] })), true, "a creature in the way");
 
+// The ship swims: deep water only (TERRAIN_FLAG_01 and 02), and it passes over
+// another ship's part ahead of or behind it along its facing.
+const shipMover = (o: Parameters<typeof deps>[0], from = { x: 10, y: 21, facing: 0 }) => ({ ...deps(o), mover: "ship" as const, shipFrom: from });
+const deepSea = (tile: number) => (tile === 0x001 ? 0x03 : tile === 0x400 ? 0x22 : 0);
+assert.equal(isBlockedAtRuntime(10, 20, 0, shipMover({ terrain: deepSea })), false, "deep water");
+assert.equal(isBlockedAtRuntime(10, 20, 0, shipMover({ terrain: () => 0x01 })), true, "shallows a skiff could take");
+assert.equal(isBlockedAtRuntime(10, 20, 0, shipMover({ terrain: deepSea, objectsAt: on([{ type: 0x19c }]) })), false, "a ship's part ahead");
+assert.equal(isBlockedAtRuntime(10, 20, 0, shipMover({ terrain: deepSea, objectsAt: on([{ type: 0x19c }]) }, { x: 11, y: 20, facing: 0 })), true, "one beside it");
+assert.equal(isBlockedAtRuntime(10, 20, 0, shipMover({ terrain: deepSea, objectsAt: on([{ type: 1 }]) })), true, "anything else");
+
 console.log("collision_runtime_test: ok");

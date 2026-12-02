@@ -1216,6 +1216,9 @@ async function main() {
     const ropeRows = surfaceRows.filter((obj) => (Number(obj.type) & 0x3ff) === 0x11c && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
     assert.ok(ropeRows.length >= 5, "five ropes lie on the surface");
     const ropeKeys: string[] = [];
+    // A sixth, taken first, becomes the deed to ship 5.
+    assert.ok(ropeRows.length >= 6, "six ropes lie on the surface");
+    const deedKey = await takeAt(ropeRows[5]);
     for (const rope of ropeRows.slice(0, 5)) ropeKeys.push(await takeAt(rope));
     // A peer gem (C_27A1_319F): the orb, carried, becomes a pair of gems. Use shows the peer map round the user and uses one up.
     await stopServer();
@@ -1232,6 +1235,9 @@ async function main() {
         assert.ok(part, "the carried rope is persisted");
         Object.assign(part, { type, frame: 0, shape_type: type, source_area: 0, source_index: 0 });
       }
+      const deed = rawDeltas.spawned?.find((obj) => String(obj.object_key) === deedKey);
+      assert.ok(deed, "the sixth rope is persisted");
+      Object.assign(deed, { type: 0x095, frame: 0, shape_type: 0x095, amount: 5 << 8, source_area: 0, source_index: 0 });
       db.prepare("UPDATE records SET json=? WHERE name='world_object_deltas.json'").run(JSON.stringify(rawDeltas));
       db.close();
     }
@@ -1279,6 +1285,46 @@ async function main() {
       const folded = (left.body?.added as ContractWorldObjectRow[] | undefined)?.[0];
       assert.deepEqual([left.status, left.body?.vehicle, Number(folded?.type) & 0x3ff, Number(folded?.frame) & 0x3f],
         [200, null, 0x1a4, 0], JSON.stringify(left.body));
+    }
+
+    // A ship (C_27A1_5289): each of its three parts is used by its middle, whose quality names the deed it wants.
+    // Boarded, the bow and stern leave the map with it; it moves and turns as one.
+    {
+      const useAt = (targetKey: string, requestId: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+        actor_id: aliasCharacterId, target_key: targetKey, request_id: requestId
+      }));
+      await placeDoorTestActor(311, 444);
+      assert.equal((await useAt("a1ai39c", "ship-deed-wanted")).body?.message_text, "A deed is required.", "the bow's middle wants deed 8");
+      await placeDoorTestActor(589, 119);
+      assert.equal((await useAt("a04i232", "ship-out-of-range")).body?.message_text, "Out of range!", "a step from the bow is two from the middle");
+      await placeDoorTestActor(591, 118);
+      const boarded = await useAt("a04i232", "ship-boarded");
+      assert.deepEqual([boarded.status, boarded.body?.vehicle, boarded.body?.position],
+        [200, { type: 0x19c, frame: 15, hp: 100, parts: { bow: { amount: 150, status: 0 }, stern: { amount: 150, status: 0 } } }, { x: 591, y: 119, z: 0 }],
+        JSON.stringify(boarded.body));
+      assert.deepEqual(((boarded.body?.removed ?? []) as ContractWorldObjectRow[]).map((obj) => obj.object_key).sort(), ["a04i232", "a04i233", "a04i234"]);
+      const avatar = await rawJsonFetch(baseUrl, "/api/world/avatar", { headers: { ...authHeaders, "x-vm-character-id": aliasCharacterId } });
+      let seq = Number(avatar.body?.progress?.movement_seq);
+      const sail = async (dx: number, dy: number) => {
+        seq += 1;
+        const moved = await rawJsonFetch(baseUrl, "/api/world/avatar/move", jsonPost(authHeaders, { actor_id: aliasCharacterId, seq, dx, dy }));
+        const p = moved.body?.progress;
+        return [p?.position?.x, p?.position?.y, p?.vehicle?.frame];
+      };
+      // West along the quay, facing west (frame 15); the land to the north stops it; south it turns (frame 13),
+      // a diagonal keeps its facing unless it must turn (MACRO_A).
+      assert.deepEqual(await sail(-1, 0), [590, 119, 15]);
+      assert.deepEqual(await sail(0, -1), [590, 119, 15], "land");
+      assert.deepEqual(await sail(0, 1), [590, 120, 13]);
+      assert.deepEqual(await sail(1, 1), [591, 121, 13]);
+      assert.equal((await useAt("aboard", "ship-at-sea")).body?.message_text, "Only next to land.", "a ship looks only to its sides");
+      assert.deepEqual(await sail(-1, 0), [590, 121, 15]);
+      assert.deepEqual(await sail(1, -1), [591, 120, 11]);
+      assert.deepEqual(await sail(1, -1), [592, 119, 11]);
+      // Beside the quay, facing east: it is set down there, its bow ahead and its stern behind.
+      const left = await useAt("aboard", "ship-left");
+      assert.deepEqual((left.body?.added as ContractWorldObjectRow[] | undefined)?.map((o) => [Number(o.frame), Number(o.x), Number(o.y), Number(o.amount), Number(o.status)]),
+        [[11, 592, 119, 100, 1], [3, 593, 119, 150, 0], [19, 591, 119, 150, 0]], JSON.stringify(left.body));
     }
 
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");

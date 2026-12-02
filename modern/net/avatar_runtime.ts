@@ -30,6 +30,12 @@ export type AvatarProgressRuntime = {
   /** The skiff or raft the character rides (IN_VEHICLE), whose place is the character's; null on foot. */
   vehicle: U6VehicleRuntime | null;
   /**
+   * Skiffs taken aboard a ship, first the newest: the original keeps them in
+   * the vehicle actor's inventory, which outlives the ship, so they come
+   * back with the next ship boarded. Use of a ship at sea leaves by the first.
+   */
+  stowed_skiffs: U6VehicleRuntime[];
+  /**
    * CaughtFish, kept per character: the game hour (`u6GameHourRuntime`) of the
    * last catch, or -1. The original clears it whenever the hour changes.
    */
@@ -113,6 +119,9 @@ export function normalizeAvatarProgressRuntime(
     speaks_gargish: src.speaks_gargish === true,
     on_quest: Number.isInteger(src.on_quest) ? Number(src.on_quest) & 0xff : 0,
     vehicle: normalizeU6VehicleRuntime(src.vehicle),
+    stowed_skiffs: Array.isArray(src.stowed_skiffs)
+      ? src.stowed_skiffs.map(normalizeU6VehicleRuntime).filter((v): v is U6VehicleRuntime => v !== null)
+      : [],
     fish_caught_hour: Number.isInteger(src.fish_caught_hour) ? Number(src.fish_caught_hour) : -1,
     console_log: normalizeConsoleLogRuntime(src.console_log),
     console_seq: Number.isInteger(src.console_seq) ? Math.max(0, Number(src.console_seq)) : 0

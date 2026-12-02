@@ -65,6 +65,8 @@ const { u6SubKarmaRuntime, u6TalkAddKarmaRuntime }: typeof import("../common/u6_
 const {
   U6_ABOARD_TARGET_KEY, U6_DIR_INCR_X, U6_DIR_INCR_Y, U6_NO_WIND, U6_NOT_ABOARD_SHIP, U6_OBJ_DEED, U6_UNBOARD_STATUS,
   U6_BALLOON_INFLATED_FRAME, U6_BALLOON_ROOM_OFFSETS, U6_OBJ_BALLOON: U6_OBJ_INFLATED_BALLOON, u6MoverRuntime,
+  U6_OBJ_SHIP, U6_SHIP_MIDDLE_FRAME_FIRST, U6_SHIP_STERN_FRAME_FIRST, u6LandCheckOffsetsRuntime, u6ShipFacingRuntime,
+  u6ShipHeadStepRuntime, u6ShipPartsRuntime,
   u6BoardRuntime, u6UseRefusedAboardRuntime, u6VerbRefusedAboardRuntime, u6DirOfStepRuntime, u6IsBoardableBoatRuntime, u6UnboardObjectRuntime, u6VehicleFrameAfterStepRuntime,
   u6VehicleStepDirRuntime, u6VehicleUseRuntime
 }: typeof import("../common/u6_vehicle.ts") = require("../common/u6_vehicle.ts");
@@ -1353,38 +1355,81 @@ function useDeflatedBalloon(target: WorldObject, character: ServerCharacterRunti
 }
 
 /**
- * A skiff or raft (C_27A1_5289, `common/u6_vehicle.ts`): Use boards it, and
- * Use of the one the character rides (`target_key: "aboard"`, target null)
- * leaves it beside land, setting it down where it floats (Unboard).
+ * A vehicle (C_27A1_5289, `common/u6_vehicle.ts`): Use boards it, and Use of
+ * the one the character rides (`target_key: "aboard"`, target null) leaves it
+ * beside land, setting it down where it floats (Unboard). A ship is used by
+ * its middle, whichever part is chosen; at sea it is left by a skiff it
+ * carries, if any.
  */
 function useVehicle(target: WorldObject | null, character: ServerCharacterRuntime, onMap: boolean) {
   const progress = character.progress as AvatarProgressRuntime;
   const at = progress.position;
   const riding = progress.vehicle;
+  const head = target ? shipHead(target) : null;
   const shown = target ?? vehicleObjectView(riding as U6VehicleRuntime, at);
   const carried = target ? carriedObjectsInLinkOrder(String(character.character_id)) : [];
+  const isShip = (Number(shown.type) & 0x3ff) === U6_OBJ_SHIP;
   const plan = u6VehicleUseRuntime({
-    type: Number(shown.type), quality: target ? qualityOf(target) : 0, onMap: !target || onMap, own: !target,
-    inReach: !!target && !useOutOfRange(target, at, onMap),
+    type: Number(shown.type), quality: head ? qualityOf(head) : 0, onMap: !target || onMap, own: !target,
+    // CLOSE_ENOUGH(1) to the ship's middle; anything else within a step of its nearest tile.
+    inReach: !!head && (isShip
+      ? onMap && Number(head.z) === at.z && Math.abs(Number(head.x) - at.x) <= 1 && Math.abs(Number(head.y) - at.y) <= 1
+      : !useOutOfRange(head, at, onMap)),
     hasDeed: (quality) => carried.some((obj) => (Number(obj.type) & 0x3ff) === U6_OBJ_DEED && qualityOf(obj) === quality),
-    // C_27A1_51C4: a walker could step to one of the eight cells round it.
-    nextToLand: !target && U6_DIR_INCR_X.some((dx, dir) =>
-      canAvatarStepInto(state, { to_x: at.x + dx, to_y: at.y + U6_DIR_INCR_Y[dir], to_z: at.z }))
+    // C_27A1_51C4: a walker could step beside it.
+    nextToLand: !target && u6LandCheckOffsetsRuntime(riding as U6VehicleRuntime).some(([dx, dy]) =>
+      canAvatarStepInto(state, { to_x: at.x + dx, to_y: at.y + dy, to_z: at.z })),
+    skiffAboard: progress.stowed_skiffs.length > 0
   });
   const result = {
     ...idleUseResult(shown), ok: plan.kind !== "refuse", message: WORLD_USE_MESSAGE.TEXT,
     message_text: plan.kind === "refuse" ? plan.line : "", object_revision: (stateCheckpoint?.seq || 0) + 1
   };
   if (plan.kind === "refuse") return result;
-  if (plan.kind === "unboard") result.added.push(setVehicleDown(progress));
-  if (plan.kind === "board" && target) {
-    progress.vehicle = u6BoardRuntime({ type: Number(target.type), frame: Number(target.frame), amount: Number(target.amount) });
-    progress.position = { x: Number(target.x) | 0, y: Number(target.y) | 0, z: Number(target.z) | 0 };
-    deleteWorldObjectRuntime(state, target);
-    result.removed.push({ ...target });
+  if (plan.kind === "unboard") result.added.push(...setVehicleDown(progress));
+  if (plan.kind === "unboard_to_skiff") {
+    // Unboard(0): the ship stays where it is, and the party boards the skiff there.
+    result.added.push(...setVehicleDown(progress));
+    progress.vehicle = progress.stowed_skiffs.shift() ?? null;
+  }
+  if (plan.kind === "board" && head) {
+    const middle = isShip ? (Number(head.frame) & 0x3f) >= U6_SHIP_MIDDLE_FRAME_FIRST && (Number(head.frame) & 0x3f) < U6_SHIP_STERN_FRAME_FIRST : true;
+    if (!middle) return result; // Board finds no middle: nothing happens.
+    // Board: a skiff ridden onto a ship goes aboard it.
+    if (riding) progress.stowed_skiffs.unshift(riding);
+    const vehicle = u6BoardRuntime({ type: Number(head.type), frame: Number(head.frame), amount: Number(head.amount) });
+    const boarded = [head];
+    if (isShip) {
+      const [bow, stern] = u6ShipPartsRuntime(vehicle.frame).map((part) => activeObjectsAnchoredAt(state, Number(head.x) + part.dx, Number(head.y) + part.dy, Number(head.z))
+        .find((obj: WorldObject) => (Number(obj.type) & 0x3ff) === U6_OBJ_SHIP && (Number(obj.frame) & 0x3f) === part.frame) ?? null);
+      const kept = (obj: WorldObject | null) => (obj ? { amount: Number(obj.amount) & 0xffff, status: Number(obj.status) & 0xff } : null);
+      vehicle.parts = { bow: kept(bow), stern: kept(stern) };
+      for (const part of [bow, stern]) if (part) boarded.push(part);
+    }
+    progress.vehicle = vehicle;
+    progress.position = { x: Number(head.x) | 0, y: Number(head.y) | 0, z: Number(head.z) | 0 };
+    for (const obj of boarded) {
+      deleteWorldObjectRuntime(state, obj);
+      result.removed.push({ ...obj });
+    }
   }
   refreshWorldObjectIndexes(state);
   return { ...result, changed: true, position: { ...progress.position }, vehicle: progress.vehicle };
+}
+
+/**
+ * COMBAT_getHead for a ship part: its tile's terrain flag leads a step to
+ * the OBJ_19C there with the opposite flag, its middle. Anything else, or a
+ * part with none there, is its own head.
+ */
+function shipHead(target: WorldObject): WorldObject {
+  if ((Number(target.type) & 0x3ff) !== U6_OBJ_SHIP) return target;
+  const terrainType = state.worldObjects.terrainType;
+  const terrainOf = (obj: WorldObject) => Number(terrainType?.[Number(obj.tile_id) & 0x7ff] ?? 0);
+  const step = u6ShipHeadStepRuntime(terrainOf(target));
+  if (!step) return target;
+  return activeObjectsAnchoredAt(state, Number(target.x) + step.dx, Number(target.y) + step.dy, Number(target.z))
+    .find((obj: WorldObject) => (Number(obj.type) & 0x3ff) === U6_OBJ_SHIP && (terrainOf(obj) & step.flag) !== 0) ?? target;
 }
 
 /** The vehicle a character rides, as the object it would be where the character is. */
@@ -1396,14 +1441,26 @@ function vehicleObjectView(vehicle: U6VehicleRuntime, at: CellRuntime): WorldObj
   } as WorldObject;
 }
 
-/** Unboard: the vehicle goes back on the map where the character is, and the character is on foot. */
-function setVehicleDown(progress: AvatarProgressRuntime): WorldObject {
-  const left = u6UnboardObjectRuntime(progress.vehicle as U6VehicleRuntime);
+/**
+ * Unboard: the vehicle goes back on the map where the character is, and the
+ * character is on foot. A ship's bow and stern go back ahead of and behind it.
+ */
+function setVehicleDown(progress: AvatarProgressRuntime): WorldObject[] {
+  const vehicle = progress.vehicle as U6VehicleRuntime;
+  const left = u6UnboardObjectRuntime(vehicle);
+  const { x, y, z } = progress.position;
   progress.vehicle = null;
-  return spawnMapObjectRuntime(state, {
-    ...left, status: U6_UNBOARD_STATUS, x: progress.position.x, y: progress.position.y, z: progress.position.z,
-    objectKey: `vehicle:${left.type}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
+  const spawn = (obj: { type: number; frame: number; amount: number; status: number; x: number; y: number }) => spawnMapObjectRuntime(state, {
+    ...obj, z, objectKey: `vehicle:${obj.type}:${nodeCrypto.randomUUID()}`, baseTiles: worldBaseTiles()
   });
+  const added = [spawn({ ...left, status: U6_UNBOARD_STATUS, x, y })];
+  if ((vehicle.type & 0x3ff) === U6_OBJ_SHIP && vehicle.parts) {
+    for (const part of u6ShipPartsRuntime(vehicle.frame)) {
+      const kept = vehicle.parts[part.role];
+      if (kept) added.push(spawn({ type: U6_OBJ_SHIP, frame: part.frame, amount: kept.amount, status: kept.status, x: x + part.dx, y: y + part.dy }));
+    }
+  }
+  return added;
 }
 
 /**
@@ -3104,7 +3161,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const step = vehicleStep(vehicle, before, asked.dx, asked.dy);
     const canStepTo = (x: number, y: number, z: number) => takesTurn && !step.noWind
       && x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5
-      && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, u6MoverRuntime(vehicle));
+      && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, u6MoverRuntime(vehicle),
+        vehicle ? { x: before.x, y: before.y, facing: u6ShipFacingRuntime(vehicle.frame) } : null);
     try {
       applyAvatarMoveRuntime(progress, { seq: Number(result.body.seq), dx: step.dx, dy: step.dy },
         (x, y, z) => canStepTo(x, y, z) && !u6StepSqueezedRuntime(step.dx, step.dy, (ox, oy) => canStepTo(before.x + ox, before.y + oy, z)));

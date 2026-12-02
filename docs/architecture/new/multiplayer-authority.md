@@ -217,7 +217,18 @@ Taking an object that is not OK to get (`C_27A1_18F5`: the OWNED bit 0x01 clear 
 - **Refusals aboard.** Cast, Get, Drop and Move (moving things out in the world) are refused with "<Verb>-Not while aboard ship!", as the game loop does. Attack is too, except from a ship. Use of another vehicle, the balloon plans, the cannon, a ladder or the staff is refused with "Not while aboard ship!" (`C_27A1_60F5`). The server answers interact with `409 not_while_aboard_ship`. Look and Talk still work, and Look at "aboard" names the vehicle without searching.
 - **Others see it.** Presence rows carry `vehicle_tile`, and other players draw the vehicle in place of the avatar.
 - **Deviation.** A dead character comes back in Lord British's castle while the world goes on, so the vehicle it rode is set down where it was.
-- **Not ported yet.** The ship (three objects, bow to stern, and its skiff), horses, the silver horn and the staff.
+- **Not ported yet.** Horses, the silver horn and the staff, the ship's cannons, and movement points (each vehicle's cost per step, by wind or flow).
+
+## The ship
+
+A ship is three objects of OBJ_19C on the map: the bow (frames 0..7), the middle (8..15) and the stern (16..23). Each has two frames per facing, and the odd one is drawn. The bow lies a step ahead of the middle in its facing, and the stern a step behind.
+
+- **Use.** Any part is used by its middle (`COMBAT_getHead`): a bow's or stern's tile names, by its terrain flag, the way to the middle. The middle's quality names the deed it wants, and the user must stand within a step of the middle.
+- **Boarding.** The character becomes the ship at the middle's place. The bow and stern leave the map with it, kept with their amounts and statuses in the character's vehicle, and the client draws them ahead and behind. A skiff ridden onto a ship goes aboard (Board's `Unboard(1)`).
+- **Sailing.** The ship swims. Ground and object tiles must carry both `TERRAIN_FLAG_01` and `TERRAIN_FLAG_02` (deep water), or be `IsTileIg`. It passes over ship parts ahead of or behind it along its facing. It goes where it is steered, and turns as a skiff does (MACRO_A), its middle to frame 9 + 2 × facing.
+- **Leaving.** It is next to land when a walker could step to either of its sides (`C_27A1_51C4` looks only there). It is then set down with its bow and stern; the middle loses its quality, as AddMapObj gives it none, so no deed is asked again. At sea, a ship that carries a skiff is left by it (`Unboard(0)`): the ship stays, and the character rides the skiff from the ship's cell. Otherwise it is "Only next to land.".
+- **Skiffs aboard.** The original keeps them in the vehicle actor's inventory, which outlives the ship, so they come back with the next ship boarded. Each character keeps its own (`stowed_skiffs`).
+- **Deviation.** In the original, the bow and stern stay on the map while the ship is sailed, so other boats are stopped by them. Here they leave the map with the ship, so other players' boats can pass over them. Other players still see the whole ship, drawn from the middle's tile in presence.
 
 ## The balloon
 

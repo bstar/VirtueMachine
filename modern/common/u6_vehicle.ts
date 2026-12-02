@@ -7,7 +7,8 @@
  *
  * Multiplayer: each character boards on its own, and the vehicle it rides is
  * kept in its progress. The balloon (C_27A1_49C3 inflates it) flies, and
- * only with the wind. The ship is not ported yet.
+ * only with the wind. The ship is three objects, bow, middle and stern; the
+ * middle is the one boarded, and the bow and stern go with it.
  */
 
 export const U6_OBJ_DEED = 0x095;
@@ -29,13 +30,70 @@ export const U6_ABOARD_TARGET_KEY = "aboard";
 export const U6_NOT_ABOARD_SHIP = "Not while aboard ship!";
 export const U6_NO_WIND = "Thou canst not move without wind!";
 
+/** A ship's bow or stern as it lay on the map; its frame follows the middle's. */
+export type U6ShipPartRuntime = { amount: number; status: number };
+
 /** What a character rides: Party[Active] while IN_VEHICLE. */
 export type U6VehicleRuntime = {
   type: number;
   frame: number;
   /** HitPoints, from the vehicle object's GetQuan. */
   hp: number;
+  /** A ship's bow and stern, which leave the map with it while it is ridden. */
+  parts?: { bow: U6ShipPartRuntime | null; stern: U6ShipPartRuntime | null };
 };
+
+/** A ship's frames: bow 0..7, middle 8..15, stern 16..23, each two per facing (the odd one drawn). */
+export const U6_SHIP_MIDDLE_FRAME_FIRST = 8;
+export const U6_SHIP_STERN_FRAME_FIRST = 16;
+
+/** A ship's facing, 0 to 3 from north round to west, from any of its frames. */
+export function u6ShipFacingRuntime(frame: number): number {
+  return (frame & 6) >> 1;
+}
+
+/**
+ * Where a ship's bow and stern lie from its middle, and their frames
+ * (C_1E0F_0664): the bow a step ahead in its facing, the stern a step behind.
+ */
+export function u6ShipPartsRuntime(middleFrame: number): Array<{ role: "bow" | "stern"; frame: number; dx: number; dy: number }> {
+  const dir = u6ShipFacingRuntime(middleFrame) << 1;
+  const dx = U6_DIR_INCR_X[dir];
+  const dy = U6_DIR_INCR_Y[dir];
+  return [
+    { role: "bow", frame: middleFrame - 8, dx, dy },
+    // 0 - d, not -d: no negative zero.
+    { role: "stern", frame: middleFrame + 8, dx: 0 - dx, dy: 0 - dy }
+  ];
+}
+
+/**
+ * OBJ_getHead for a ship part: its tile's terrain names, by one of
+ * TERRAIN_FLAG_80, 40, 20 or 10, the way to the middle, which carries the
+ * opposite flag. A tile with none of them alone (the middle's) is the head.
+ */
+export function u6ShipHeadStepRuntime(terrain: number): { dx: number; dy: number; flag: number } | null {
+  switch (terrain & 0xf0) {
+    case 0x80: return { dx: 0, dy: -1, flag: 0x20 };
+    case 0x40: return { dx: 1, dy: 0, flag: 0x10 };
+    case 0x20: return { dx: 0, dy: 1, flag: 0x80 };
+    case 0x10: return { dx: -1, dy: 0, flag: 0x40 };
+    default: return null;
+  }
+}
+
+/**
+ * C_27A1_51C4: the cells where a walker must be able to step for the
+ * vehicle to be next to land. A ship looks only to its two sides (by its
+ * frame's bit 2, as the original does); anything else all round.
+ */
+export function u6LandCheckOffsetsRuntime(vehicle: U6VehicleRuntime): Array<readonly [number, number]> {
+  if ((vehicle.type & 0x3ff) === U6_OBJ_SHIP) {
+    const dir = vehicle.frame & 2;
+    return [(dir + 2) & 7, (dir + 6) & 7].map((d) => [U6_DIR_INCR_X[d], U6_DIR_INCR_Y[d]] as const);
+  }
+  return U6_DIR_INCR_X.map((dx, d) => [dx, U6_DIR_INCR_Y[d]] as const);
+}
 
 /** DirIncrX and DirIncrY: 0 north, round clockwise to 7 north-west. */
 export const U6_DIR_INCR_X = [0, 1, 1, 1, 0, -1, -1, -1] as const;
@@ -60,15 +118,20 @@ const FLOW_TILE_END = 0x010;
 /** Whether the type is one this port boards. */
 export function u6IsBoardableBoatRuntime(type: unknown): boolean {
   const t = Number(type) & 0x3ff;
-  return t === U6_OBJ_SKIFF || t === U6_OBJ_RAFT || t === U6_OBJ_BALLOON;
+  return t === U6_OBJ_SKIFF || t === U6_OBJ_RAFT || t === U6_OBJ_BALLOON || t === U6_OBJ_SHIP;
 }
 
-/** Who steps, for C_1E0F_000F: a walker, a skiff or raft (they swim), or the balloon (class 0x3d flies). */
-export type U6MoverRuntime = "walker" | "boat" | "balloon";
+/**
+ * Who steps, for C_1E0F_000F: a walker, a skiff or raft (they float on any
+ * water), the ship (class 0x2d swims: deep water only), or the balloon
+ * (class 0x3d flies).
+ */
+export type U6MoverRuntime = "walker" | "boat" | "ship" | "balloon";
 
 export function u6MoverRuntime(vehicle: U6VehicleRuntime | null): U6MoverRuntime {
   if (!vehicle) return "walker";
-  return (vehicle.type & 0x3ff) === U6_OBJ_BALLOON ? "balloon" : "boat";
+  const t = vehicle.type & 0x3ff;
+  return t === U6_OBJ_BALLOON ? "balloon" : t === U6_OBJ_SHIP ? "ship" : "boat";
 }
 
 /** Whether Pass moves the vehicle with the wind (the game loop's Pass, aboard a raft or balloon, calls C_1E0F_1B0E). */
@@ -113,9 +176,15 @@ export function u6TurnFacingRuntime(dir: number, facing: number): number {
   return facing;
 }
 
-/** A vehicle's frame after it steps (C_1E0F_0664): a skiff faces its way; a raft has one frame. */
+/**
+ * A vehicle's frame after it steps (C_1E0F_0664): a skiff faces its way, a
+ * ship's middle turns to frame 9 + 2 × facing; a raft has one frame.
+ */
 export function u6VehicleFrameAfterStepRuntime(type: number, frame: number, dir: number): number {
-  return (type & 0x3ff) === U6_OBJ_SKIFF ? u6TurnFacingRuntime(dir, frame & 3) : frame;
+  const t = type & 0x3ff;
+  if (t === U6_OBJ_SKIFF) return u6TurnFacingRuntime(dir, frame & 3);
+  if (t === U6_OBJ_SHIP) return 9 + (u6TurnFacingRuntime(dir, u6ShipFacingRuntime(frame)) << 1);
+  return frame;
 }
 
 /**
@@ -153,19 +222,26 @@ export function u6VerbRefusedAboardRuntime(verb: string, vehicle: U6VehicleRunti
 export type U6VehicleUseRuntime =
   | { kind: "refuse"; line: string }
   | { kind: "board" }
-  | { kind: "unboard" };
+  | { kind: "unboard" }
+  /** Unboard(0): a ship at sea is left by the skiff it carries. */
+  | { kind: "unboard_to_skiff" };
 
 /**
  * C_27A1_5289, the Use of a vehicle. `own` is whether it is the one the
  * character rides; `nextToLand` whether a walker could step beside it
- * (C_27A1_51C4). A skiff or ship with a quality wants a deed of that quality.
+ * (C_27A1_51C4); `skiffAboard` whether a ship carries a skiff to leave by
+ * at sea. A skiff or ship with a quality wants a deed of that quality.
  */
 export function u6VehicleUseRuntime(args: {
   type: number; quality: number; onMap: boolean; own: boolean; inReach: boolean;
-  hasDeed: (quality: number) => boolean; nextToLand: boolean;
+  hasDeed: (quality: number) => boolean; nextToLand: boolean; skiffAboard?: boolean;
 }): U6VehicleUseRuntime {
   const type = args.type & 0x3ff;
-  if (args.own) return args.nextToLand ? { kind: "unboard" } : { kind: "refuse", line: "Only next to land." };
+  if (args.own) {
+    if (args.nextToLand) return { kind: "unboard" };
+    if (type === U6_OBJ_SHIP && args.skiffAboard) return { kind: "unboard_to_skiff" };
+    return { kind: "refuse", line: "Only next to land." };
+  }
   if (!args.onMap) return { kind: "refuse", line: "Not usable" };
   if ((type === U6_OBJ_SHIP || type === U6_OBJ_SKIFF) && args.quality !== 0 && !args.hasDeed(args.quality)) {
     return { kind: "refuse", line: "A deed is required." };
@@ -175,8 +251,8 @@ export function u6VehicleUseRuntime(args: {
 }
 
 /**
- * The vehicle a character becomes on boarding the object (Board). Only a
- * skiff may board another vehicle (a ship), so that waits on the ship.
+ * The vehicle a character becomes on boarding the object (Board). A ship's
+ * bow and stern are added by the caller, which finds them on the map.
  */
 export function u6BoardRuntime(obj: { type: number; frame: number; amount: number }): U6VehicleRuntime {
   return { type: obj.type & 0x3ff, frame: obj.frame & 0x3f, hp: obj.amount & 0xff };
@@ -202,10 +278,22 @@ export const U6_BALLOON_ROOM_OFFSETS: ReadonlyArray<readonly [number, number]> =
   [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]
 ];
 
+function normalizeShipPartRuntime(value: unknown): U6ShipPartRuntime | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (!Number.isInteger(v.amount) || !Number.isInteger(v.status)) return null;
+  return { amount: Number(v.amount) & 0xffff, status: Number(v.status) & 0xff };
+}
+
 /** A stored vehicle, or null when it is not one. */
 export function normalizeU6VehicleRuntime(value: unknown): U6VehicleRuntime | null {
   if (!value || typeof value !== "object") return null;
   const v = value as Record<string, unknown>;
   if (!Number.isInteger(v.type) || !Number.isInteger(v.frame) || !Number.isInteger(v.hp)) return null;
-  return { type: Number(v.type) & 0x3ff, frame: Number(v.frame) & 0x3f, hp: Number(v.hp) & 0xff };
+  const vehicle: U6VehicleRuntime = { type: Number(v.type) & 0x3ff, frame: Number(v.frame) & 0x3f, hp: Number(v.hp) & 0xff };
+  const parts = v.parts as Record<string, unknown> | undefined;
+  if (vehicle.type === U6_OBJ_SHIP && parts && typeof parts === "object") {
+    vehicle.parts = { bow: normalizeShipPartRuntime(parts.bow), stern: normalizeShipPartRuntime(parts.stern) };
+  }
+  return vehicle;
 }

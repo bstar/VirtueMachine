@@ -539,6 +539,7 @@ import { u6TelescopePathRuntime } from "../common/u6_telescope.ts";
 import { U6_BELL_SWING_STEPS, U6_OBJ_BELL, u6BellSwingFrameRuntime } from "../common/u6_bell.ts";
 import {
   U6_ABOARD_TARGET_KEY, U6_DIR_INCR_X, U6_DIR_INCR_Y, U6_NOT_ABOARD_SHIP, normalizeU6VehicleRuntime, u6DirOfStepRuntime, u6DriftsOnPassRuntime, u6MoverRuntime,
+  U6_OBJ_SHIP, U6_SHIP_MIDDLE_FRAME_FIRST, U6_SHIP_STERN_FRAME_FIRST, u6ShipFacingRuntime, u6ShipPartsRuntime,
   u6VehicleFrameAfterStepRuntime, u6VehicleStepDirRuntime, u6VerbRefusedAboardRuntime, type U6VehicleRuntime
 } from "../common/u6_vehicle.ts";
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
@@ -5714,6 +5715,7 @@ function isBlockedAt(sim: AppSimState, wx: number, wy: number, wz: number): bool
   return isBlockedAtRuntime<U6ObjectEntryRuntime>(wx, wy, wz, {
     avatarEntityId: AVATAR_ENTITY_ID,
     mover: u6MoverRuntime(state.vehicle),
+    shipFrom: state.vehicle ? { x: sim.world.map_x | 0, y: sim.world.map_y | 0, facing: u6ShipFacingRuntime(state.vehicle.frame) } : null,
     tileFlags1ForTile: (tileId) => interactionState.tileFlags ? (interactionState.tileFlags[tileId & 0x07ff] ?? 0) : 0,
     entities: interactionState.entityLayer?.entries ?? null,
     mapTileAt: (x, y, z) => mapCtx.tileAt(x, y, z),
@@ -8016,8 +8018,16 @@ function drawTileGrid(): void {
     }
     ctx.drawImage(ec, px, py, TILE_SIZE, TILE_SIZE);
   };
-  /** An actor's tile and, for a double-width or double-height tile, the parts to its left and above. */
-  const drawEntityFootprint = (tileId: number, gx: number, gy: number): void => {
+  const shipBase = state.objectLayer?.baseTiles?.[U6_OBJ_SHIP];
+  /**
+   * An actor's tile and, for a double-width or double-height tile, the parts
+   * to its left and above; a ship's middle brings its bow and stern.
+   */
+  const drawEntityFootprint = (tileId: number, gx: number, gy: number, withShip = true): void => {
+    const shipFrame = shipBase === undefined ? -1 : (tileId & 0x7ff) - (Number(shipBase) | 0);
+    if (withShip && shipFrame >= U6_SHIP_MIDDLE_FRAME_FIRST && shipFrame < U6_SHIP_STERN_FRAME_FIRST) {
+      for (const part of u6ShipPartsRuntime(shipFrame)) drawEntityFootprint(tileId - shipFrame + part.frame, gx + part.dx, gy + part.dy, false);
+    }
     drawEntityTile(tileId, gx, gy);
     const tf = state.tileFlags ? (state.tileFlags[tileId & 0x7ff] ?? 0) : 0;
     if (tf & 0x80) {
