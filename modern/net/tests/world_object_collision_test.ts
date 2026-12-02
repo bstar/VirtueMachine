@@ -4,6 +4,7 @@ import {
   buildObjectAnchorIndex,
   canNpcStepInto,
   canAvatarStepInto,
+  npcDoorFrameRuntime,
   objectBlocksCell,
   objectFootprintCells
 } from "../world_object_collision.ts";
@@ -46,6 +47,17 @@ const table: WorldObject = {
   z: 0
 };
 assert.equal(objectBlocksCell(table, 50, 60, 0, flags), true, "tables must block scheduled NPC pathing");
+
+// C_1E0F_000F: a human NPC passes a door that is not locked; the Avatar and other walkers do not.
+const door: WorldObject = { object_key: "a00i003", coord_use: OBJ_COORD_USE_LOCXYZ, type: 0x12a, frame: 5, tile_id: 0x400, x: 70, y: 80, z: 0 };
+assert.equal(objectBlocksCell(door, 70, 80, 0, flags), true, "a closed door blocks");
+assert.equal(objectBlocksCell(door, 70, 80, 0, flags, { opensDoors: true }), false, "a human NPC passes a closed door");
+assert.equal(objectBlocksCell({ ...door, frame: 9 }, 70, 80, 0, flags, { opensDoors: true }), true, "but not a locked one");
+assert.equal(objectBlocksCell({ ...door, type: 0x14e, frame: 0 }, 70, 80, 0, flags, { opensDoors: true }), true, "nor a secret door");
+// C_1E0F_2001 keeps the facing in the low two bits.
+assert.equal(npcDoorFrameRuntime(5, false), 1);
+assert.equal(npcDoorFrameRuntime(1, true), 5);
+assert.equal(npcDoorFrameRuntime(2, true), 6);
 
 const state: WorldObjectRuntimeState = {
   mapRuntime: {

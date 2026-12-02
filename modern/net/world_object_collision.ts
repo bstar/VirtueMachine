@@ -114,8 +114,35 @@ function isImplicitSolidObjectTile(obj: WorldObject, tileId: unknown, tileFlags:
   );
 }
 
-export function objectBlocksCell(obj: WorldObject, tx: number, ty: number, tz: number, tileFlags: Uint8Array | null | undefined): boolean {
+/** Doors a scheduled NPC walks through (C_1E0F_000F: OBJ_129-OBJ_12C), and opens and closes (C_1E0F_2001). */
+const NPC_DOOR_TYPES: ReadonlySet<number> = new Set([0x129, 0x12a, 0x12b, 0x12c]);
+
+export type NpcStepRulesRuntime = {
+  /**
+   * A human NPC (MONSTER_4000, not player-controlled) is not stopped by a door
+   * that is not locked (frame < 8): C_1E0F_000F skips it.
+   */
+  opensDoors?: boolean;
+};
+
+export function isNpcDoorTypeRuntime(type: unknown): boolean {
+  return NPC_DOOR_TYPES.has(Number(type) & 0x3ff);
+}
+
+/**
+ * C_1E0F_2001: SetFrame(door, (closing << 2) + (frame & 3)). Leaving a door
+ * closes it (frames 4-7); stepping onto one opens it (frames 0-3). The low two
+ * bits keep the door's facing.
+ */
+export function npcDoorFrameRuntime(frame: unknown, closing: boolean): number {
+  return ((closing ? 1 : 0) << 2) + ((Number(frame) | 0) & 3);
+}
+
+export function objectBlocksCell(obj: WorldObject, tx: number, ty: number, tz: number, tileFlags: Uint8Array | null | undefined, rules: NpcStepRulesRuntime = {}): boolean {
   if (!obj || objectCoordUse(obj) !== OBJ_COORD_USE_LOCXYZ || (Number(obj.z) | 0) !== (tz | 0)) {
+    return false;
+  }
+  if (rules.opensDoors && isNpcDoorTypeRuntime(obj.type) && (Number(obj.frame) | 0) < 8) {
     return false;
   }
   const isDoor = OBJECT_TYPES_DOOR.has(Number(obj.type) & 0x03ff);
@@ -144,7 +171,7 @@ export function objectBlocksCell(obj: WorldObject, tx: number, ty: number, tz: n
   return false;
 }
 
-export function canNpcStepInto(state: WorldObjectRuntimeState, step: NpcStepTarget): boolean {
+export function canNpcStepInto(state: WorldObjectRuntimeState, step: NpcStepTarget, rules: NpcStepRulesRuntime = {}): boolean {
   const tx = Number(step?.to_x) | 0;
   const ty = Number(step?.to_y) | 0;
   const tz = Number(step?.to_z) | 0;
@@ -173,7 +200,7 @@ export function canNpcStepInto(state: WorldObjectRuntimeState, step: NpcStepTarg
         continue;
       }
       seen.add(key);
-      if (objectBlocksCell(obj, tx, ty, tz, worldObjects.tileFlags)) {
+      if (objectBlocksCell(obj, tx, ty, tz, worldObjects.tileFlags, rules)) {
         return false;
       }
     }

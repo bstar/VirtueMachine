@@ -149,6 +149,11 @@ export type ScheduledNpcStepRuntime = {
 
 export type ScheduledNpcBuildOptionsRuntime = {
   canStep?: (step: ScheduledNpcStepRuntime) => boolean;
+  /**
+   * Runs after each step across the map, with the cell left and the cell
+   * entered, for the world to react (C_1E0F_2001 closes and opens doors).
+   */
+  onStep?: (from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }) => void;
 };
 
 export type CastlePilotNpcOverrideRuntime = {
@@ -630,6 +635,7 @@ function stepScheduledNpc(
   }
   const x = next.x | 0;
   const y = next.y | 0;
+  options.onStep?.({ x: state.x | 0, y: state.y | 0, z: state.z | 0 }, { x: x & 0x3ff, y: y & 0x3ff, z: state.z | 0 });
   const atTarget = x === (state.target_x | 0) && y === (state.target_y | 0) && (state.z | 0) === (state.target_z | 0);
   return {
     ...state,

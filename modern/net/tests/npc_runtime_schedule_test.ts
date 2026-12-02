@@ -154,6 +154,22 @@ assert.equal(allowed.length, 1);
 assert.equal(allowed[0].x, 1, "allowed schedule step should advance one tile");
 assert.equal(allowed[0].path_status, "walking");
 
+// C_1E0F_2001 runs around each MoveObj: the world hears the cell left and the cell entered.
+const stepsTaken: unknown[] = [];
+buildScheduledNpcStatesRuntime(
+  baseline,
+  schedule,
+  { time_h: 0, date_d: 1, tick: 8 },
+  previous,
+  1,
+  { canStep: () => true, onStep: (from, to) => stepsTaken.push({ from, to }) }
+);
+assert.deepEqual(stepsTaken, [{ from: { x: 0, y: 0, z: 0 }, to: { x: 1, y: 0, z: 0 } }]);
+const noSteps: unknown[] = [];
+buildScheduledNpcStatesRuntime(baseline, schedule, { time_h: 0, date_d: 1, tick: 8 }, previous, 1,
+  { canStep: () => false, onStep: (from, to) => noSteps.push({ from, to }) });
+assert.deepEqual(noSteps, [], "a blocked NPC does not step");
+
 const firstSchedulePass = buildScheduledNpcStatesRuntime(
   baseline,
   schedule,

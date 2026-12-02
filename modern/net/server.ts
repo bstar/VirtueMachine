@@ -7,6 +7,7 @@ import type {
   NpcBaselineRuntime,
   NpcRenderableEntry,
   NpcRuntimePersistRuntime,
+  ScheduledNpcBuildOptionsRuntime,
   ScheduledNpcStepRuntime,
   ScheduledNpcStateRuntime,
   U6ScheduleTableRuntime
@@ -126,6 +127,8 @@ const {
   activeObjectsAnchoredAt,
   canNpcStepInto,
   canAvatarStepInto,
+  isNpcDoorTypeRuntime,
+  npcDoorFrameRuntime,
   objectFootprintCells,
   refreshWorldObjectIndexes
 } = require("./world_object_collision.ts");
@@ -475,7 +478,7 @@ function rebuildNpcRuntimeState(state: ServerState): void {
       state.worldClock,
       [],
       0,
-      { canStep: (step: ScheduledNpcStepRuntime) => canNpcStepInto(state, step) }
+      scheduledNpcStepRules(state)
     );
   }
   rebuildNpcScheduleIndex(state);
@@ -496,6 +499,32 @@ function rebuildNpcScheduleIndex(state: ServerState): void {
   }
 }
 
+/**
+ * A scheduled NPC walks to its schedule place through doors that are not
+ * locked, closing the door it leaves and opening the one it steps onto
+ * (C_1E0F_2001 around MoveObj in TryStraightMove and __TryDiagMove). The
+ * original grants this to MONSTER_4000 classes; every scheduled NPC is a
+ * humanoid (OBJ_178-OBJ_19F), and Nuvie lets any actor walking to its schedule
+ * place use doors (ACTOR_OPEN_DOORS), so all of them do.
+ */
+function scheduledNpcStepRules(state: ServerState): ScheduledNpcBuildOptionsRuntime {
+  return {
+    canStep: (step: ScheduledNpcStepRuntime) => canNpcStepInto(state, step, { opensDoors: true }),
+    onStep: (from, to) => {
+      setNpcDoorAt(state, from, true);
+      setNpcDoorAt(state, to, false);
+    }
+  };
+}
+
+/** C_1E0F_2001: the first door found at the NPC's place takes the closed or open frame. */
+function setNpcDoorAt(state: ServerState, place: { x: number; y: number; z: number }, closing: boolean): void {
+  const door = activeObjectsAnchoredAt(state, place.x, place.y, place.z).find((obj: WorldObject) => isNpcDoorTypeRuntime(obj.type));
+  if (!door) return;
+  const frame = npcDoorFrameRuntime(door.frame, closing);
+  if (frame !== (Number(door.frame) | 0)) persistObjectFrameRuntime(state, door, frame);
+}
+
 function updateNpcScheduleStates(state: ServerState, elapsedTicks: number): void {
   if (!state?.npcRuntime || !state?.scheduleRuntime || !state?.worldClock) {
     return;
@@ -506,7 +535,7 @@ function updateNpcScheduleStates(state: ServerState, elapsedTicks: number): void
     state.worldClock,
     Array.isArray(state.npcStates) ? state.npcStates : [],
     elapsedTicks,
-    { canStep: (step: ScheduledNpcStepRuntime) => canNpcStepInto(state, step) }
+    scheduledNpcStepRules(state)
   );
   rebuildNpcScheduleIndex(state);
 }
