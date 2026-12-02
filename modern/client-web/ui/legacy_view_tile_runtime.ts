@@ -168,6 +168,8 @@ export function legacyViewportCompositionPlanRuntime(args: {
 }
 
 export function buildLegacyViewContextRuntime(args: {
+  /** A readied lit torch on the player's character (bp_0c in C_0A33_1355). */
+  carriesLight?: boolean;
   dateD: number;
   dateM: number;
   hasWallTerrain(tileId: number): boolean;
@@ -223,7 +225,7 @@ export function buildLegacyViewContextRuntime(args: {
     if (v > 4) return 4;
     return v;
   };
-  const ambientLightLevel = () => {
+  const timeLightLevel = () => {
     const hour = Number(args.timeH) >>> 0;
     const minute = Number(args.timeM) >>> 0;
     const dateD = Number(args.dateD) >>> 0;
@@ -233,12 +235,17 @@ export function buildLegacyViewContextRuntime(args: {
       return 0;
     }
     if (hour === 5) {
-      return clampToLegacyLightRange(Math.floor(minute / 10) + 1);
+      return Math.floor(minute / 10) + 1;
     }
     if (hour === 19) {
-      return clampToLegacyLightRange(Math.floor((59 - minute) / 10) + 1);
+      return Math.floor((59 - minute) / 10) + 1;
     }
     return 7;
+  };
+  /* A party member's readied lit torch, or the Light spell, keeps the night at 4 or better (C_0A33_1355). */
+  const ambientLightLevel = () => {
+    const level = timeLightLevel();
+    return level < 4 && args.carriesLight ? 4 : level;
   };
   const legacyLightDistance = (dx: number, dy: number) => {
     const ax = Math.min(7, Math.abs(dx | 0));
@@ -335,79 +342,74 @@ export function buildLegacyViewContextRuntime(args: {
     return true;
   };
 
-  const q: Array<[number, number]> = [];
-  const pushVisit = (gx: number, gy: number) => {
-    if (!inBounds(gx, gy)) {
-      return;
-    }
-    if (flags[gy][gx] & FLAG_VISITED) {
-      return;
-    }
-    flags[gy][gx] |= FLAG_VISITED;
-    q.push([gx, gy]);
-  };
-
-  if (isVisibleAt(C_X, C_Y)) {
-    pushVisit(C_X, C_Y);
-  } else {
-    if (isVisibleAt(C_X + 1, C_Y)) pushVisit(C_X + 1, C_Y);
-    if (isVisibleAt(C_X, C_Y + 1)) pushVisit(C_X, C_Y + 1);
-  }
-
+  /*
+   * C_1100_0131: a flood from (x, y) that adds `4 - D_05EA[dx][dy] + dist`
+   * light (0..4) to each cell it reaches. The Avatar's flood (`fromAvatar`)
+   * marks what it reaches visible and stays within one cell of the view; a
+   * light source's flood goes only as far as D_05EA <= dist + 3. Either spreads
+   * only out of cells that can be seen through.
+   */
   const stepX = [0, 1, 0, 0, -1, -1, 0, 0];
   const stepY = [-1, 0, 1, 1, 0, 0, -1, -1];
-
-  while (q.length) {
-    const next = q.shift();
-    if (!next) {
-      break;
+  const VIEW_MIN_X = C_X - (viewW >> 1) - 1;
+  const VIEW_MAX_X = C_X + (viewW >> 1) + 1;
+  const VIEW_MIN_Y = C_Y - (viewH >> 1) - 1;
+  const VIEW_MAX_Y = C_Y + (viewH >> 1) + 1;
+  const floodLight = (x: number, y: number, dist: number, fromAvatar: boolean) => {
+    const q: Array<[number, number]> = [];
+    const visit = (gx: number, gy: number) => {
+      if (!inBounds(gx, gy)) return;
+      flags[gy][gx] |= FLAG_VISITED;
+      q.push([gx, gy]);
+    };
+    if (isVisibleAt(x, y)) {
+      visit(x, y);
+    } else {
+      if (isVisibleAt(x + 1, y)) visit(x + 1, y);
+      if (isVisibleAt(x, y + 1)) visit(x, y + 1);
     }
-    const [gx, gy] = next;
-    flags[gy][gx] |= FLAG_VISIBLE;
-    if (!isVisibleAt(gx, gy)) {
-      continue;
+    for (let head = 0; head < q.length; head += 1) {
+      const [gx, gy] = q[head];
+      const add = clampToLegacyLightRange(4 - legacyLightDistance(gx - x, gy - y) + dist);
+      areaLight[gy][gx] = (areaLight[gy][gx] + add) & 0xff;
+      if (fromAvatar) flags[gy][gx] |= FLAG_VISIBLE;
+      if (!isVisibleAt(gx, gy)) continue;
+      if (fromAvatar) open[gy][gx] = 1;
+      let nx = gx;
+      let ny = gy;
+      for (let i = 0; i < stepX.length; i += 1) {
+        nx += stepX[i];
+        ny += stepY[i];
+        if (!inBounds(nx, ny) || (flags[ny][nx] & FLAG_VISITED)) continue;
+        if (fromAvatar) {
+          if (nx < VIEW_MIN_X || nx > VIEW_MAX_X || ny < VIEW_MIN_Y || ny > VIEW_MAX_Y) continue;
+        } else if (legacyLightDistance(nx - x, ny - y) > dist + 3) {
+          continue;
+        }
+        visit(nx, ny);
+      }
     }
-    open[gy][gx] = 1;
-    let nx = gx;
-    let ny = gy;
-    for (let i = 0; i < stepX.length; i += 1) {
-      nx += stepX[i];
-      ny += stepY[i];
-      pushVisit(nx, ny);
-    }
-  }
+  };
 
   const ambient = ambientLightLevel();
-  for (let gy = 0; gy < H; gy += 1) {
-    for (let gx = 0; gx < W; gx += 1) {
-      if ((flags[gy][gx] & FLAG_VISIBLE) === 0) {
-        continue;
-      }
-      const base = clampToLegacyLightRange(4 - legacyLightDistance(gx - C_X, gy - C_Y) + ambient);
-      areaLight[gy][gx] = (areaLight[gy][gx] + base) & 0xff;
-    }
-  }
+  floodLight(C_X, C_Y, ambient, true);
+  /* At night, each light source the Avatar can see floods its own light, unless it is set in a wall whose south side is hidden. */
   if (ambient < 7) {
     for (let sy = 0; sy < H; sy += 1) {
       for (let sx = 0; sx < W; sx += 1) {
-        if ((flags[sy][sx] & FLAG_VISIBLE) === 0) {
+        const source = flags[sy][sx] & 0x03;
+        if (!source || (flags[sy][sx] & FLAG_VISIBLE) === 0) {
           continue;
         }
-        const source = flags[sy][sx] & 0x03;
-        if (source <= 0) {
+        if (args.hasWallTerrain(baseTiles[sy][sx]) && !(sy + 1 < H && (flags[sy + 1][sx] & FLAG_VISIBLE))) {
           continue;
         }
         for (let gy = Math.max(0, sy - 3); gy <= Math.min(H - 1, sy + 3); gy += 1) {
           for (let gx = Math.max(0, sx - 3); gx <= Math.min(W - 1, sx + 3); gx += 1) {
-            if ((flags[gy][gx] & FLAG_VISIBLE) === 0) {
-              continue;
-            }
-            const add = clampToLegacyLightRange(source - legacyLightDistance(gx - sx, gy - sy));
-            if (add > 0) {
-              areaLight[gy][gx] = (areaLight[gy][gx] + add) & 0xff;
-            }
+            flags[gy][gx] &= ~FLAG_VISITED;
           }
         }
+        floodLight(sx, sy, source - 4, false);
       }
     }
   }

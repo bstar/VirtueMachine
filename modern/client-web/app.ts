@@ -158,7 +158,8 @@ import {
   runtimeExtensionsSummary
 } from "../common/runtime_contract.ts";
 import {
-  coordUseOfStatus
+  coordUseOfStatus,
+  OBJ_COORD_USE_EQUIP
 } from "../common/u6_object_constants.ts";
 import {
   managedNetRequestOptionsRuntime,
@@ -537,7 +538,7 @@ import {
 } from "./ui/boot_intro_runtime.ts";
 import { u6DateLineRuntime } from "../common/u6_date_line.ts";
 import { U6_DIRECTION_NAMES, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
-import { u6InventoryClickReadiesRuntime, u6ReadyLedgerLinesRuntime, u6UnreadyPlanRuntime } from "../common/u6_equipment.ts";
+import { u6CarriesLitTorchRuntime, u6InventoryClickReadiesRuntime, u6ReadyLedgerLinesRuntime, u6UnreadyPlanRuntime } from "../common/u6_equipment.ts";
 import { U6_HOW_MANY_MAX_CHARS, U6_HOW_MANY_TEXT, u6DropHowManyCountRuntime, u6HowManyAnswerRuntime } from "../common/u6_drop_quantity.ts";
 import { WISH_PROMPT_TEXT, isSilentConsoleKeyRuntime, wishPromptKeyRuntime, type WishPromptRuntime } from "./ui/wish_prompt_runtime.ts";
 import {
@@ -6837,7 +6838,9 @@ function buildLegacyViewContext(startX: number, startY: number, wz: number): Leg
   if (!mapCtx) {
     return null;
   }
+  const held = Array.isArray(state.sim.inventoryObjects) ? state.sim.inventoryObjects : [];
   return buildLegacyViewContextRuntime({
+    carriesLight: u6CarriesLitTorchRuntime(held.filter((obj) => coordUseOfStatus(obj.status) === OBJ_COORD_USE_EQUIP)),
     dateD: state.sim.world.date_d,
     dateM: state.sim.world.date_m,
     hasWallTerrain,

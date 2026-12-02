@@ -180,3 +180,8 @@ export function u6WornMagicEffectRuntime(type: unknown, readied: boolean): { inv
   if (objectType === U6_OBJ_STORM_CLOAK) return { invisible: null, halo: true };
   return null;
 }
+
+/** A readied lit torch (OBJ_05A frame 1): it lights the night around its bearer (bp_0c in C_0A33_1355). */
+export function u6CarriesLitTorchRuntime(readied: ReadonlyArray<{ type?: unknown; frame?: unknown }>): boolean {
+  return readied.some((obj) => (Number(obj.type) & 0x3ff) === U6_OBJ_TORCH && (Number(obj.frame) & 0x3f) === 1);
+}

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {
   U6_SLOT_CHEST, U6_SLOT_FEET, U6_SLOT_HEAD, U6_SLOT_LEFT_FINGER, U6_SLOT_LEFT_HAND, U6_SLOT_NECK, U6_SLOT_RIGHT_FINGER,
   U6_SLOT_RIGHT_HAND, U6_SLOT_RING, U6_SLOT_TWO_HANDED,
-  u6EquipSlotForTileRuntime, u6EquipmentLayoutRuntime, u6InventoryClickReadiesRuntime, u6ReadyPlanRuntime, u6UnreadyPlanRuntime, u6WornMagicEffectRuntime,
+  u6CarriesLitTorchRuntime, u6EquipSlotForTileRuntime, u6EquipmentLayoutRuntime, u6InventoryClickReadiesRuntime, u6ReadyPlanRuntime, u6UnreadyPlanRuntime, u6WornMagicEffectRuntime,
   type U6EquipmentRuntime
 } from "../u6_equipment.ts";
 
@@ -68,5 +68,8 @@ assert.deepEqual(u6WornMagicEffectRuntime(0x102, true), { invisible: true, halo:
 assert.deepEqual(u6WornMagicEffectRuntime(0x102, false), { invisible: false, halo: true });
 assert.deepEqual(u6WornMagicEffectRuntime(0x051, true), { invisible: null, halo: true });
 assert.equal(u6WornMagicEffectRuntime(0x101, true), null, "the regeneration ring works as time passes");
+
+assert.equal(u6CarriesLitTorchRuntime([{ type: 0x05a, frame: 1 }]), true);
+assert.equal(u6CarriesLitTorchRuntime([{ type: 0x05a, frame: 0 }, { type: 0x058, frame: 1 }]), false, "unlit, or not a torch");
 
 console.log("u6_equipment_test: ok");
