@@ -96,6 +96,7 @@ const {
   U6_OBJ_STATUS_LIT, U6_TORCH_LIT_FRAME, isU6TorchTypeRuntime, u6LitTorchAmountRuntime, u6TorchUsePlanRuntime
 }: typeof import("./use_torch_runtime.ts") = require("./use_torch_runtime.ts");
 const { isU6PotionTypeRuntime, u6PotionUseRuntime, U6_POTION_PROMPT_TEXT }: typeof import("./use_potion_runtime.ts") = require("./use_potion_runtime.ts");
+const { U6_OBJ_TELESCOPE, U6_TELESCOPE_DONE_TEXT, U6_TELESCOPE_PROMPT_TEXT }: typeof import("../common/u6_telescope.ts") = require("../common/u6_telescope.ts");
 const { U6_OBJ_ORB_OF_THE_MOONS, U6_ORB_SELECT_RANGE, U6_ORB_TALK_FLAG_INDEX, u6OrbUseRuntime }: typeof import("./use_orb_runtime.ts") = require("./use_orb_runtime.ts");
 const { isU6HouseholdUseTypeRuntime, u6HouseholdUseRuntime, U6_FOUNTAIN_WISH_MAX_CHARS }: typeof import("./use_household_runtime.ts") = require("./use_household_runtime.ts");
 const {
@@ -1062,6 +1063,23 @@ function useOrbOfTheMoons(target: WorldObject, character: ServerCharacterRuntime
   });
   refreshWorldObjectIndexes(state);
   return { ...result, added: [{ ...gate }], changed: true };
+}
+
+/**
+ * The telescope (`common/u6_telescope.ts`, C_27A1_5A97). On the map it must
+ * be within a step. The first Use asks "Direction-" and gives the view's
+ * place, the telescope's; the answer returns `telescope` for the client to
+ * move the view along, and "Done". Nothing in the world changes.
+ */
+function useTelescope(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean, dir: number | null | undefined) {
+  if (dir === null) return null;
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const refused = useOutOfRange(target, actor, onMap);
+  if (refused) return refused;
+  const from = onMap ? { x: Number(target.x) | 0, y: Number(target.y) | 0, z: Number(target.z) | 0 } : { ...actor };
+  const result = { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, view: from, object_revision: (stateCheckpoint?.seq || 0) + 1 };
+  if (dir === undefined) return { ...result, message_text: U6_TELESCOPE_PROMPT_TEXT, prompt: "direction" as const };
+  return { ...result, message_text: U6_TELESCOPE_DONE_TEXT, telescope: { ...from, dir } };
 }
 
 /**
@@ -2223,6 +2241,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       const payload = (Number(target.type) & 0x3ff) === U6_OBJ_MOONSTONE ? useMoonstone(target, character, onMap) : useLadder(target, character);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_TELESCOPE) {
+      const dir = Number(body.direction);
+      const payload = useTelescope(target, character, onMap, body.direction === undefined ? undefined : Number.isInteger(dir) && dir >= 0 && dir <= 7 ? dir : null);
+      if (!payload) { sendError(res, 400, "bad_direction", "direction must be 0 to 7"); return; }
+      receipt.commit(payload);
       sendJson(res, 200, payload); return;
     }
     if (isU6DigToolTypeRuntime(target.type)) {

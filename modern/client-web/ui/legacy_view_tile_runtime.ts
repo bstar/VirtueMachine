@@ -177,6 +177,8 @@ export function buildLegacyViewContextRuntime(args: {
   mapTileAt(wx: number, wy: number, wz: number): number;
   objectsAt?: ((wx: number, wy: number, wz: number) => Iterable<LegacyViewObjectRuntime>) | null;
   resolveAnimatedObjectTile(obj: LegacyViewObjectRuntime): number;
+  /** D_05E8 (the telescope, the crystal ball, Peer): every cell is seen, at light 4 (C_1100_0306). */
+  seeAll?: boolean;
   startX: number;
   startY: number;
   tileFlagsForTile(tileId: number): number;
@@ -410,6 +412,16 @@ export function buildLegacyViewContextRuntime(args: {
           }
         }
         floodLight(sx, sy, source - 4, false);
+      }
+    }
+  }
+
+  if (args.seeAll) {
+    for (let gy = 0; gy < H; gy += 1) {
+      for (let gx = 0; gx < W; gx += 1) {
+        flags[gy][gx] |= FLAG_VISIBLE;
+        open[gy][gx] = 1;
+        areaLight[gy][gx] = 4;
       }
     }
   }

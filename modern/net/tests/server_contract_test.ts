@@ -1083,6 +1083,20 @@ async function main() {
     assert.equal(throughGate.status, 200, JSON.stringify(throughGate.body));
     assert.deepEqual(throughGate.body?.progress?.position ?? throughGate.body?.position, opened.to, JSON.stringify(throughGate.body));
 
+    // The telescope in Castle British (C_27A1_5A97): "Direction-" from where it stands, then its scan and "Done".
+    const useTelescope = (requestId: string, direction?: number) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: "a12i130", request_id: requestId, ...(direction === undefined ? {} : { direction })
+    }));
+    await placeDoorTestActor(290, 355);
+    assert.equal((await useTelescope("telescope-far")).body?.message_text, "Out of range!");
+    await placeDoorTestActor(293, 355);
+    const telescopeAsked = await useTelescope("telescope-ask");
+    assert.deepEqual([telescopeAsked.body?.prompt, telescopeAsked.body?.message_text, telescopeAsked.body?.view],
+      ["direction", "Direction-", { x: 292, y: 355, z: 0 }], JSON.stringify(telescopeAsked.body));
+    const scanned = await useTelescope("telescope-north", 0);
+    assert.deepEqual([scanned.body?.message_text, scanned.body?.telescope], ["Done", { x: 292, y: 355, z: 0, dir: 0 }], JSON.stringify(scanned.body));
+    assert.equal((await useTelescope("telescope-bad", 9)).status, 400);
+
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");
 
     await placeDoorTestActor(310, 360);

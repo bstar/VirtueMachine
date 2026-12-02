@@ -331,6 +331,31 @@ const opaqueCtx = buildLegacyViewContextRuntime({
 });
 assert.equal(opaqueCtx.openAtWorld(101, 201), false);
 
+// D_05E8 (the telescope): at midnight, behind an opaque tile, every cell is seen at light 4.
+const seeAllCtx = buildLegacyViewContextRuntime({
+  dateD: 2,
+  dateM: 1,
+  hasWallTerrain: () => false,
+  isBackgroundObjectTile: () => false,
+  mapTileAt: (wx, wy) => (wx === 101 && wy === 201 ? 0x020 : 0),
+  objectsAt: null,
+  resolveAnimatedObjectTile: () => 0,
+  seeAll: true,
+  startX: 100,
+  startY: 200,
+  tileFlagsForTile: (tileId) => tileId === 0x020 ? 0x04 : 0,
+  timeH: 0,
+  timeM: 0,
+  viewH: 3,
+  viewW: 3,
+  wz: 0
+});
+for (const [wx, wy] of [[100, 200], [101, 201], [102, 202]]) {
+  assert.equal(seeAllCtx.visibleAtWorld(wx, wy), true);
+  assert.equal(seeAllCtx.openAtWorld(wx, wy), true);
+  assert.equal(seeAllCtx.areaLightAtWorld?.(wx, wy), 4);
+}
+
 const objectCtx = buildLegacyViewContextRuntime({
   dateD: 1,
   dateM: 1,

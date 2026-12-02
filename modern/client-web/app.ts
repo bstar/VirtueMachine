@@ -532,6 +532,7 @@ import {
 } from "./ui/boot_intro_runtime.ts";
 import { u6DateLineRuntime } from "../common/u6_date_line.ts";
 import { U6_DIRECTION_NAMES, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
+import { u6TelescopePathRuntime } from "../common/u6_telescope.ts";
 import { u6CarriesLitTorchRuntime, u6InventoryClickReadiesRuntime, u6ReadyLedgerLinesRuntime, u6UnreadyPlanRuntime } from "../common/u6_equipment.ts";
 import { isU6MoonUpRuntime, u6MoonsRuntime } from "../common/u6_moons.ts";
 import { U6_HOW_MANY_MAX_CHARS, U6_HOW_MANY_TEXT, u6DropHowManyCountRuntime, u6HowManyAnswerRuntime } from "../common/u6_drop_quantity.ts";
@@ -5856,7 +5857,10 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
       state.legacyLedgerPrompt = false;
       pendingConsolePrompt = out.prompt === "wish"
         ? { kind: "wish", objectKey: targetKey, name, prompt: { stage: "answer" }, lines: 0 }
-        : { kind: "direction", objectKey: targetKey, name, lines: wrapLegacyLedgerLines(text).length || 1 };
+        : { kind: "direction", objectKey: targetKey, name, text, lines: wrapLegacyLedgerLines(text).length || 1 };
+      // The telescope shows the view from where it stands while it asks.
+      const view = parseLookoutPlaceRuntime(out.view);
+      if (out.prompt === "direction" && view) lookoutView = { x: view.x, y: view.y, seeAll: false };
       return;
     }
     if (out.prompt === "mantra") {
@@ -5876,6 +5880,9 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
       beginPotionWhom(targetKey, name, String(out.message_text || "Where: "), "where");
       return;
     }
+    const telescope = parseLookoutPlaceRuntime(out.telescope);
+    if (telescope) await scanTelescopeView(telescope, Number(out.telescope && typeof out.telescope === "object" ? (out.telescope as NetJsonBody).dir : 0));
+    lookoutView = null;
     if (answer !== undefined) {
       // The answer is already on the console; the result follows a blank line.
       pushLedgerMessage("");
@@ -5913,6 +5920,7 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
     }
     showLegacyLedgerPrompt();
   } catch (error) {
+    lookoutView = null;
     applyDiagKind({ message: error instanceof Error ? error.message : "Unable to use object." });
   }
 }
@@ -5931,7 +5939,7 @@ const MANTRA_MAX_CHARS = 4;
  */
 type PendingConsolePromptRuntime =
   | { kind: "wish"; objectKey: string; name: string; prompt: WishPromptRuntime; lines: number }
-  | { kind: "direction"; objectKey: string; name: string; lines: number }
+  | { kind: "direction"; objectKey: string; name: string; text: string; lines: number }
   | { kind: "mantra"; objectKey: string; name: string; text: string; typed: string; lines: number }
   | { kind: "how_many"; objectKey: string; count: number; typed: string; lines: number };
 let pendingConsolePrompt: PendingConsolePromptRuntime | null = null;
@@ -5943,6 +5951,29 @@ function setPromptLedgerLine(pending: PendingConsolePromptRuntime, line: string)
   }
   pushLedgerMessage(line);
   pending.lines = wrapLegacyLedgerLines(line).length || 1;
+}
+
+/** The view's centre while the telescope (C_27A1_5A97) has moved it off the user; `seeAll` is D_05E8. */
+let lookoutView: { x: number; y: number; seeAll: boolean } | null = null;
+/** One step of the telescope's scan: a frame of OtherAnimations. */
+const TELESCOPE_STEP_MS = 90;
+
+function parseLookoutPlaceRuntime(raw: unknown): { x: number; y: number; z: number } | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const { x, y, z } = raw as { x?: unknown; y?: unknown; z?: unknown };
+  return [x, y, z].every(Number.isInteger) ? { x: Number(x), y: Number(y), z: Number(z) } : null;
+}
+
+/** The telescope's scan: the view, seeing everything, moves a tile at a time from the telescope. Keys wait until it ends. */
+async function scanTelescopeView(from: { x: number; y: number; z: number }, dir: number): Promise<void> {
+  const mapCtx = state.mapCtx;
+  if (!mapCtx) return;
+  lookoutView = { x: from.x, y: from.y, seeAll: true };
+  for (const at of u6TelescopePathRuntime(from, dir, (x, y) => mapCtx.tileAt(x, y, from.z))) {
+    await new Promise((resolve) => setTimeout(resolve, TELESCOPE_STEP_MS));
+    lookoutView = { x: at.x, y: at.y, seeAll: true };
+  }
+  await new Promise((resolve) => setTimeout(resolve, TELESCOPE_STEP_MS));
 }
 
 /** A key while a Use handler waits; every key goes to the prompt. */
@@ -5975,9 +6006,14 @@ function handleConsolePromptKeydown(key: string, code: string): void {
     // Anything but a direction (CMD_80) prints "nowhere." and the dig is off.
     const dir = u6DirectionForKeyRuntime(key, code);
     pendingConsolePrompt = null;
-    setPromptLedgerLine(pending, `${DIRECTION_PROMPT_TEXT}${dir === null ? "nowhere" : U6_DIRECTION_NAMES[dir]}.`);
-    if (dir === null) showLegacyLedgerPrompt();
-    else void netUseObjectByKey(pending.objectKey, pending.name, { direction: dir });
+    setPromptLedgerLine(pending, `${pending.text}${dir === null ? "nowhere" : U6_DIRECTION_NAMES[dir]}.`);
+    if (dir === null) {
+      // The original leaves MapX, MapY on the telescope until the next redraw; here the view comes straight back.
+      lookoutView = null;
+      showLegacyLedgerPrompt();
+    } else {
+      void netUseObjectByKey(pending.objectKey, pending.name, { direction: dir });
+    }
     return;
   }
   const step = wishPromptKeyRuntime(pending.prompt, key);
@@ -6866,7 +6902,7 @@ function isTileBackground(tileId: number): boolean {
   return (state.tileFlags2[tileId & 0x07ff] & 0x20) !== 0;
 }
 
-function buildLegacyViewContext(startX: number, startY: number, wz: number): LegacyViewContextRuntime | null {
+function buildLegacyViewContext(startX: number, startY: number, wz: number, seeAll = false): LegacyViewContextRuntime | null {
   const mapCtx = state.mapCtx;
   const objectLayer = state.objectLayer;
   if (!mapCtx) {
@@ -6882,6 +6918,7 @@ function buildLegacyViewContext(startX: number, startY: number, wz: number): Leg
     mapTileAt: (wx, wy, z) => mapCtx.tileAt(wx, wy, z),
     objectsAt: objectLayer ? (wx, wy, z) => objectLayer.objectsAt(wx, wy, z) : null,
     resolveAnimatedObjectTile,
+    seeAll,
     startX,
     startY,
     tileFlagsForTile: (tileId) => state.tileFlags ? (state.tileFlags[tileId & 0x07ff] ?? 0) : 0,
@@ -7446,13 +7483,14 @@ function drawTileGrid(): void {
     return;
   }
 
-  const startX = state.sim.world.map_x - (VIEW_W >> 1);
-  const startY = state.sim.world.map_y - (VIEW_H >> 1);
+  // The telescope moves the view off the user (MapX, MapY), seeing everything while it scans.
+  const startX = (lookoutView?.x ?? state.sim.world.map_x) - (VIEW_W >> 1);
+  const startY = (lookoutView?.y ?? state.sim.world.map_y) - (VIEW_H >> 1);
   if (state.useCursorActive) {
     clampUseCursorToView();
   }
   const renderPalette = getRenderPalette();
-  const viewCtx = buildLegacyViewContext(startX, startY, state.sim.world.map_z);
+  const viewCtx = buildLegacyViewContext(startX, startY, state.sim.world.map_z, lookoutView?.seeAll === true);
   const { rawTiles: baseRawTiles, displayTiles: baseDisplayTiles } = buildBaseTileBuffers(startX, startY, state.sim.world.map_z, viewCtx);
   const overlayBuild = buildOverlayCells(startX, startY, state.sim.world.map_z, viewCtx);
   const overlayCells = overlayBuild.overlayCells;
@@ -7619,7 +7657,7 @@ function drawTileGrid(): void {
   if (state.tileSet && state.movementMode === "avatar") {
     const avatarTile = avatarRenderTileId();
     if (avatarTile != null) {
-      drawEntityTile(avatarTile, VIEW_W >> 1, VIEW_H >> 1);
+      drawEntityTile(avatarTile, (state.sim.world.map_x | 0) - startX, (state.sim.world.map_y | 0) - startY);
       entityCount += 1;
     }
   }
@@ -8955,6 +8993,10 @@ window.addEventListener("keydown", (ev) => {
 
   if (pendingConsolePrompt) {
     handleConsolePromptKeydown(String(ev.key || ""), String(ev.code || ""));
+    ev.preventDefault();
+    return;
+  }
+  if (lookoutView?.seeAll) {
     ev.preventDefault();
     return;
   }
