@@ -55,7 +55,7 @@ const {
 } = require("./world_interaction_bridge.ts");
 const { u6EncumbranceRuntime, u6LookCanReadRuntime, u6ObjectWeightRuntime }: typeof import("../common/u6_object_stats.ts") = require("../common/u6_object_stats.ts");
 const { WORLD_USE_MESSAGE, isWorldUseKeyTypeRuntime, isWorldUsePortedTypeRuntime, worldUseMessageTextRuntime }: typeof import("../common/world_use_contract.ts") = require("../common/world_use_contract.ts");
-const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6GetDexRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
+const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6ActorTakesTurnRuntime, u6GetDexRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
 const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
@@ -73,6 +73,9 @@ const {
 const { isU6DigToolTypeRuntime, u6DigUseRuntime, U6_OBJ_DUG_HOLE }: typeof import("./use_dig_runtime.ts") = require("./use_dig_runtime.ts");
 const { u6DropHowManyCountRuntime, u6SplitStackAmountsRuntime }: typeof import("../common/u6_drop_quantity.ts") = require("../common/u6_drop_quantity.ts");
 const { u6QuanTypeRuntime }: typeof import("../common/u6_object_constants.ts") = require("../common/u6_object_constants.ts");
+const {
+  U6_REVIVE_LINES, U6_REVIVE_POSITION, u6IsDeadRuntime, u6ReviveCoordUseRuntime, u6ReviveStatsRuntime
+}: typeof import("./avatar_revive_runtime.ts") = require("./avatar_revive_runtime.ts");
 const {
   U6_OBJ_SWAMP_BOOTS, u6TerrainDamageRuntime, u6TerrainDamageTileRuntime
 }: typeof import("./terrain_damage_runtime.ts") = require("./terrain_damage_runtime.ts");
@@ -1307,7 +1310,8 @@ function runStatusMinute(): void {
   let objectsChanged = false;
   for (const c of state.characters) {
     const progress = c.progress as AvatarProgressRuntime | undefined;
-    if (!progress || (progress.stats.npc_status & U6_NPC_STATUS.DEAD) || !characterIsPresent(c)) continue;
+    if (!progress || !characterIsPresent(c)) continue;
+    if (reviveIfDead(c)) { objectsChanged = true; continue; }
     const readied = readiedObjectsOf(String(c.character_id));
     const outcome = u6StatusMinuteRuntime({
       stats: progress.stats,
@@ -1339,6 +1343,29 @@ function runStatusMinute(): void {
     for (const line of outcome.lines) pushAvatarConsoleLineRuntime(progress, line);
   }
   if (objectsChanged) refreshWorldObjectIndexes(state);
+}
+
+/**
+ * C_1E0F_4AFA / C_101C_0ACC: a dead character returns at its next turn,
+ * healed, in Lord British's castle, with its readied objects in its bag
+ * (`avatar_revive_runtime.ts`). Returns whether it was dead.
+ */
+function reviveIfDead(c: ServerCharacterRuntime): boolean {
+  const progress = c.progress as AvatarProgressRuntime;
+  if (!u6IsDeadRuntime(progress.stats)) return false;
+  const id = String(c.character_id);
+  for (const obj of state.worldObjects.active.filter((o: WorldObject) => heldByCharacter(o, id))) {
+    const use = coordUseOfStatus(obj.status);
+    if (use !== OBJ_COORD_USE_INVEN && use !== OBJ_COORD_USE_EQUIP) continue;
+    const wanted = u6ReviveCoordUseRuntime(obj.type) === "equip" ? OBJ_COORD_USE_EQUIP : OBJ_COORD_USE_INVEN;
+    if (use !== wanted) persistObjectCoordUseRuntime(state, obj, wanted);
+  }
+  refreshWorldObjectIndexes(state);
+  progress.stats = u6ReviveStatsRuntime(progress.stats);
+  progress.position = { ...U6_REVIVE_POSITION };
+  terrainStruckSinceMinute.delete(id);
+  for (const line of U6_REVIVE_LINES) pushAvatarConsoleLineRuntime(progress, line);
+  return true;
 }
 
 /** Characters that harmful ground struck as they stepped, since the last game minute (IsSkipSomeTest). */
@@ -2003,10 +2030,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const character = requireCharacter(user, result.body.actor_id, res);
     if (!character) return;
     const progress = character.progress as AvatarProgressRuntime;
+    // A dead character's turn is its return to Lord British's castle; the step is used up.
+    const revived = Number(result.body.seq) === progress.movement_seq + 1 && reviveIfDead(character);
     const before = { ...progress.position };
     try {
       applyAvatarMoveRuntime(progress, { seq: Number(result.body.seq), dx: Number(result.body.dx), dy: Number(result.body.dy) },
-        (x, y, z) => x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5 && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }));
+        // A character with no turn (paralyzed, asleep, dead) stays put; the step is used up.
+        (x, y, z) => !revived && u6ActorTakesTurnRuntime(progress.stats)
+          && x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5 && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }));
     } catch { sendError(res, 409, "invalid_move_command", "Movement sequence or direction is invalid"); return; }
     // MoveObj ends in C_0A33_0FEB: stepping onto harmful ground strikes at once.
     const moved = progress.position.x !== before.x || progress.position.y !== before.y || progress.position.z !== before.z;

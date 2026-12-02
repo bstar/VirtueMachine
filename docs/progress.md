@@ -22,6 +22,7 @@
 - Time passing (2026-12-02): every game minute, characters in the world run the original status pass (`C_0A33_1355`). Lit torches burn down and out, magic rings and the storm cloak may vanish, a regeneration ring heals, invisibility, protection, the curse, paralysis and sleep wear off, and poison takes hit points. The lines it prints reach the player through the clock's `console` log.
 - Throwing and containers (2026-12-02): a breakable object dropped more than a step away breaks ("It broke!"), and one dropped on an open container goes inside it (`C_27A1_14DA`).
 - Harmful ground (2026-12-02): webs, swamps, poison, fire and sleep fields and lava strike characters who step on them and each minute they stay (`C_0A33_0FEB`).
+- Death and return (2026-12-02): paralyzed, sleeping and dead characters cannot step; a dead Avatar hears KAL LOR and wakes healed in Lord British's castle with its belongings (`C_1E0F_4AFA`, `C_101C_0ACC`). Each player returns on its own and the clock does not jump.
 - Worn magic (2026-12-02): readying the invisibility ring makes its wearer invisible, and taking it off, dropping it or putting it away ends that (`C_155D_144B`, `C_155D_16E7`).
 
 Current contract and remaining gameplay sequence: [multiplayer authority](architecture/new/multiplayer-authority.md).

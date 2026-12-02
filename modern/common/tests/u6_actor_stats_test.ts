@@ -6,7 +6,8 @@ import {
   u6GetDexRuntime,
   u6GetIntRuntime,
   u6GetStrRuntime,
-  u6MaxHpRuntime
+  u6MaxHpRuntime,
+  u6ActorTakesTurnRuntime
 } from "../u6_actor_stats.ts";
 
 const avatar = normalizeU6ActorStatsRuntime({ str: 25, dex: 21, int: 22, hp: 139, level: 6, exp: 1826, magic: 44, npc_status: 0xc0, cursed: false });
@@ -24,5 +25,9 @@ assert.equal(u6GetDexRuntime({ ...avatar, npc_status: avatar.npc_status | U6_NPC
 assert.equal(u6MaxHpRuntime(6), 180);
 assert.equal(u6MaxHpRuntime(0), 1);
 assert.equal(u6MaxHpRuntime(9), 255);
+
+// The scheduler skips the paralyzed, the sleeping and the dead.
+assert.equal(u6ActorTakesTurnRuntime({ npc_status: 0x80 | 0x01 | 0x08 }), true, "protected and poisoned still act");
+for (const bit of [0x02, 0x04, 0x10]) assert.equal(u6ActorTakesTurnRuntime({ npc_status: 0x80 | bit }), false);
 
 console.log("u6_actor_stats_test: ok");

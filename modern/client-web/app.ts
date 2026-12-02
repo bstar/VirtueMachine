@@ -4486,6 +4486,8 @@ function printWorldConsoleLines(log: unknown): void {
   showLegacyLedgerPrompt();
   // A torch burned down or out, or a ring vanished: the paperdoll and bag follow.
   void netSyncInventoryProjection();
+  // The Avatar may have died and woken in Lord British's castle: take the position after the steps already sent.
+  authoritativeMoves = authoritativeMoves.then(syncAuthoritativeAvatar).catch(() => { /* The next step or reconnect resyncs. */ });
 }
 
 async function netPollWorldClock(): Promise<void> {

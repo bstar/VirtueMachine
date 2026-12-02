@@ -85,3 +85,11 @@ export function u6MaxHpRuntime(level: number): number {
   if (hp === 0) return 1;
   return Math.min(255, hp);
 }
+
+/**
+ * The turn scheduler (seg_1E0F) passes over a paralyzed, sleeping or dead
+ * actor: it takes no turn, so a player character in that state cannot act.
+ */
+export function u6ActorTakesTurnRuntime(stats: Pick<U6ActorStatsRuntime, "npc_status">): boolean {
+  return (stats.npc_status & (U6_NPC_STATUS.PARALYZED | U6_NPC_STATUS.ASLEEP | U6_NPC_STATUS.DEAD)) === 0;
+}
