@@ -533,6 +533,7 @@ import {
 import { u6DateLineRuntime } from "../common/u6_date_line.ts";
 import { U6_DIRECTION_NAMES, U6_DIRECTION_STEPS, u6DirectionForKeyRuntime } from "../common/u6_direction.ts";
 import { u6TelescopePathRuntime } from "../common/u6_telescope.ts";
+import { U6_PEER_PICTURE_PIXELS, U6_PEER_AREA_TILES, u6PeerAreaRuntime, u6PeerPictureRuntime } from "../common/u6_peer.ts";
 import {
   U6_CRYSTAL_BALL_DONE_TEXT, U6_CRYSTAL_BALL_LATITUDE_TEXT, U6_CRYSTAL_BALL_LONGITUDE_TEXT, U6_CRYSTAL_BALL_MAX_CHARS,
   U6_CRYSTAL_BALL_REFUSED_ANSWER, U6_OBJ_WIZARD_EYE, U6_WIZARD_EYE_MOVES,
@@ -5895,6 +5896,9 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
       beginPotionWhom(targetKey, name, String(out.message_text || "Where: "), "where");
       return;
     }
+    // A peer gem (C_2FC1_1FD6): the map of the area round the user until a key.
+    const peer = parseLookoutPlaceRuntime(out.peer);
+    if (peer) await showPeerPicture(peer);
     const telescope = parseLookoutPlaceRuntime(out.telescope);
     if (telescope) await scanTelescopeView(telescope, Number(out.telescope && typeof out.telescope === "object" ? (out.telescope as NetJsonBody).dir : 0));
     lookoutView = null;
@@ -5937,6 +5941,7 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
     showLegacyLedgerPrompt();
   } catch (error) {
     lookoutView = null;
+    peerView = null;
     applyDiagKind({ message: error instanceof Error ? error.message : "Unable to use object." });
   }
 }
@@ -5985,6 +5990,57 @@ function parseLookoutPlaceRuntime(raw: unknown): { x: number; y: number; z: numb
 }
 
 /** The telescope's scan: the view, seeing everything, moves a tile at a time from the telescope. Keys wait until it ends. */
+/** The peer picture over the map view, and what a key does to it. */
+let peerView: { picture: HTMLCanvasElement; done: () => void } | null = null;
+
+/** Draws the peer map for a view centred on `at` and waits for a key (CON_getch). */
+function showPeerPicture(at: { x: number; y: number; z: number }): Promise<void> {
+  const mapCtx = state.mapCtx;
+  const palette = getRenderPalette();
+  if (!mapCtx || !palette) return Promise.resolve();
+  const { areaX, areaY } = u6PeerAreaRuntime(at.x, at.y);
+  const things: ({ x: number; y: number; tile: number } | { x: number; y: number; actor: true })[] = [];
+  for (const obj of state.objectLayer?.objectsInWindowLegacyOrder(areaX, areaY, U6_PEER_AREA_TILES, U6_PEER_AREA_TILES, at.z) ?? []) {
+    things.push({ x: obj.x, y: obj.y, tile: obj.tileId });
+  }
+  for (const e of state.entityLayer?.entitiesInView(areaX, areaY, at.z, U6_PEER_AREA_TILES, U6_PEER_AREA_TILES) ?? []) {
+    things.push({ x: e.x, y: e.y, actor: true });
+  }
+  for (const p of state.net.remotePlayers) {
+    if ((Number(p.map_z) | 0) === at.z) things.push({ x: Number(p.map_x) | 0, y: Number(p.map_y) | 0, actor: true });
+  }
+  const pixels = u6PeerPictureRuntime({
+    x: at.x, y: at.y, z: at.z,
+    tileAt: (x, y) => mapCtx.tileAt(x, y, at.z),
+    terrainOf: (tile) => state.terrainType?.[tile & 0x7ff] ?? 0,
+    tileFlagOf: (tile) => state.tileFlags?.[tile & 0x7ff] ?? 0,
+    things
+  });
+  const side = U6_PEER_PICTURE_PIXELS;
+  const picture = document.createElement("canvas");
+  picture.width = side;
+  picture.height = side;
+  const pctx = picture.getContext("2d");
+  if (!pctx) return Promise.resolve();
+  const image = pctx.createImageData(side, side);
+  for (let i = 0; i < pixels.length; i += 1) {
+    const [r, g, b] = palette[pixels[i]] ?? [0, 0, 0];
+    image.data.set([r, g, b, 255], i * 4);
+  }
+  pctx.putImageData(image, 0, 0);
+  return new Promise((resolve) => {
+    peerView = { picture, done: () => { peerView = null; resolve(); } };
+  });
+}
+
+/** The peer picture covers the view from its top left, four screen pixels to a picture pixel. */
+function drawPeerPicture(): void {
+  if (!peerView) return;
+  const scale = TILE_SIZE / 16;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(peerView.picture, 0, 0, U6_PEER_PICTURE_PIXELS * scale, U6_PEER_PICTURE_PIXELS * scale);
+}
+
 async function scanTelescopeView(from: { x: number; y: number; z: number }, dir: number): Promise<void> {
   const mapCtx = state.mapCtx;
   if (!mapCtx) return;
@@ -7836,6 +7892,7 @@ function drawTileGrid(): void {
   renderLegacyHudStubOnBackdrop();
   renderCharacterStubPanel();
   statTile.textContent = `0x${centerTile.toString(16).padStart(2, "0")}`;
+  drawPeerPicture();
 }
 
 function updateStats(): void {
@@ -9077,6 +9134,11 @@ window.addEventListener("keydown", (ev) => {
     return;
   }
 
+  if (peerView) {
+    peerView.done();
+    ev.preventDefault();
+    return;
+  }
   if (pendingConsolePrompt) {
     handleConsolePromptKeydown(String(ev.key || ""), String(ev.code || ""));
     ev.preventDefault();

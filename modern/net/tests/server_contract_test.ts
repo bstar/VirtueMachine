@@ -37,6 +37,7 @@ type ClockNpcStateTestRow = {
   path_status?: unknown;
   pose?: unknown;
   target_x?: unknown;
+  target_y?: unknown;
   x?: unknown;
   y?: unknown;
   z?: unknown;
@@ -1115,6 +1116,30 @@ async function main() {
       assert.ok(String(gazed.body?.message_text).length > 0, JSON.stringify(gazed.body));
     }
 
+    // A peer gem (C_27A1_319F): the orb, carried, becomes a pair of gems. Use shows the peer map round the user and uses one up.
+    await stopServer();
+    {
+      const db = openStateDatabaseRuntime(path.join(dataDir, "world.sqlite"));
+      const persisted = db.prepare("SELECT json FROM records WHERE name='world_object_deltas.json'").get();
+      const rawDeltas = JSON.parse(String(persisted?.json)) as { spawned?: Array<Record<string, unknown>> };
+      const clone = rawDeltas.spawned?.find((obj) => String(obj.object_key) === orbKey);
+      assert.ok(clone, "the orb is still carried");
+      Object.assign(clone, { type: 0x04d, frame: 0, shape_type: 0x04d, amount: 2 });
+      db.prepare("UPDATE records SET json=? WHERE name='world_object_deltas.json'").run(JSON.stringify(rawDeltas));
+      db.close();
+    }
+    await startServer();
+    const usePeerGem = (requestId: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+      actor_id: aliasCharacterId, target_key: orbKey, request_id: requestId
+    }));
+    const firstPeer = await usePeerGem("peer-gem-first");
+    const actorAt = { x: Number(crystalBall.x) + 1, y: Number(crystalBall.y), z: 0 };
+    assert.deepEqual([firstPeer.status, firstPeer.body?.message_text, firstPeer.body?.peer, firstPeer.body?.used_up],
+      [200, "", actorAt, false], JSON.stringify(firstPeer.body));
+    const lastPeer = await usePeerGem("peer-gem-last");
+    assert.deepEqual([lastPeer.body?.peer, lastPeer.body?.used_up], [actorAt, true], JSON.stringify(lastPeer.body));
+    assert.equal((await usePeerGem("peer-gem-gone")).status, 404, "the last gem is gone");
+
     assert.equal((await rawJsonFetch(baseUrl, "/api/world/objects/reset", jsonPost(authHeaders, {}))).status, 200, "the checkpoint chain below starts from the baseline");
 
     await placeDoorTestActor(310, 360);
@@ -1339,7 +1364,8 @@ async function main() {
         "Geoffrey should expose a supported canonical schedule path status"
       );
       if (String(geoffreyNpc.path_status || "") === "walking") {
-        assert.notEqual(Number(geoffreyNpc.x), Number(geoffreyNpc.target_x), "walking NPC should have a distinct target");
+        assert.notDeepEqual([Number(geoffreyNpc.x), Number(geoffreyNpc.y)], [Number(geoffreyNpc.target_x), Number(geoffreyNpc.target_y)],
+          "walking NPC should have a distinct target");
       }
 
       const introStateGet = await jsonFetch(baseUrl, "/api/world/intro-state", {
