@@ -164,3 +164,18 @@ export async function performManagedNetRequest(options: {
   }
   return out.body || {};
 }
+
+/** Steps and presence, which keep their own order; every other world action is judged where the steps leave the character. */
+const ROUTES_AHEAD_OF_STEPS: ReadonlySet<string> = new Set(["/api/world/avatar/move", "/api/world/presence/heartbeat", "/api/world/presence/leave"]);
+
+/**
+ * Whether a request must wait for the steps already sent. The client shows a
+ * step at once but sends them one by one, paced by the server; an action sent
+ * past them would be judged from where the character stood steps ago ("Out of
+ * range!" at a door the Avatar is shown beside). Reads never wait.
+ */
+export function netRequestWaitsForStepsRuntime(route: string, method: string | undefined): boolean {
+  if (String(method || "GET").toUpperCase() === "GET") return false;
+  const path = String(route || "").split("?")[0];
+  return path.startsWith("/api/world/") && !ROUTES_AHEAD_OF_STEPS.has(path);
+}

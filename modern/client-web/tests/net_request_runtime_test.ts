@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   buildRuntimeContractHeaders,
+  netRequestWaitsForStepsRuntime,
   managedNetRequestOptionsRuntime,
   netJsonRequest,
   netErrorMessageRuntime,
@@ -157,5 +158,15 @@ try {
 } finally {
   globalThis.fetch = originalFetch;
 }
+
+
+// World actions wait behind the steps already sent; steps, presence and reads do not.
+assert.equal(netRequestWaitsForStepsRuntime("/api/world/objects/use", "POST"), true);
+assert.equal(netRequestWaitsForStepsRuntime("/api/world/attack", "post"), true);
+assert.equal(netRequestWaitsForStepsRuntime("/api/world/avatar/move", "POST"), false);
+assert.equal(netRequestWaitsForStepsRuntime("/api/world/presence/heartbeat", "POST"), false);
+assert.equal(netRequestWaitsForStepsRuntime("/api/world/avatar?actor_id=x", "GET"), false);
+assert.equal(netRequestWaitsForStepsRuntime("/api/world/objects?x=1", undefined), false);
+assert.equal(netRequestWaitsForStepsRuntime("/api/auth/login", "POST"), false);
 
 console.log("net_request_runtime_test: ok");

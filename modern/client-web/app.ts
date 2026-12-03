@@ -164,6 +164,7 @@ import {
 import {
   managedNetRequestOptionsRuntime,
   NetRequestErrorRuntime,
+  netRequestWaitsForStepsRuntime,
   performManagedNetRequest,
   type NetJsonBody
 } from "./net/request_runtime.ts";
@@ -4118,6 +4119,8 @@ function queueAuthoritativeMove(dx: number, dy: number): void {
 }
 
 async function netRequestDirect(route: string, init: RequestInit = {}, auth = true): Promise<NetJsonBody> {
+  // An action is judged where the steps already sent leave the character, so it goes after them.
+  if (netRequestWaitsForStepsRuntime(route, init.method)) await authoritativeMoves;
   if (route === "/api/world/objects/interact" && typeof init.body === "string") {
     const body = JSON.parse(init.body) as Record<string, unknown>;
     body.request_id ||= crypto.randomUUID();
