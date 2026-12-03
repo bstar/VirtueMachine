@@ -13,7 +13,11 @@ import { U6_OBJ_TWO_PART_FIRST, U6_OBJ_HORSE_WITH_RIDER, u6TwoPartRearRuntime } 
 /** Creature ids, as the server numbers them; any entity id from here on is a creature's. */
 export const CREATURE_ENTITY_ID_FIRST = 0x1000;
 
-export type CreatureRowRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number };
+/** `dead`: remains (a body or blood) left by a creature killed, drawn as a dead actor. */
+export type CreatureRowRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; dead?: boolean };
+
+/** NPCStatus's DEAD bit, which the entity of remains carries. */
+export const CREATURE_DEAD_NPC_STATUS = 0x10;
 
 /** The creature rows of a clock payload; malformed rows are dropped. */
 export function creatureRowsFromJsonRuntime(raw: unknown): CreatureRowRuntime[] {
@@ -26,13 +30,18 @@ export function creatureRowsFromJsonRuntime(raw: unknown): CreatureRowRuntime[] 
     if (!fields.every((v) => typeof v === "number" && Number.isInteger(v))) continue;
     const [id, type, frame, x, y, z, mode] = fields as number[];
     if (id < CREATURE_ENTITY_ID_FIRST) continue;
-    out.push({ id, type: type & 0x3ff, frame, x, y, z, mode });
+    out.push({ id, type: type & 0x3ff, frame, x, y, z, mode, ...(r.dead === true ? { dead: true } : {}) });
   }
   return out;
 }
 
 export function isCreatureEntityRuntime(entity: Pick<U6EntityEntryRuntime, "id">): boolean {
   return (entity.id | 0) >= CREATURE_ENTITY_ID_FIRST;
+}
+
+/** Remains of a creature: neither in the way nor anyone to talk to or strike. */
+export function isCreatureRemainsEntityRuntime(entity: Pick<U6EntityEntryRuntime, "id" | "npcStatus">): boolean {
+  return isCreatureEntityRuntime(entity) && ((Number(entity.npcStatus) | 0) & CREATURE_DEAD_NPC_STATUS) !== 0;
 }
 
 /**
@@ -52,7 +61,7 @@ export function syncCreatureEntitiesRuntime(
     entries.push({
       id: row.id, type: row.type, frame: row.frame, x: row.x, y: row.y, z: row.z,
       baseTile, tileId: (baseTile + row.frame) & 0xffff,
-      status: 0, npcStatus: 0, npcMode: row.mode, npcComMode: 0, npcFlag: 0, direction: 0, walkingFlag: false,
+      status: 0, npcStatus: row.dead ? CREATURE_DEAD_NPC_STATUS : 0, npcMode: row.mode, npcComMode: 0, npcFlag: 0, direction: 0, walkingFlag: false,
       origType: row.type, origFrame: row.frame, order: 0
     });
   }
@@ -83,7 +92,7 @@ export function u6TwoPartRearTileRuntime(tileId: number, x: number, y: number, b
 export function creatureRearBlockersRuntime(entries: readonly U6EntityEntryRuntime[]): Array<Pick<U6EntityEntryRuntime, "id" | "x" | "y" | "z">> {
   const out: Array<Pick<U6EntityEntryRuntime, "id" | "x" | "y" | "z">> = [];
   for (const e of entries) {
-    if (!isCreatureEntityRuntime(e) || (e.type | 0) < U6_OBJ_TWO_PART_FIRST || (e.type | 0) > U6_OBJ_HORSE_WITH_RIDER) continue;
+    if (!isCreatureEntityRuntime(e) || isCreatureRemainsEntityRuntime(e) || (e.type | 0) < U6_OBJ_TWO_PART_FIRST || (e.type | 0) > U6_OBJ_HORSE_WITH_RIDER) continue;
     const rear = u6TwoPartRearRuntime(e.frame);
     out.push({ id: e.id, x: e.x + rear.dx, y: e.y + rear.dy, z: e.z });
   }
@@ -93,7 +102,7 @@ export function creatureRearBlockersRuntime(entries: readonly U6EntityEntryRunti
 /** The creature whose head or rear is on the cell, or null. */
 export function creatureEntityAtCellRuntime(entries: readonly U6EntityEntryRuntime[], x: number, y: number, z: number): U6EntityEntryRuntime | null {
   for (const e of entries) {
-    if (!isCreatureEntityRuntime(e) || e.z !== z) continue;
+    if (!isCreatureEntityRuntime(e) || isCreatureRemainsEntityRuntime(e) || e.z !== z) continue;
     if (e.x === x && e.y === y) return e;
   }
   for (const rear of creatureRearBlockersRuntime(entries)) {

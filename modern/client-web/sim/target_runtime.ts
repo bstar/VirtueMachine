@@ -58,7 +58,12 @@ export interface TargetEntityRuntime {
   z?: number;
   legacyOrder?: number;
   order?: number;
+  npcStatus?: number;
 }
+
+/** Creature ids start here (`creature_entity_runtime.ts`); remains carry NPCStatus DEAD. */
+const CREATURE_ID_FIRST = 0x1000;
+const NPC_STATUS_DEAD = 0x10;
 
 export interface TargetWorldRuntime {
   map_x: number;
@@ -769,6 +774,8 @@ export function nearestTalkTargetAtCellRuntime(
     if ((Number(e.x) | 0) !== (tx | 0)) continue;
     if ((Number(e.y) | 0) !== (ty | 0)) continue;
     if ((Number(e.id) | 0) === (avatarEntityId | 0)) continue;
+    // A creature's remains are a body on the ground, not someone there.
+    if ((Number(e.id) | 0) >= CREATURE_ID_FIRST && ((Number(e.npcStatus) | 0) & NPC_STATUS_DEAD)) continue;
     const sortOrder = Number((e.legacyOrder != null) ? e.legacyOrder : e.order) | 0;
     candidates.push({ entity: e, sortOrder, index: idx });
   }

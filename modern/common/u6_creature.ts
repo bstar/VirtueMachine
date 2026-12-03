@@ -26,9 +26,14 @@ export const U6_OBJ_CHAIR = 0x0fc;
 /** OBJ_147, whose frame 2 is a seat facing east. */
 export const U6_OBJ_SEAT_147 = 0x147;
 
-/** ai.h: the modes ported for creatures. */
+/** ai.h: the modes the port names. */
 export const U6_AI = Object.freeze({
   MOTIONLESS: 0x00,
+  FOLLOW: 0x01,
+  /** The party member the player controls. */
+  COMMAND: 0x02,
+  FRONT: 0x03,
+  BERSEK: 0x06,
   RETREAT: 0x07,
   ASSAULT: 0x08,
   SHY: 0x09,

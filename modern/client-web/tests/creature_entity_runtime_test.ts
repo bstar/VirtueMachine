@@ -3,6 +3,7 @@ import {
   creatureEntityAtCellRuntime,
   creatureRearBlockersRuntime,
   creatureRowsFromJsonRuntime,
+  isCreatureRemainsEntityRuntime,
   syncCreatureEntitiesRuntime,
   u6TwoPartHeadFrameOfTileRuntime,
   u6TwoPartRearTileRuntime
@@ -36,5 +37,17 @@ assert.equal(u6TwoPartHeadFrameOfTileRuntime(0x640 + 6, baseTiles), 6);
 assert.equal(u6TwoPartHeadFrameOfTileRuntime(0x640 + 14, baseTiles), null);
 assert.deepEqual(u6TwoPartRearTileRuntime(0x650 + 1, 5, 5, baseTiles), { tileId: 0x650 + 9, x: 5, y: 6 }, "a rider facing north has the rear south");
 assert.equal(u6TwoPartRearTileRuntime(0x100, 5, 5, baseTiles), null);
+
+// Remains: a body sent as a dead creature carries NPCStatus DEAD; it neither blocks nor is found.
+{
+  const rows = creatureRowsFromJsonRuntime([{ id: 0x1100, type: 0x153, frame: 4, x: 20, y: 20, z: 0, mode: 0x0d, dead: true }]);
+  assert.equal(rows[0].dead, true);
+  const remains: U6EntityEntryRuntime[] = [];
+  syncCreatureEntitiesRuntime(remains, rows, baseTiles);
+  assert.equal(remains[0].npcStatus, 0x10);
+  assert.equal(isCreatureRemainsEntityRuntime(remains[0]), true);
+  assert.equal(creatureEntityAtCellRuntime(remains, 20, 20, 0), null);
+  assert.equal(creatureRowsFromJsonRuntime([{ id: 0x1100, type: 0x17e, frame: 0, x: 1, y: 1, z: 0, mode: 0 }])[0].dead, undefined);
+}
 
 console.log("creature_entity_runtime_test: ok");

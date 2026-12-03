@@ -5,8 +5,9 @@
  * which the u6.ch text renderer draws directly.
  *
  * Not modelled: '*' waits for a key before continuing (the ledger shows the whole
- * text at once), '@' only recolours keywords, '`' capitalises in windows that
- * enable it, and "#n" / "$n" read conversation variables, which Look text never uses.
+ * text at once), '@' only recolours keywords, and "#n" / "$n" read conversation
+ * variables, which Look text never uses. '`' capitalises the next character only
+ * in a window that enables it (attr 4, the message console), given `capitalise`.
  */
 export class LegacyConsoleWriterRuntime {
   /** D_049D: whether the last printed number was not 1. */
@@ -20,10 +21,15 @@ export class LegacyConsoleWriterRuntime {
   private hidden = false;
   /** attr 8: the rune font. */
   private rune = false;
+  /** attr 4: '`' capitalises, as in the message console. */
+  private readonly capitalise: boolean;
+  /** D_0498: a '`' is pending. */
+  private upper = false;
 
-  constructor(args: { plural?: boolean; speaksGargish?: boolean } = {}) {
+  constructor(args: { plural?: boolean; speaksGargish?: boolean; capitalise?: boolean } = {}) {
     this.plural = args.plural ?? true;
     this.speaksGargish = !!args.speaksGargish;
+    this.capitalise = !!args.capitalise;
   }
 
   get output(): string {
@@ -39,7 +45,10 @@ export class LegacyConsoleWriterRuntime {
 
   /** CON_putch0: a raw font code, after the rune shift. */
   private putch0(code: number): void {
-    let c = code === 0 ? 0x0a : code & 0xff;
+    let c = code & 0xff;
+    if (this.capitalise && this.upper && c >= 0x61 && c <= 0x7a) c -= 0x20;
+    this.upper = false;
+    if (c === 0) c = 0x0a;
     if (this.rune && c > 0x20) c |= 0x80;
     this.text += String.fromCharCode(c);
   }
@@ -50,7 +59,10 @@ export class LegacyConsoleWriterRuntime {
       case "#": case "$": case "%": case "/": case "@": case "\\": case "^":
         this.marker = ch;
         return;
-      case "*": case "`":
+      case "*":
+        return;
+      case "`":
+        this.upper = true;
         return;
       case "&":
         this.hidden = !this.hidden;

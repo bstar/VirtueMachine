@@ -1269,6 +1269,20 @@ async function main() {
       assert.equal(talk.status, 200, JSON.stringify(talk.body));
       assert.equal(talk.body?.conversation_session?.target_name, "Guard");
       assert.deepEqual(talk.body?.conversation_session?.opening_lines, ["\"Hello. Can I help you with something?\""]);
+      // Attack (`combat_runtime.ts`): at oneself, "pass."; at the guard two cells off, out of range; at an empty cell, not ported.
+      const attack = (x: number, y: number) => rawJsonFetch(baseUrl, "/api/world/attack", jsonPost(authHeaders, {
+        actor_id: aliasCharacterId, x, y, weapon_index: 0
+      }));
+      const pass = await attack(403, 421);
+      assert.equal(pass.status, 200, JSON.stringify(pass.body));
+      assert.match(String(pass.body?.text), /^Attack with [^\n]*-pass\.\n$/);
+      const far = await attack(403, 419);
+      assert.equal(far.status, 200, JSON.stringify(far.body));
+      assert.match(String(far.body?.text), /^Attack with [^\n]*-guard\.\n\nOut of range!\n$/);
+      const empty = await attack(404, 421);
+      assert.deepEqual([empty.status, empty.body?.error?.code], [422, "attack_not_ported"], JSON.stringify(empty.body));
+      const later = await rawJsonFetch(baseUrl, "/api/world/attack", jsonPost(authHeaders, { actor_id: aliasCharacterId, x: 403, y: 421, weapon_index: 1 }));
+      assert.deepEqual([later.status, later.body?.error?.code], [409, "invalid_weapon"], "a later weapon strikes only after the one before it");
     }
 
     // Five ropes from the surface, to become the balloon plans and their parts below.

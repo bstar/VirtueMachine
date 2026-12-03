@@ -65,8 +65,17 @@ export type CreatureEggRuntime = {
 /** Where a player stands; `key` tells players apart. */
 export type CreaturePlayerRuntime = { key: string; x: number; y: number; z: number };
 
+/**
+ * What a creature leaves as it dies (SetTypeUnconscious): its body, or
+ * itself, and its blood. The original's dead actor keeps its slot, shape
+ * changed, until the area moves on; here it leaves the creatures for these,
+ * which only lie there and are cleared with the area in the same way.
+ */
+export type CreatureRemainsRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number };
+
 export type CreatureStoreRuntime = {
   creatures: ServerCreatureRuntime[];
+  remains: CreatureRemainsRuntime[];
   /** The eggs hatched (SetHatched), by key, kept to clear them when no player is near. */
   hatched: Map<string, CreatureEggRuntime>;
   nextId: number;
@@ -75,7 +84,7 @@ export type CreatureStoreRuntime = {
 };
 
 export function createCreatureStoreRuntime(): CreatureStoreRuntime {
-  return { creatures: [], hatched: new Map(), nextId: CREATURE_ID_FIRST, areas: new Map() };
+  return { creatures: [], remains: [], hatched: new Map(), nextId: CREATURE_ID_FIRST, areas: new Map() };
 }
 
 function mapMask(z: number): number {
@@ -154,9 +163,10 @@ export function refreshCreatureAreasRuntime(store: CreatureStoreRuntime, deps: C
   if (!moved.length && !left) return false;
 
   const inSomeArea = (x: number, y: number, z: number) => deps.players.some((p) => u6InPlayerAreaRuntime(p, x, y, z));
-  const before = store.creatures.length;
+  const before = store.creatures.length + store.remains.length;
   store.creatures = store.creatures.filter((c) => inSomeArea(c.x, c.y, c.z));
-  let changed = store.creatures.length !== before;
+  store.remains = store.remains.filter((r) => inSomeArea(r.x, r.y, r.z));
+  let changed = store.creatures.length + store.remains.length !== before;
   for (const [key, egg] of [...store.hatched]) {
     if (!inSomeArea(egg.x, egg.y, egg.z)) store.hatched.delete(key);
   }
@@ -240,9 +250,16 @@ export function nearestPlayerRuntime(players: readonly CreaturePlayerRuntime[], 
   return best;
 }
 
+export type CreatureViewRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; alignment: number; dead?: true };
+
 /** What a client is sent of a creature. */
-export function creatureViewRuntime(c: ServerCreatureRuntime): { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; alignment: number } {
+export function creatureViewRuntime(c: ServerCreatureRuntime): CreatureViewRuntime {
   return { id: c.id, type: c.type, frame: c.frame, x: c.x, y: c.y, z: c.z, mode: c.mode, alignment: c.alignment };
+}
+
+/** What a client is sent of remains: a dead actor, motionless. */
+export function remainsViewRuntime(r: CreatureRemainsRuntime): CreatureViewRuntime {
+  return { id: r.id, type: r.type, frame: r.frame, x: r.x, y: r.y, z: r.z, mode: U6_AI.MOTIONLESS, alignment: U6_ALIGNMENT.NEUTRAL, dead: true };
 }
 
 /** The modes a hatched guard may have that this port has turns for: grazing, and pacing on watch. */

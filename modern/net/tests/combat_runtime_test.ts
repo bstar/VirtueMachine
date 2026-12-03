@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { U6_OBJ_AVATAR, U6_OBJ_BLOOD } from "../../common/u6_combat.ts";
+import { U6_AI, U6_ALIGNMENT, U6_OBJ_GUARD } from "../../common/u6_creature.ts";
+import { createCreatureStoreRuntime, type ServerCreatureRuntime } from "../creature_runtime.ts";
+import { u6PlayerBlowRuntime, type PlayerBlowRuntime } from "../combat_runtime.ts";
+
+/** A roll source that replays `values` and records each (lo, hi) asked. */
+function scripted(values: number[]) {
+  const asked: Array<[number, number]> = [];
+  const rand = (lo: number, hi: number) => {
+    asked.push([lo, hi]);
+    if (!values.length) throw new Error(`unscripted roll ${lo}..${hi}`);
+    const v = values.shift() as number;
+    assert.ok(v >= lo && v <= hi, `roll ${v} outside ${lo}..${hi}`);
+    return v;
+  };
+  return { rand, asked };
+}
+
+const SLIME = 0x177;
+const NAMES: Record<number, string> = { [U6_OBJ_GUARD]: "guard", [SLIME]: "slime" };
+
+function creature(type: number, fields: Partial<ServerCreatureRuntime> = {}): ServerCreatureRuntime {
+  return {
+    id: 0x1000, type, frame: 0, x: 11, y: 10, z: 0, mode: U6_AI.AI_10, points: 0, dex: 20, alignment: U6_ALIGNMENT.NEUTRAL,
+    direction: 0, walking: false, str: 30, int: 9, hp: 100, level: 4, egg_key: "e", arrest_of: null, ...fields
+  };
+}
+
+function setup(target: ServerCreatureRuntime, rolls: number[], fields: Partial<PlayerBlowRuntime> = {}) {
+  const store = createCreatureStoreRuntime();
+  store.creatures.push(target);
+  store.nextId = 0x2000;
+  const r = scripted(rolls);
+  const blow: PlayerBlowRuntime = {
+    attacker: { type: U6_OBJ_AVATAR, x: 10, y: 10, str: 20, dex: 20, alignment: U6_ALIGNMENT.GOOD },
+    weapon: null, hasAmmunition: false, at: { x: target.x, y: target.y },
+    target: { kind: "creature", creature: target }, rand: r.rand,
+    nameOf: (type) => NAMES[type] ?? "thing", canStand: () => true, ...fields
+  };
+  return { store, blow, r };
+}
+
+// Bare hands at a guard: hit (17 >= (20 + 30 - 20) / 2), 3 of 4 points; the guard yells, turns, and is barely hurt.
+{
+  const guard = creature(U6_OBJ_GUARD);
+  const { store, blow, r } = setup(guard, [17, 3]);
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.ok(out);
+  assert.equal(out.text, "Attack with bare hands-guard.\n\n`guard yells for help!\n`guard barely wounded.\n");
+  assert.deepEqual(r.asked, [[1, 30], [1, 4]]);
+  assert.equal(guard.hp, 97);
+  assert.equal(guard.alignment, U6_ALIGNMENT.CHAOTIC);
+  assert.equal(guard.mode, U6_AI.ASSAULT);
+  assert.deepEqual([out.karmaLoss, out.hueAndCry, out.exp], [5, true, 0]);
+}
+
+// A miss: the text stops after the target; the guard still turns, but none yells, for nothing was hit.
+{
+  const guard = creature(U6_OBJ_GUARD);
+  const { store, blow } = setup(guard, [14]);
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with bare hands-guard.\n\n");
+  assert.equal(guard.alignment, U6_ALIGNMENT.NEUTRAL);
+  assert.equal(out?.hueAndCry, false);
+}
+
+// A dagger hits by DEX ((20 + 30 - 20) / 2 = 15); its 2 points roll 1, which a creature, with no armour, takes whole.
+{
+  const guard = creature(U6_OBJ_GUARD);
+  const armoured = setup(guard, [25, 1], { weapon: { type: 0x026, name: "dagger" } });
+  const out = u6PlayerBlowRuntime(armoured.store, armoured.blow);
+  assert.equal(out?.text, "Attack with dagger-guard.\n\n`guard yells for help!\n`guard barely wounded.\n");
+  assert.equal(guard.hp, 99);
+}
+
+// A kill: NEUTRAL, so karma goes twice (LooseHP and the yell); the guard leaves its body and blood.
+{
+  const guard = creature(U6_OBJ_GUARD, { hp: 3 });
+  const { store, blow, r } = setup(guard, [17, 4, 2]);
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with bare hands-guard.\n\n`guard yells for help!\n`guard killed!\n");
+  assert.deepEqual(r.asked, [[1, 30], [1, 4], [0, 2]]);
+  assert.equal(store.creatures.length, 0);
+  assert.deepEqual(store.remains, [
+    { id: 0x1000, type: 0x153, frame: 4, x: 11, y: 10, z: 0 },
+    { id: 0x2000, type: U6_OBJ_BLOOD, frame: 2, x: 11, y: 10, z: 0 }
+  ]);
+  assert.deepEqual([out?.karmaLoss, out?.exp], [10, 0]);
+}
+
+// An EVIL slime killed: experience, no karma; it leaves nothing.
+{
+  const slime = creature(SLIME, { alignment: U6_ALIGNMENT.EVIL, hp: 2, dex: 6, mode: U6_AI.ASSAULT });
+  const { store, blow } = setup(slime, [10, 2]);
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with bare hands-slime.\n\n`slime killed!\n");
+  assert.deepEqual([out?.karmaLoss, out?.exp], [0, (6 + 6 + 2 + 0 + 4 + 15) >> 2]);
+  assert.deepEqual([store.creatures.length, store.remains.length], [0, 0]);
+}
+
+// A slime hurt divides onto the first cell it may stand on; a critical wound sends it off if clever enough.
+{
+  const slime = creature(SLIME, { alignment: U6_ALIGNMENT.EVIL, hp: 12, dex: 6, level: 1, int: 2, mode: U6_AI.ASSAULT });
+  const { store, blow, r } = setup(slime, [10, 3, 0, 0, 2, 1], { canStand: (_c, x, y) => x === 12 && y === 10 });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with bare hands-slime.\n\nSlime divides!\n`slime heavily wounded.\n");
+  assert.deepEqual(r.asked, [[1, 30], [1, 4], [0, 2], [0, 2], [0, 2], [0, 2]]);
+  assert.equal(store.creatures.length, 2);
+  assert.deepEqual([store.creatures[1].x, store.creatures[1].y, store.creatures[1].hp, store.creatures[1].id], [12, 10, 9, 0x2000]);
+}
+
+// Out of range: the name, then the line; nothing is rolled.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 12 });
+  const { store, blow, r } = setup(guard, []);
+  assert.equal(u6PlayerBlowRuntime(store, blow)?.text, "Attack with bare hands-guard.\n\nOut of range!\n");
+  assert.equal(r.asked.length, 0);
+}
+
+// At oneself: "pass."; a bow with no arrows: "Out of arrows!" before the target.
+{
+  const guard = creature(U6_OBJ_GUARD);
+  const self = setup(guard, [], { target: { kind: "self" } });
+  assert.equal(u6PlayerBlowRuntime(self.store, self.blow)?.text, "Attack with bare hands-pass.\n");
+  const bow = setup(guard, [], { weapon: { type: 0x029, name: "bow" } });
+  assert.equal(u6PlayerBlowRuntime(bow.store, bow.blow)?.text, "Attack with bow-Out of arrows!\n");
+  // With arrows, a bow's blow is a missile, which is not ported: null, and nothing changes.
+  const armed = setup(guard, [], { weapon: { type: 0x029, name: "bow" }, hasAmmunition: true });
+  assert.equal(u6PlayerBlowRuntime(armed.store, armed.blow), null);
+  assert.equal(guard.alignment, U6_ALIGNMENT.NEUTRAL);
+}
+
+// The glass sword always hits for 255, and shatters.
+{
+  const guard = creature(U6_OBJ_GUARD);
+  const { store, blow } = setup(guard, [1], { weapon: { type: 0x030, name: "glass sword" } });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with glass sword-guard.\n\n`guard yells for help!\n`guard killed!\nThy sword hath shattered!\n");
+  assert.equal(out?.weaponBroke, true);
+}
+
+console.log("combat_runtime_test: ok");

@@ -82,13 +82,19 @@ const {
   U6_MOVE_ROUND_MS, u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime, u6TerrainStepPointsRuntime
 }: typeof import("../common/u6_move_points.ts") = require("../common/u6_move_points.ts");
 const {
-  U6_AI, U6_OBJ_CHAIR, U6_OBJ_GUARD, u6CreatureTalkRefusalRuntime, U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, U6_OBJ_SEAT_147,
+  U6_AI, U6_ALIGNMENT, U6_OBJ_CHAIR, U6_OBJ_GUARD, u6CreatureTalkRefusalRuntime, U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, U6_OBJ_SEAT_147,
   u6CreatureStatsRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
 }: typeof import("../common/u6_creature.ts") = require("../common/u6_creature.ts");
 const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
-  refreshCreatureAreasRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
+  refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
+const { u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
+const { U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6ReadiedWeaponsRuntime }: typeof import("../common/u6_combat.ts") = require("../common/u6_combat.ts");
+const { decompressU6LzwRuntime }: typeof import("../client-web/conversation/archive_runtime.ts") = require("../client-web/conversation/archive_runtime.ts");
+const { decodeLookLzdEntriesRuntime }: typeof import("../client-web/assets/legacy_pixmap_runtime.ts") = require("../client-web/assets/legacy_pixmap_runtime.ts");
+const { legacyLookupTileStringRuntime }: typeof import("../client-web/ui/legacy_text_runtime.ts") = require("../client-web/ui/legacy_text_runtime.ts");
+import type { LegacyLookStringEntryRuntime } from "../client-web/assets/legacy_pixmap_runtime.ts";
 import type { CreatureEggRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import type { U6CreatureWorldRuntime } from "../common/u6_creature.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
@@ -392,6 +398,8 @@ const MOVE_ROUND_MS = ((raw: number) => Number.isInteger(raw) && raw >= 0 ? raw 
  * only: a restart lets everyone rest.
  */
 const moveReadyAtMs = new Map<string, number>();
+/** The readied weapon whose blow an Attack asks for next, by character id (`/api/world/attack`). */
+const attackNextWeapon = new Map<string, number>();
 function requestTimeMs(): number { return activeRequestNowMs ?? Date.now(); }
 let activeCommand: { method: string; route: string; now_ms: number; body?: unknown } | null = null;
 let stateCheckpoint: { seq: number; hash: string } | null = null;
@@ -430,6 +438,10 @@ type ServerState = {
 type ServerRequestBody = {
   /** A guard's question answered: Y or N (`/api/world/arrest`). */
   answer?: unknown;
+  /** The cell attacked, and which readied weapon strikes (`/api/world/attack`). */
+  x?: unknown;
+  y?: unknown;
+  weapon_index?: unknown;
   character_id?: unknown;
   dx?: unknown;
   dy?: unknown;
@@ -1038,6 +1050,24 @@ let baseTilesCache: Uint16Array | null = null;
 function worldBaseTiles(): Uint16Array {
   baseTilesCache ??= loadBaseTileMapForWorldObjectsRuntime(RUNTIME_DIR) as Uint16Array;
   return baseTilesCache;
+}
+
+let lookEntriesCache: LegacyLookStringEntryRuntime[] | null = null;
+/** look.lzd's strings, by tile; none when the file is missing. */
+function lookEntries(): LegacyLookStringEntryRuntime[] {
+  if (!lookEntriesCache) {
+    try {
+      lookEntriesCache = decodeLookLzdEntriesRuntime(new Uint8Array(fs.readFileSync(path.join(RUNTIME_DIR, "look.lzd"))), decompressU6LzwRuntime);
+    } catch {
+      lookEntriesCache = [];
+    }
+  }
+  return lookEntriesCache;
+}
+
+/** GetObjectString: the look string of an object's tile, with its plural markers left for the client's console. */
+function objectLookName(type: number, frame: number): string {
+  return legacyLookupTileStringRuntime(((worldBaseTiles()[type & 0x3ff] ?? 0) + (frame | 0)) & 0x7ff, lookEntries());
 }
 
 /**
@@ -2546,7 +2576,10 @@ function creaturesSeenFrom(position: { x: number; y: number; z: number } | undef
   if (!position) return [];
   return creatures.creatures
     .filter((c) => c.z === position.z && Math.max(Math.abs(c.x - position.x), Math.abs(c.y - position.y)) <= 24)
-    .map(creatureViewRuntime);
+    .map(creatureViewRuntime)
+    .concat(creatures.remains
+      .filter((r) => r.z === position.z && Math.max(Math.abs(r.x - position.x), Math.abs(r.y - position.y)) <= 24)
+      .map(remainsViewRuntime));
 }
 
 /**
@@ -3651,6 +3684,83 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     sendJson(res, 200, {
       ok: true, answer: answer === "Y" ? U6_ARREST_YES : U6_ARREST_NO, lines,
       position: { ...progress.position }, karma: progress.karma
+    });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/world/attack") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const character = requireCharacter(user, result.body.actor_id, res);
+    if (!character) return;
+    const id = String(character.character_id);
+    const weaponIndex = Number(result.body.weapon_index) | 0;
+    // COMBAT_attack's blows, one for each readied weapon, cost SubMov(10) once: paid with the first,
+    // and the first waits on the last step or attack as a step does. A later weapon strikes only
+    // as the one after the last blow, so it cannot be used to strike without paying.
+    const expected = attackNextWeapon.get(id) ?? 0;
+    attackNextWeapon.delete(id);
+    if (weaponIndex !== 0 && weaponIndex !== expected) {
+      sendError(res, 409, "invalid_weapon", "That weapon does not strike now"); return;
+    }
+    const nowMs = requestTimeMs();
+    if (weaponIndex === 0) {
+      const wait = u6MoveWaitMsRuntime(moveReadyAtMs.get(id) ?? 0, nowMs);
+      if (wait > 0) { setTimeout(() => enqueueRequest(req, res), wait); return; }
+    }
+    const progress = character.progress as AvatarProgressRuntime;
+    if (!u6ActorTakesTurnRuntime(progress.stats) || pendingArrests.has(id)) {
+      sendError(res, 409, "no_turn", `${String(character.name || "")} fails to respond.`); return;
+    }
+    if (u6VerbRefusedAboardRuntime("attack", progress.vehicle)) {
+      sendError(res, 409, "refused_aboard", "Attack-Not while aboard ship!"); return;
+    }
+    if (progress.vehicle) { sendError(res, 422, "attack_not_ported", "Ship cannons are not ported yet"); return; }
+    const x = Number(result.body.x) | 0;
+    const y = Number(result.body.y) | 0;
+    const at = progress.position;
+    const held = state.worldObjects.active.filter((obj) => heldByCharacter(obj, id));
+    const weapons = u6ReadiedWeaponsRuntime(readiedObjectsOf(id).map((obj) => ({ obj, type: Number(obj.type) & 0x3ff })));
+    if (weaponIndex < 0 || (weaponIndex > 0 && weaponIndex >= weapons.length)) {
+      sendError(res, 400, "invalid_weapon", "No such readied weapon"); return;
+    }
+    const weapon = weapons[weaponIndex] ?? null;
+    const self = characterCells(progress).some((cell) => cell.x === x && cell.y === y);
+    const creature = self ? null : creatureAt(x, y, at.z);
+    if (!self && !creature) { sendError(res, 422, "attack_not_ported", "Attacking this target is not ported yet"); return; }
+    const ammunition = weapon ? u6AmmunitionForRuntime(weapon.type) : null;
+    const blow = u6PlayerBlowRuntime(creatures, {
+      attacker: {
+        type: progress.horse ? U6_OBJ_HORSE_WITH_RIDER : U6_OBJ_AVATAR, x: at.x, y: at.y,
+        str: u6GetStrRuntime(progress.stats), dex: u6GetDexRuntime(progress.stats), alignment: U6_ALIGNMENT.GOOD
+      },
+      weapon: weapon ? { type: weapon.type, name: objectLookName(weapon.type, Number(weapon.obj.frame)) } : null,
+      hasAmmunition: ammunition !== null && held.some((obj) => (Number(obj.type) & 0x3ff) === ammunition),
+      at: { x, y },
+      target: creature ? { kind: "creature", creature } : { kind: "self" },
+      rand: osiRand,
+      nameOf: objectLookName,
+      canStand: (c, cx, cy) => creatureCanStand(cx, cy, c.z, null)
+    });
+    if (!blow) { sendError(res, 422, "attack_not_ported", "Missile attacks are not ported yet"); return; }
+    progress.stats.exp = u6AddExperienceRuntime(progress.stats.exp, blow.exp);
+    if (blow.karmaLoss) progress.karma = u6SubKarmaRuntime(progress.karma, blow.karmaLoss);
+    if (blow.hueAndCry) hueAndCry(character);
+    if (blow.weaponBroke && weapon) {
+      deleteWorldObjectRuntime(state, weapon.obj);
+      refreshWorldObjectIndexes(state);
+    }
+    if (weaponIndex === 0) {
+      moveReadyAtMs.set(id, u6MoveReadyAfterStepRuntime(moveReadyAtMs.get(id) ?? 0, nowMs, u6StepPaceMsRuntime(10, progress.stats.dex, MOVE_ROUND_MS)));
+    }
+    const nextWeapon = weaponIndex + 1 < weapons.length ? weaponIndex + 1 : null;
+    if (nextWeapon !== null) attackNextWeapon.set(id, nextWeapon);
+    persistState(state);
+    sendJson(res, 200, {
+      ok: true, text: blow.text,
+      next_weapon: nextWeapon,
+      inventory_changed: blow.weaponBroke, karma: progress.karma, exp: progress.stats.exp,
+      creatures: creaturesSeenFrom(progress.position)
     });
     return;
   }

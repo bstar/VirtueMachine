@@ -545,11 +545,12 @@ import {
 import { U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER } from "../common/u6_creature.ts";
 import { u6ArrestAnswerRuntime } from "../common/u6_arrest.ts";
 import {
-  creatureEntityAtCellRuntime, creatureRearBlockersRuntime, creatureRowsFromJsonRuntime, isCreatureEntityRuntime,
+  creatureEntityAtCellRuntime, creatureRearBlockersRuntime, creatureRowsFromJsonRuntime, isCreatureEntityRuntime, isCreatureRemainsEntityRuntime,
   syncCreatureEntitiesRuntime, u6TwoPartRearTileRuntime
 } from "./sim/creature_entity_runtime.ts";
 import { u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime } from "../common/u6_move_points.ts";
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
+import { LegacyConsoleWriterRuntime } from "./ui/legacy_console_writer_runtime.ts";
 import { U6_PEER_PICTURE_PIXELS, U6_PEER_AREA_TILES, u6PeerAreaRuntime, u6PeerPictureRuntime } from "../common/u6_peer.ts";
 import { unseenWorldEffectsRuntime } from "../common/world_effects.ts";
 import {
@@ -5669,7 +5670,46 @@ function tryGetAtCell(sim: AppSimState, tx: number, ty: number): boolean {
   return true;
 }
 
+/** Which readied weapon strikes next: COMBAT_attack asks a target for each in turn. */
+let attackWeaponIndex = 0;
+
+/**
+ * One blow of Attack (`/api/world/attack`): the server rolls and answers with
+ * the console text, which prints as the message console does, '`' capitalising.
+ * With another weapon readied, its target is asked for next.
+ */
+async function netAttackAtCell(tx: number, ty: number): Promise<void> {
+  const weaponIndex = attackWeaponIndex;
+  attackWeaponIndex = 0;
+  try {
+    const out = await netRequest("/api/world/attack", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      actor_id: await netWorldObjectActorId(), x: tx, y: ty, weapon_index: weaponIndex
+    }) });
+    const writer = new LegacyConsoleWriterRuntime({ plural: state.consolePlural, speaksGargish: state.speaksGargish, capitalise: true });
+    writer.puts(String(out.text || ""));
+    state.consolePlural = writer.plural;
+    for (const line of writer.lines()) pushLedgerMessage(line);
+    if (state.entityLayer && state.objectLayer?.baseTiles && Array.isArray(out.creatures)) {
+      syncCreatureEntitiesRuntime(state.entityLayer.entries, creatureRowsFromJsonRuntime(out.creatures), state.objectLayer.baseTiles);
+    }
+    if (out.inventory_changed === true) void netSyncInventoryProjection();
+    if (typeof out.next_weapon === "number") {
+      attackWeaponIndex = out.next_weapon | 0;
+      beginTargetCursor(LEGACY_TARGET_VERB_RUNTIME.ATTACK);
+      return;
+    }
+    showLegacyLedgerPrompt();
+  } catch (error) {
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to attack." });
+    showLegacyLedgerPrompt();
+  }
+}
+
 function tryAttackAtCell(sim: AppSimState, tx: number, ty: number): boolean {
+  if (isNetAuthenticated()) {
+    void netAttackAtCell(tx, ty);
+    return true;
+  }
   const interactionState = state as GameplayInteractionStateView;
   const target = resolveAttackTargetAtCellRuntime({
     world: sim.world,
@@ -5763,9 +5803,9 @@ function isBlockedAt(sim: AppSimState, wx: number, wy: number, wz: number): bool
     mover: u6MoverRuntime(state.vehicle),
     shipFrom: state.vehicle ? { x: sim.world.map_x | 0, y: sim.world.map_y | 0, facing: u6ShipFacingRuntime(state.vehicle.frame) } : null,
     tileFlags1ForTile: (tileId) => interactionState.tileFlags ? (interactionState.tileFlags[tileId & 0x07ff] ?? 0) : 0,
-    // Creatures' rears block as their heads do.
+    // Creatures' rears block as their heads do; their remains lie on the ground and do not.
     entities: interactionState.entityLayer
-      ? [...interactionState.entityLayer.entries, ...creatureRearBlockersRuntime(interactionState.entityLayer.entries) as U6EntityEntryRuntime[]]
+      ? [...interactionState.entityLayer.entries.filter((e) => !isCreatureRemainsEntityRuntime(e)), ...creatureRearBlockersRuntime(interactionState.entityLayer.entries) as U6EntityEntryRuntime[]]
       : null,
     mapTileAt: (x, y, z) => mapCtx.tileAt(x, y, z),
     objectFootprintTiles: (o, ox, oy) => objectFootprintTiles(sim, o, ox, oy),
@@ -9241,6 +9281,8 @@ function beginLegacyVerbTarget(verb: unknown): boolean {
     showLegacyLedgerPrompt();
     return false;
   }
+  // A new Attack starts with the first readied weapon.
+  if (verb === LEGACY_TARGET_VERB_RUNTIME.ATTACK) attackWeaponIndex = 0;
   const plan = legacyTargetStartPlanRuntime({
     dropStatusDisplay: LEGACY_STATUS_DISPLAY.CMD_92,
     hasDropItem: verb === LEGACY_TARGET_VERB_RUNTIME.DROP && dropHasCarriedObjects(),
