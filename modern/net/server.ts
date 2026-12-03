@@ -58,9 +58,13 @@ const { u6EncumbranceRuntime, u6LookCanReadRuntime, u6ObjectWeightRuntime }: typ
 const { WORLD_USE_MESSAGE, isWorldUseKeyTypeRuntime, isWorldUsePortedTypeRuntime, worldUseMessageTextRuntime }: typeof import("../common/world_use_contract.ts") = require("../common/world_use_contract.ts");
 const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6ActorTakesTurnRuntime, u6GetDexRuntime, u6GetIntRuntime, u6GetStrRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
 const {
-  U6_OBJ_STATUS_OWNED, u6IsOkToGetRuntime, u6OnThiefScreenRuntime, u6TheftRuntime, u6TheftWitnessRuntime
+  U6_OBJ_STATUS_OWNED, U6_STOP_THIEF_KARMA, u6IsOkToGetRuntime, u6OnThiefScreenRuntime, u6TheftRuntime, u6TheftWitnessRuntime
 }: typeof import("./theft_runtime.ts") = require("./theft_runtime.ts");
 const { buildLegacyViewContextRuntime, shouldBlackoutTileRuntime }: typeof import("../client-web/ui/legacy_view_tile_runtime.ts") = require("../client-web/ui/legacy_view_tile_runtime.ts");
+const {
+  U6_ARREST_LINES, U6_ARREST_NO, U6_ARREST_YES, U6_GOTO_JAIL_LINES, U6_JAIL_DESK_AT, U6_JAIL_DOOR_AT, U6_JAIL_DOOR_LOCKED_FRAME,
+  U6_JAIL_POSITION, U6_OBJ_JAIL_DESK, U6_OBJ_JAIL_DOOR, U6_RESIST_ARREST_LINES, u6ArrestAnswerRuntime, u6ArrestAsksRuntime, u6JailItemsRuntime
+}: typeof import("../common/u6_arrest.ts") = require("../common/u6_arrest.ts");
 const { u6SubKarmaRuntime, u6TalkAddKarmaRuntime }: typeof import("../common/u6_karma.ts") = require("../common/u6_karma.ts");
 const {
   U6_ABOARD_TARGET_KEY, U6_DIR_INCR_X, U6_DIR_INCR_Y, U6_NO_WIND, U6_NOT_ABOARD_SHIP, U6_OBJ_DEED, U6_UNBOARD_STATUS,
@@ -78,11 +82,12 @@ const {
   U6_MOVE_ROUND_MS, u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime, u6TerrainStepPointsRuntime
 }: typeof import("../common/u6_move_points.ts") = require("../common/u6_move_points.ts");
 const {
-  U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, u6CreatureStatsRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
+  U6_AI, U6_OBJ_CHAIR, U6_OBJ_GUARD, u6CreatureTalkRefusalRuntime, U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, U6_OBJ_SEAT_147,
+  u6CreatureStatsRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
 }: typeof import("../common/u6_creature.ts") = require("../common/u6_creature.ts");
 const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
-  refreshCreatureAreasRuntime, runCreatureRoundRuntime
+  refreshCreatureAreasRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
 import type { CreatureEggRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import type { U6CreatureWorldRuntime } from "../common/u6_creature.ts";
@@ -207,6 +212,7 @@ const {
   lookSearchWorldObjectRuntime,
   spillContainerContentsRuntime,
   moveObjectToMapRuntime,
+  moveObjectIntoContainerRuntime,
   worldObjectMeta: buildWorldObjectMeta
 }: typeof import("./world_object_state_runtime.ts") = require("./world_object_state_runtime.ts");
 const {
@@ -422,6 +428,8 @@ type ServerState = {
 };
 
 type ServerRequestBody = {
+  /** A guard's question answered: Y or N (`/api/world/arrest`). */
+  answer?: unknown;
   character_id?: unknown;
   dx?: unknown;
   dy?: unknown;
@@ -927,8 +935,11 @@ function takeMayBeTheft(taken: WorldObject, character: ServerCharacterRuntime) {
     obj.status = (Number(obj.status) | U6_OBJ_STATUS_OWNED) & 0xff;
     persistPatchedObject(state, obj);
   }
-  const seen = u6TheftRuntime({ okToGet: false, z: 0, witnessed: theftWitnessed(progress.position) })!;
+  const witnessed = theftWitnessed(progress.position);
+  const seen = u6TheftRuntime({ okToGet: false, z: 0, witnessed })!;
   progress.karma = u6SubKarmaRuntime(progress.karma, seen.karma);
+  // "Stop Thief!!!" is C_2337_1B0E: the guards about come to arrest the thief.
+  if (witnessed) hueAndCry(character);
   return { lines: seen.lines, sound: seen.sound };
 }
 
@@ -2360,8 +2371,8 @@ function refreshCreatures(): boolean {
       && ((egg.x - x) & (z ? 0xff : 0x3ff)) < U6_AREA_SIZE && ((egg.y - y) & (z ? 0xff : 0x3ff)) < U6_AREA_SIZE),
     hour: state.worldClock.time_h,
     rand: osiRand,
-    // Horses only so far: an egg with any other creature in it waits, unhatched.
-    ported: (type) => type === U6_OBJ_HORSE,
+    // Horses and guards so far: an egg with any other creature in it waits, unhatched.
+    ported: u6CreatureEggPortedRuntime,
     canStand: (_type, x, y, z) => creatureCanStand(x, y, z, null)
   });
 }
@@ -2383,9 +2394,72 @@ function runCreatureRound(): void {
       ...players.filter((p) => p.z === actor.z).map((p) => ({ x: p.x, y: p.y, mode: 2 })),
       ...(state.npcStates || []).filter((npc) => npc.z === actor.z).map((npc) => ({ x: npc.x, y: npc.y, mode: 0 })),
       ...creatures.creatures.filter((c) => c !== actor && c.z === actor.z).map((c) => ({ x: c.x, y: c.y, mode: c.mode }))
-    ]
+    ],
+    seatFacing: (x, y, z) => {
+      for (const obj of findLocObjects(x, y, z)) {
+        const type = Number(obj.type) & 0x3ff;
+        if (type === U6_OBJ_CHAIR) return Number(obj.frame) | 0;
+        if (type === U6_OBJ_SEAT_147 && (Number(obj.frame) | 0) === 2) return 2;
+      }
+      return null;
+    },
+    arrestee: (actor) => {
+      const offender = players.find((p) => p.key === (actor as ServerCreatureRuntime).arrest_of);
+      if (!offender || offender.z !== actor.z) return null;
+      const stats = (offender.character.progress as AvatarProgressRuntime).stats;
+      return { x: offender.x, y: offender.y, seen: !u6IsDeadRuntime(stats) && !stats.invisible };
+    },
+    caught: (actor) => guardCaught(actor as ServerCreatureRuntime)
   };
   runCreatureRoundRuntime(creatures, players, world);
+}
+
+/** Offenders a guard has caught, waiting on their answer (C_1E0F_3B60's CON_getch): the guard's id, by character id. */
+const pendingArrests = new Map<string, number>();
+
+/** C_2337_1B0E as the creatures hear it, about the character (`creature_runtime.ts`). */
+function hueAndCry(character: ServerCharacterRuntime): void {
+  u6HueAndCryRuntime(creatures, { key: String(character.character_id), ...(character.progress as AvatarProgressRuntime).position });
+}
+
+/**
+ * C_1E0F_3B60: a guard stands beside the one it is after. Once the guard
+ * would ask (TalkFlags[5] & 0x80), ArrestMsg goes to their console and the
+ * question waits on their answer; before that the guard lets them be. One
+ * already asked by another guard is asked once: this guard keeps after them.
+ */
+function guardCaught(guard: ServerCreatureRuntime): void {
+  const id = String(guard.arrest_of || "");
+  const offender = state.characters.find((c) => String(c.character_id) === id);
+  if (!offender) return;
+  const progress = offender.progress as AvatarProgressRuntime;
+  if (!u6ArrestAsksRuntime(progress.talk_flags)) return;
+  if (pendingArrests.has(id)) {
+    guard.mode = U6_AI.ARREST;
+    return;
+  }
+  pendingArrests.set(id, guard.id);
+  for (const line of U6_ARREST_LINES) pushAvatarConsoleLineRuntime(progress, line);
+}
+
+/**
+ * Coming quietly (`common/u6_arrest.ts`): the character wakes in the jail, its
+ * lock picks gone and the jail key in the desk, the cell door locked.
+ */
+function goToJail(character: ServerCharacterRuntime): void {
+  const progress = character.progress as AvatarProgressRuntime;
+  const id = String(character.character_id);
+  const held = state.worldObjects.active.filter((obj: WorldObject) => heldByCharacter(obj, id)).flatMap(objectAndContents);
+  const jail = u6JailItemsRuntime(held.map((obj: WorldObject) => ({ obj, type: Number(obj.type), quality: qualityOf(obj) })));
+  for (const { obj } of jail.remove) deleteWorldObjectRuntime(state, obj);
+  const desk = findLocObjects(U6_JAIL_DESK_AT.x, U6_JAIL_DESK_AT.y, U6_JAIL_DESK_AT.z)
+    .find((obj: WorldObject) => (Number(obj.type) & 0x3ff) === U6_OBJ_JAIL_DESK);
+  if (desk) for (const { obj } of jail.toDesk) moveObjectIntoContainerRuntime(state, obj, desk);
+  const door = findLocObjects(U6_JAIL_DOOR_AT.x, U6_JAIL_DOOR_AT.y, U6_JAIL_DOOR_AT.z)
+    .find((obj: WorldObject) => (Number(obj.type) & 0x3ff) === U6_OBJ_JAIL_DOOR);
+  if (door && jail.lockDoor) persistObjectFrameRuntime(state, door, U6_JAIL_DOOR_LOCKED_FRAME);
+  refreshWorldObjectIndexes(state);
+  progress.position = { ...U6_JAIL_POSITION };
 }
 
 /**
@@ -2422,7 +2496,8 @@ function dismountHorse(character: ServerCharacterRuntime, at: CellRuntime = (cha
   const stats = u6CreatureStatsRuntime(U6_OBJ_HORSE, osiRand);
   const horse: ServerCreatureRuntime = {
     id: creatures.nextId++, type: U6_OBJ_HORSE, frame: 6, x, y, z, mode: 0, points: stats.dex, dex: stats.dex,
-    alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: ""
+    alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: "",
+    direction: 0, walking: false, arrest_of: null
   };
   for (let i = 0; i < 3; i += 1) {
     for (let j = 0; j < 3; j += 1) {
@@ -2659,6 +2734,20 @@ function characterConversationState(character: ServerCharacterRuntime, requestId
       progress.speaks_gargish = (Number(varInt[TALK_VAR_L]) & 0xff) !== 0;
     }
   };
+}
+
+/**
+ * The conversation state with a talking creature (a guard, wisp or gargoyle) among the NPCs, so its
+ * conversation loads as LoadConversation does for a temporary actor: by its type.
+ */
+function creatureTalkState<T extends { npcRuntimeById: Map<number, NpcRenderableEntry> }>(talk: T, creature: ServerCreatureRuntime | null): T {
+  if (!creature) return talk;
+  const baseTile = Number(worldBaseTiles()[creature.type & 0x3ff]) || 0;
+  const entry: NpcRenderableEntry = {
+    id: creature.id, x: creature.x, y: creature.y, z: creature.z, status: creature.alignment, npcStatus: creature.alignment,
+    qual: 0, type: creature.type, frame: creature.frame, baseTile, tileId: (baseTile + creature.frame) & 0xffff, order: 0, source: "objlist"
+  };
+  return { ...talk, npcRuntimeById: new Map(talk.npcRuntimeById).set(creature.id, entry) };
 }
 
 /** VarInt['Q' - 0x37] and VarInt['L' - 0x37]. */
@@ -3399,7 +3488,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const fresh = Number(result.body.seq) === progress.movement_seq + 1;
     const revived = fresh && reviveIfDead(character);
     // A character with no turn (paralyzed, asleep, dead) stays put; the step is used up.
-    const takesTurn = fresh && !revived && u6ActorTakesTurnRuntime(progress.stats);
+    // Nor does one a guard is waiting on (C_1E0F_3B60's question).
+    const takesTurn = fresh && !revived && u6ActorTakesTurnRuntime(progress.stats) && !pendingArrests.has(paceKey);
     const before = { ...progress.position };
     const vehicle = progress.vehicle;
     let asked = { dx: Number(result.body.dx), dy: Number(result.body.dy) };
@@ -3527,8 +3617,41 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     wind_dir: u6WindAtLevelRuntime(clock.wind_dir, Number(position?.z) || 0),
     effects: worldEffectsSeenFrom(position), effects_seq: worldEffectSeq,
     creatures: creaturesSeenFrom(position),
+    // A guard has the character and waits on its answer, Y or N (`/api/world/arrest`).
+    arrest: !!character && pendingArrests.has(String(character.character_id)),
     // What the world printed to the character as time passed; the client prints lines newer than it has seen.
     console: (character?.progress as AvatarProgressRuntime | undefined)?.console_log ?? [] });
+    return;
+  }
+
+  if (req.method === "POST" && url.pathname === "/api/world/arrest") {
+    const result = await readBodyOrBadJson(req, res);
+    if (!result.ok) return;
+    const character = requireCharacter(user, result.body.actor_id, res);
+    if (!character) return;
+    const id = String(character.character_id);
+    const guardId = pendingArrests.get(id);
+    if (guardId === undefined) { sendError(res, 409, "no_arrest", "No guard is waiting on an answer"); return; }
+    const answer = u6ArrestAnswerRuntime(result.body.answer);
+    if (!answer) { sendError(res, 400, "invalid_answer", "The answer is Y or N"); return; }
+    pendingArrests.delete(id);
+    const progress = character.progress as AvatarProgressRuntime;
+    let lines: readonly string[];
+    if (answer === "Y") {
+      goToJail(character);
+      lines = U6_GOTO_JAIL_LINES;
+    } else {
+      // C_2337_1B0E again (SubKarma(5)), then the guards turn on the character.
+      progress.karma = u6SubKarmaRuntime(progress.karma, U6_STOP_THIEF_KARMA);
+      hueAndCry(character);
+      u6ResistArrestRuntime(creatures, creatures.creatures.find((c) => c.id === guardId) ?? null, id);
+      lines = U6_RESIST_ARREST_LINES;
+    }
+    persistState(state);
+    sendJson(res, 200, {
+      ok: true, answer: answer === "Y" ? U6_ARREST_YES : U6_ARREST_NO, lines,
+      position: { ...progress.position }, karma: progress.karma
+    });
     return;
   }
 
@@ -3672,7 +3795,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       sendJson(res, 200, payload);
     };
     if (verb === "talk") {
-      const start = startAuthoritativeConversation(characterConversationState(character, receipt.requestId), {
+      const creature = creatures.creatures.find((c) => c.id === npcId) ?? null;
+      const refusal = creature ? u6CreatureTalkRefusalRuntime(creature) : null;
+      if (refusal) {
+        commitInteraction({ ok: true, verb, lines: refusal, runtime_contract: runtimeContract });
+        return;
+      }
+      const start = startAuthoritativeConversation(creatureTalkState(characterConversationState(character, receipt.requestId), creature), {
         ownerId: actorId,
         npcId,
         actorPos: progress.position,

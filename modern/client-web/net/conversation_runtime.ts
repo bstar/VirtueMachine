@@ -15,6 +15,8 @@ export type AuthoritativeConversationStartArgsRuntime = {
 };
 
 export type AuthoritativeConversationStartPayloadRuntime = WorldRuntimeJson & {
+  /** TalkDriver's console lines when the target will not talk ("No response"); no session then. */
+  lines?: unknown;
   conversation_session?: {
     desc?: unknown;
     next_pc?: unknown;

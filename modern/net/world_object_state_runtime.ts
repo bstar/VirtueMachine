@@ -1,4 +1,4 @@
-import { OBJ_COORD_USE_EQUIP, OBJ_COORD_USE_INVEN, OBJ_COORD_USE_LOCXYZ, OBJ_COORD_USE_MASK, coordUseOfStatus, u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
+import { OBJ_COORD_USE_CONTAINED, OBJ_COORD_USE_EQUIP, OBJ_COORD_USE_INVEN, OBJ_COORD_USE_LOCXYZ, OBJ_COORD_USE_MASK, coordUseOfStatus, u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
 import { normalizeWorldObjectHolderKindRuntime } from "../common/world_object_contract.ts";
 import { activeObjectsAnchoredAt } from "./world_object_collision.ts";
 import {
@@ -920,6 +920,20 @@ export function moveObjectToMapRuntime(state: WorldObjectStateContainer, obj: Wo
   obj.holder_kind = "none";
   obj.holder_id = "";
   obj.holder_key = "";
+  persistPatchedObject(state, obj);
+}
+
+/** InsertObj(obj, container, CONTAINED): the object is inside the container, wherever it was, and stays so across restarts. */
+export function moveObjectIntoContainerRuntime(state: WorldObjectStateContainer, obj: WorldObject, container: WorldObject): void {
+  const key = String(container.object_key || "");
+  obj.x = Number(container.x) & 0x3ff;
+  obj.y = Number(container.y) & 0x3ff;
+  obj.z = Number(container.z) & 0x0f;
+  obj.status = ((Number(obj.status) & ~OBJ_COORD_USE_MASK) | OBJ_COORD_USE_CONTAINED) & 0xff;
+  obj.coord_use = OBJ_COORD_USE_CONTAINED;
+  obj.holder_kind = "object";
+  obj.holder_id = key;
+  obj.holder_key = key;
   persistPatchedObject(state, obj);
 }
 

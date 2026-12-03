@@ -1246,6 +1246,31 @@ async function main() {
       assert.equal(fresh.length, String(dismounted.body?.message_text) === "\nNo room!\n" ? 0 : 1, JSON.stringify(dismounted.body));
     }
 
+    // Guards (`common/u6_arrest.ts`): the egg at 0x193,0x1a3 is sure to hatch a guard keeping watch north and
+    // south (AI_10), facing north at frame 0. No guard has asked anything, so an answer is refused.
+    {
+      await placeDoorTestActor(403, 421);
+      const beat = await rawJsonFetch(baseUrl, "/api/world/presence/heartbeat", jsonPost(authHeaders, {
+        character_id: aliasCharacterId, session_id: "guard-session", map_x: 403, map_y: 421, map_z: 0, facing_dx: 0, facing_dy: 1, tick: 1, mode: "avatar"
+      }));
+      assert.equal(beat.status, 200, JSON.stringify(beat.body));
+      const clock = await rawJsonFetch(baseUrl, "/api/world/clock", { headers: { ...authHeaders, "x-vm-character-id": aliasCharacterId } });
+      const guards = (clock.body?.creatures as Array<{ id: number; type: number; frame: number; x: number; y: number; mode: number }> | undefined)
+        ?.filter((c) => c.type === 0x17e) ?? [];
+      assert.deepEqual(guards.map((g) => [g.x, g.y, g.frame, g.mode]), [[403, 419, 0, 0x10]], JSON.stringify(guards));
+      assert.equal(clock.body?.arrest, false);
+      const answer = await rawJsonFetch(baseUrl, "/api/world/arrest", jsonPost(authHeaders, { actor_id: aliasCharacterId, answer: "Y" }));
+      assert.deepEqual([answer.status, answer.body?.error?.code], [409, "no_arrest"], JSON.stringify(answer.body));
+      // Talk loads the guards' conversation (LoadConversation's temporary actor case, converse.b 0x67).
+      const guardId = Number(guards[0]?.id);
+      const talk = await rawJsonFetch(baseUrl, "/api/world/objects/interact", jsonPost(authHeaders, {
+        verb: "talk", actor_id: aliasCharacterId, npc_id: guardId, request_id: "guard-talk-1"
+      }));
+      assert.equal(talk.status, 200, JSON.stringify(talk.body));
+      assert.equal(talk.body?.conversation_session?.target_name, "Guard");
+      assert.deepEqual(talk.body?.conversation_session?.opening_lines, ["\"Hello. Can I help you with something?\""]);
+    }
+
     // Five ropes from the surface, to become the balloon plans and their parts below.
     const ropeRows = surfaceRows.filter((obj) => (Number(obj.type) & 0x3ff) === 0x11c && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);
     assert.ok(ropeRows.length >= 5, "five ropes lie on the surface");

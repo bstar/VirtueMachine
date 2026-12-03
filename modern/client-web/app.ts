@@ -543,6 +543,7 @@ import {
   u6VehicleFrameAfterStepRuntime, u6VehicleStepDirRuntime, u6VerbRefusedAboardRuntime, type U6VehicleRuntime
 } from "../common/u6_vehicle.ts";
 import { U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER } from "../common/u6_creature.ts";
+import { u6ArrestAnswerRuntime } from "../common/u6_arrest.ts";
 import {
   creatureEntityAtCellRuntime, creatureRearBlockersRuntime, creatureRowsFromJsonRuntime, isCreatureEntityRuntime,
   syncCreatureEntitiesRuntime, u6TwoPartRearTileRuntime
@@ -4553,6 +4554,10 @@ function applyAuthoritativeWorldClock(clock: WorldClockPayload | null): void {
   applyAuthoritativeDoorStates(clock?.door_states, clock?.door_revision);
   noteAuthoritativeWorldObjectsRevision(clock?.world_objects_revision);
   printWorldConsoleLines(clock?.console);
+  // ArrestMsg has just been printed, ending in its ":": the key that answers is awaited.
+  if (clock?.arrest === true && !pendingConsolePrompt && !state.useCursorActive) {
+    pendingConsolePrompt = { kind: "arrest", lines: 1 };
+  }
   showWorldEffects(clock?.effects, clock?.effects_seq);
   if (clock && state.entityLayer && state.objectLayer?.baseTiles) {
     syncCreatureEntitiesRuntime(state.entityLayer.entries, creatureRowsFromJsonRuntime(clock.creatures), state.objectLayer.baseTiles);
@@ -4672,6 +4677,11 @@ async function netStartConversation(actor: LegacyTalkActor, tx: number, ty: numb
     playerName: state.net.characterName || "Avatar"
   }, netRequest);
   const payload = out as AuthoritativeConversationPayload;
+  if (!payload?.conversation_session && Array.isArray(payload?.lines)) {
+    for (const line of payload.lines) pushLedgerMessage(String(line));
+    showLegacyLedgerPrompt();
+    return;
+  }
   startAuthoritativeConversationFromPayload(payload.conversation_session || {}, actor, tileId);
   const diag = legacyTalkAuthoritativeStartedPresentationRuntime({
     targetName: payload.conversation_session?.target_name,
@@ -6108,6 +6118,26 @@ async function netUseActor(npcId: number, name: string): Promise<void> {
   }
 }
 
+/** The answer to a guard (`/api/world/arrest`): the jail, or the guards turning on the character. */
+async function netAnswerArrest(pending: Extract<PendingConsolePromptRuntime, { kind: "arrest" }>, answer: "Y" | "N"): Promise<void> {
+  try {
+    const out = await netRequest("/api/world/arrest", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
+      actor_id: await netWorldObjectActorId(), answer
+    }) });
+    setPromptLedgerLine(pending, `:${String(out.answer || "")}`);
+    for (const line of Array.isArray(out.lines) ? out.lines : []) pushLedgerMessage(String(line));
+    showLegacyLedgerPrompt();
+    if (answer === "Y") {
+      // Woken in the jail, without lock picks or the jail key.
+      await syncAuthoritativeAvatar();
+      void netSyncInventoryProjection();
+    }
+    void netPollWorldClock();
+  } catch (error) {
+    applyDiagKind({ message: error instanceof Error ? error.message : "Unable to answer the guard." });
+  }
+}
+
 /** The actor standing on a cell whose Use handler is ported (the cow, or a horse by its head or rear), if any. */
 function portedUseActorAtCell(tx: number, ty: number, tz: number): U6EntityEntryRuntime | null {
   const horse = state.entityLayer ? creatureEntityAtCellRuntime(state.entityLayer.entries, tx, ty, tz) : null;
@@ -6138,7 +6168,9 @@ type PendingConsolePromptRuntime =
   /** Wizard Eye (C_1944_39A1): the view waits for direction keys or Esc. */
   | { kind: "eye"; movesLeft: number; z: number; lines: number }
   /** An instrument (C_27A1_335A): digits play notes, anything else ends it. */
-  | { kind: "notes"; sound: number; lines: number };
+  | { kind: "notes"; sound: number; lines: number }
+  /** A guard's "Wilt thou come quietly?" (C_1E0F_3B60): only Y or N answers. */
+  | { kind: "arrest"; lines: number };
 let pendingConsolePrompt: PendingConsolePromptRuntime | null = null;
 
 function setPromptLedgerLine(pending: PendingConsolePromptRuntime, line: string): void {
@@ -6458,6 +6490,13 @@ function handleConsolePromptKeydown(key: string, code: string): void {
   }
   if (pending.kind === "notes") {
     handleInstrumentKey(pending, key);
+    return;
+  }
+  if (pending.kind === "arrest") {
+    const answer = u6ArrestAnswerRuntime(key);
+    if (!answer) return;
+    pendingConsolePrompt = null;
+    void netAnswerArrest(pending, answer);
     return;
   }
   if (pending.kind === "how_many") {

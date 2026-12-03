@@ -37,6 +37,8 @@ export interface WorldClockPayload {
   effects_seq?: unknown;
   /** The creatures near the character (`net/creature_runtime.ts`), each `{id, type, frame, x, y, z, mode}`. */
   creatures?: unknown;
+  /** A guard has the character and waits on its answer (C_1E0F_3B60). */
+  arrest?: unknown;
 }
 
 /**

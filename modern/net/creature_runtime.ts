@@ -14,12 +14,17 @@
  */
 
 import {
+  U6_AI,
+  U6_ALIGNMENT,
+  U6_OBJ_GUARD,
+  U6_OBJ_HORSE,
   U6_TWO_PART_BORN_FRAME,
   u6CreatureRoundRuntime,
   u6CreatureStatsRuntime,
   u6EggHatchRuntime,
   u6EggHatchesAtHourRuntime,
   u6IsTwoPartAnimalRuntime,
+  u6BornDirectionRuntime,
   u6TryTeleportRuntime,
   u6TwoPartRearRuntime,
   type U6CreatureActorRuntime,
@@ -41,6 +46,8 @@ export type ServerCreatureRuntime = U6CreatureActorRuntime & {
   level: number;
   /** The egg it hatched from. */
   egg_key: string;
+  /** For a guard making an arrest (AI_ARREST): the character it is after. */
+  arrest_of: string | null;
 };
 
 /** An egg on the map and what is in it. `local` is its LOCAL status bit. */
@@ -112,8 +119,8 @@ export type CreatureHatchDepsRuntime = {
   eggsIn: (x: number, y: number, z: number) => readonly CreatureEggRuntime[];
   hour: number;
   rand: U6RandRuntime;
-  /** Whether the port makes creatures of this type yet. */
-  ported: (type: number) => boolean;
+  /** Whether the port makes creatures of this embryo's type, in the mode it gives them, yet. */
+  ported: (embryo: U6EmbryoRuntime) => boolean;
   /** C_1E0F_000F for a new creature of the type: whether it may stand on the cell. */
   canStand: (type: number, x: number, y: number, z: number) => boolean;
 };
@@ -124,7 +131,7 @@ export type CreatureHatchDepsRuntime = {
  * the eggs in each moved area that are not within eight of a player (or
  * LOCAL ones). A player new to the world hatches its area's eggs whatever
  * the distance, as the original does on loading (ForceHatching). Only eggs
- * whose embryos are all of ported types are hatched; the rest wait, unhatched,
+ * whose embryos are all of ported types and modes are hatched; the rest wait, unhatched,
  * for their creatures to be ported. Returns whether anything changed.
  */
 export function refreshCreatureAreasRuntime(store: CreatureStoreRuntime, deps: CreatureHatchDepsRuntime): boolean {
@@ -157,7 +164,7 @@ export function refreshCreatureAreasRuntime(store: CreatureStoreRuntime, deps: C
   for (const { player, forced } of moved) {
     const origin = u6AreaOriginRuntime(player.x, player.y, player.z);
     for (const egg of deps.eggsIn(origin.x, origin.y, player.z)) {
-      if (!egg.embryos.length || !egg.embryos.every((e) => deps.ported(e.type))) continue;
+      if (!egg.embryos.length || !egg.embryos.every((e) => deps.ported(e))) continue;
       const near = deps.players.some((p) => p.z === egg.z && closeEnough(8, p, egg.x, egg.y));
       if (!(forced || !near || egg.local)) continue;
       changed = hatchEgg(store, egg, forced, deps) || changed;
@@ -182,7 +189,8 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
       const creature: ServerCreatureRuntime = {
         id: store.nextId++, type, frame: u6IsTwoPartAnimalRuntime(type) ? U6_TWO_PART_BORN_FRAME : 0,
         x: egg.x, y: egg.y, z: egg.z, mode: 0, points: stats.dex, dex: stats.dex,
-        alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: egg.key
+        alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: egg.key,
+        direction: 0, walking: false, arrest_of: null
       };
       born.push(creature);
       return creature;
@@ -201,6 +209,7 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
     lost: (creature) => { born.splice(born.indexOf(creature), 1); },
     settle: (creature, mode, alignment) => {
       creature.mode = mode;
+      creature.direction = u6BornDirectionRuntime(mode, creature.direction);
       if (alignment !== null) creature.alignment = alignment;
     }
   });
@@ -234,4 +243,64 @@ export function nearestPlayerRuntime(players: readonly CreaturePlayerRuntime[], 
 /** What a client is sent of a creature. */
 export function creatureViewRuntime(c: ServerCreatureRuntime): { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; alignment: number } {
   return { id: c.id, type: c.type, frame: c.frame, x: c.x, y: c.y, z: c.z, mode: c.mode, alignment: c.alignment };
+}
+
+/** The modes a hatched guard may have that this port has turns for: grazing, and pacing on watch. */
+const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0F, U6_AI.AI_10]);
+
+/**
+ * Whether the port makes an embryo's creatures yet: horses, and guards that
+ * graze or keep watch. Guards in the combat modes wait on combat.
+ */
+export function u6CreatureEggPortedRuntime(embryo: U6EmbryoRuntime): boolean {
+  if (embryo.type === U6_OBJ_HORSE) return true;
+  return embryo.type === U6_OBJ_GUARD && GUARD_PORTED_MODES.has(embryo.qual);
+}
+
+/**
+ * C_2337_1B0E's call to the creatures, as one is seen doing wrong (the
+ * karma is the caller's): every NEUTRAL guard on the offender's level within
+ * 32 goes to arrest them (AI_ARREST), and any other NEUTRAL creature within
+ * six that is not motionless or immobile takes fright (AI_FEAR), unless its
+ * mode is one past AI_86 (one wandering), which would hunt the offender
+ * (AI_VIGILANTE) and waits on combat. Returns whether any creature changed.
+ */
+export function u6HueAndCryRuntime(store: CreatureStoreRuntime, offender: CreaturePlayerRuntime): boolean {
+  let changed = false;
+  for (const c of store.creatures) {
+    if (c.z !== offender.z || c.alignment !== U6_ALIGNMENT.NEUTRAL) continue;
+    const dist = Math.max(Math.abs(c.x - offender.x), Math.abs(c.y - offender.y));
+    if (c.type === U6_OBJ_GUARD) {
+      if (dist < 32) {
+        c.mode = U6_AI.ARREST;
+        c.arrest_of = offender.key;
+        changed = true;
+      }
+      continue;
+    }
+    if (c.mode === U6_AI.IMMOBILE || c.mode === U6_AI.MOTIONLESS || dist >= 6) continue;
+    if (c.mode >= U6_AI.SCHEDULE) continue;
+    c.mode = U6_AI.FEAR;
+    changed = true;
+  }
+  return changed;
+}
+
+/**
+ * The second half of C_1E0F_3B60 when the offender will not come quietly:
+ * the guard that asked, and every guard making an arrest (C_2337_1B0E has
+ * just called them again), turns EVIL and attacks (AI_ASSAULT), which waits
+ * on combat. Deviation: only the guards after this offender turn, where the
+ * original turns all, as all are after its one party. Returns how many turned.
+ */
+export function u6ResistArrestRuntime(store: CreatureStoreRuntime, guard: ServerCreatureRuntime | null, offenderKey: string): number {
+  let turned = 0;
+  for (const c of store.creatures) {
+    if (c !== guard && !(c.mode === U6_AI.ARREST && c.arrest_of === offenderKey)) continue;
+    c.mode = U6_AI.ASSAULT;
+    c.alignment = U6_ALIGNMENT.EVIL;
+    c.arrest_of = null;
+    turned += 1;
+  }
+  return turned;
 }

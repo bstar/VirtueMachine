@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import {
   U6_AI,
+  U6_ALIGNMENT,
+  U6_OBJ_GUARD,
   U6_OBJ_HORSE,
+  u6ArrestStepRuntime,
+  u6BornDirectionRuntime,
   u6CreatureActRuntime,
   u6CreatureRoundRuntime,
   u6CreatureStatsRuntime,
@@ -15,7 +19,9 @@ import {
   u6TryTeleportRuntime,
   u6TwoPartRearRuntime,
   u6TwoPartStepRuntime,
+  u6WalkerStepFrameRuntime,
   type U6CreatureActorRuntime,
+  u6CreatureTalkRefusalRuntime,
   type U6CreatureWorldRuntime
 } from "../u6_creature.ts";
 
@@ -112,7 +118,7 @@ assert.equal(u6TwoPartStepRuntime({ frame: 2, rearFrame: 10, x: 9, y: 9, dir: 7,
   "with the cell it left to the east blocked, it faces north");
 
 function horse(over: Partial<U6CreatureActorRuntime> = {}): U6CreatureActorRuntime {
-  return { type: U6_OBJ_HORSE, frame: 6, x: 10, y: 10, z: 0, mode: U6_AI.GRAZE, points: 27, dex: 27, alignment: 0, ...over };
+  return { type: U6_OBJ_HORSE, frame: 6, x: 10, y: 10, z: 0, mode: U6_AI.GRAZE, points: 27, dex: 27, alignment: 0, direction: 0, walking: false, ...over };
 }
 function world(rand: (lo: number, hi: number) => number, over: Partial<U6CreatureWorldRuntime> = {}): U6CreatureWorldRuntime {
   return {
@@ -122,6 +128,9 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
     sideBlocked: () => false,
     player: () => ({ x: 12, y: 10 }),
     seen: () => [],
+    seatFacing: () => null,
+    arrestee: () => null,
+    caught: () => undefined,
     ...over
   };
 }
@@ -172,6 +181,78 @@ assert.equal(u6RefillPointsRuntime(4, 27), 27);
   assert.equal(acted.has(still), false);
   assert.equal(away.points, 0, "out of the area its points are taken");
   assert.equal(a.points, -3, "27 spent five at a time, the last overspent");
+}
+
+// A walker's legs: 1, 0 or 2, then 1 again, as IsWalking alternates; a seat sits it down.
+{
+  let at = { frame: 0, walking: true };
+  const poses: number[] = [];
+  for (let i = 0; i < 5; i += 1) {
+    at = u6WalkerStepFrameRuntime({ ...at, dir: 2, seat: null });
+    poses.push(at.frame);
+  }
+  assert.deepEqual(poses, [5, 6, 5, 4, 5], "facing east (1 × 4): 1, 2, 1, 0, 1");
+  assert.deepEqual(u6WalkerStepFrameRuntime({ frame: 5, walking: true, dir: 2, seat: 3 }), { frame: 15, walking: true });
+  assert.equal(u6WalkerStepFrameRuntime({ frame: 4, walking: false, dir: 1, seat: null }).frame >> 2, 1, "a diagonal keeps a facing beside it");
+}
+
+function guard(over: Partial<U6CreatureActorRuntime> = {}): U6CreatureActorRuntime {
+  return horse({ type: U6_OBJ_GUARD, frame: 0, mode: U6_AI.AI_0F, direction: 2, ...over });
+}
+
+// Born on watch: AI_0F faces east, AI_10 north.
+assert.equal(u6BornDirectionRuntime(U6_AI.AI_0F, 0), 2);
+assert.equal(u6BornDirectionRuntime(U6_AI.AI_10, 6), 0);
+assert.equal(u6BornDirectionRuntime(U6_AI.GRAZE, 6), 6);
+
+// On watch: half the time it stands; otherwise on the way it went, or back.
+{
+  const g = guard();
+  u6CreatureActRuntime(g, world(scripted([1]).rand));
+  assert.deepEqual([g.x, g.y, g.direction, g.frame, g.points], [11, 10, 2, 5, 22]);
+  const rests = guard();
+  u6CreatureActRuntime(rests, world(scripted([0]).rand));
+  assert.deepEqual([rests.x, rests.points], [10, 22]);
+  const wall = guard();
+  u6CreatureActRuntime(wall, world(scripted([1]).rand, { canStep: (_a, x) => x < 10 }));
+  assert.deepEqual([wall.x, wall.direction, wall.frame >> 2, wall.points], [9, 6, 3, 22], "it turns back, paying only for the step it took");
+}
+
+// Arrest: towards the one it is after; caught when seen and beside them.
+{
+  const g = guard({ mode: U6_AI.ARREST });
+  let caught = 0;
+  // TryMoveTo rolls which way to go across when it need not (dy 0).
+  u6CreatureActRuntime(g, world(scripted([0]).rand, {
+    arrestee: () => ({ x: 12, y: 10, seen: true }),
+    caught: () => { caught += 1; }
+  }));
+  assert.deepEqual([g.x, g.mode, caught], [11, U6_AI.FINDPATH, 1]);
+  const blind = guard({ mode: U6_AI.ARREST });
+  u6CreatureActRuntime(blind, world(scripted([0]).rand, { arrestee: () => ({ x: 12, y: 10, seen: false }), caught: () => assert.fail("not seen") }));
+  assert.deepEqual([blind.x, blind.mode], [11, U6_AI.ARREST], "unseen, it still closes in");
+  // At a squared distance of exactly 50 (7, 1) a roll says whether it counts; it is not beside them either way.
+  const far = guard({ mode: U6_AI.ARREST });
+  const { rand, asked } = scripted([1, 1]);
+  assert.equal(u6ArrestStepRuntime(far, world(rand, { arrestee: () => ({ x: 17, y: 11, seen: true }) })), false);
+  assert.deepEqual(asked[0], [0, 1]);
+}
+
+// Fear: away from anyone near; a good one goes to the player.
+{
+  const good = horse({ mode: U6_AI.FEAR, alignment: U6_ALIGNMENT.GOOD });
+  u6CreatureActRuntime(good, world(scripted([0, 1]).rand, { player: () => ({ x: 14, y: 10 }), seen: () => [{ x: 14, y: 10, mode: 2 }] }));
+  assert.deepEqual([good.x, good.y], [11, 10]);
+}
+
+// Talk (TalkDriver): no response from one arresting or evil; "Funny" from one with no conversation.
+{
+  const talkTo = (type: number, mode: number, alignment: number) => u6CreatureTalkRefusalRuntime({ type, mode, alignment });
+  assert.equal(talkTo(U6_OBJ_GUARD, U6_AI.AI_10, U6_ALIGNMENT.NEUTRAL), null);
+  assert.deepEqual(talkTo(U6_OBJ_GUARD, U6_AI.ARREST, U6_ALIGNMENT.NEUTRAL), ["", "No response"]);
+  assert.deepEqual(talkTo(U6_OBJ_GUARD, U6_AI.AI_10, U6_ALIGNMENT.EVIL), ["", "No response"]);
+  assert.deepEqual(talkTo(0x1ae, U6_AI.GRAZE, U6_ALIGNMENT.GOOD), ["Funny, no response."]);
+  assert.deepEqual(talkTo(0x16a, 0, U6_ALIGNMENT.NEUTRAL), ["Funny, no response."]);
 }
 
 console.log("u6_creature_test: ok");

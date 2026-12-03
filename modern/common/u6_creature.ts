@@ -19,6 +19,12 @@ export const U6_OBJ_HORSE = 0x1ae;
 export const U6_OBJ_HORSE_WITH_RIDER = 0x1af;
 /** Types from OBJ_1AA on are animals two tiles long, a head and a rear. */
 export const U6_OBJ_TWO_PART_FIRST = 0x1aa;
+/** OBJ_17E: a guard. */
+export const U6_OBJ_GUARD = 0x17e;
+/** OBJ_0FC: a chair; its frame is the way one sitting on it faces. */
+export const U6_OBJ_CHAIR = 0x0fc;
+/** OBJ_147, whose frame 2 is a seat facing east. */
+export const U6_OBJ_SEAT_147 = 0x147;
 
 /** ai.h: the modes ported for creatures. */
 export const U6_AI = Object.freeze({
@@ -28,8 +34,17 @@ export const U6_AI = Object.freeze({
   SHY: 0x09,
   GRAZE: 0x0c,
   IMMOBILE: 0x0e,
+  /** A guard pacing east and west. */
+  AI_0F: 0x0f,
+  /** A guard pacing north and south. */
+  AI_10: 0x10,
+  ARREST: 0x12,
   FEAR: 0x13,
+  SCHEDULE: 0x80,
+  FINDPATH: 0x81,
+  AI_86: 0x86,
   WANDER: 0x8f,
+  VIGILANTE: 0x9b,
   AI_9A: 0x9a
 });
 
@@ -248,6 +263,10 @@ export type U6CreatureActorRuntime = {
   points: number;
   dex: number;
   alignment: number;
+  /** GetDirection (NPCFlag & 7): the way it last stepped. */
+  direction: number;
+  /** IsWalking: which leg a walker's next step swings. */
+  walking: boolean;
 };
 
 /** The world a creature acts in. */
@@ -266,6 +285,18 @@ export type U6CreatureWorldRuntime = {
    * COMBAT_pickOpponent goes through them; `mode` is theirs.
    */
   seen: (actor: U6CreatureActorRuntime) => ReadonlyArray<{ x: number; y: number; mode: number }>;
+  /**
+   * C_1E0F_0664's chair test for a cell: the frame of a chair (OBJ_0FC) on
+   * it, 2 for OBJ_147 frame 2, or null when there is no seat.
+   */
+  seatFacing: (x: number, y: number, z: number) => number | null;
+  /**
+   * C_1E0F_39B3 for a guard arresting: the one it is after, and whether it
+   * sees them (COMBAT_canSee); null when there is no one to go after.
+   */
+  arrestee: (actor: U6CreatureActorRuntime) => { x: number; y: number; seen: boolean } | null;
+  /** C_1E0F_3B60: the guard has caught the one it is after, and stands beside them. */
+  caught: (actor: U6CreatureActorRuntime) => void;
 };
 
 /** COMBAT_getCathesus: the larger of the distances across and down. */
@@ -283,10 +314,42 @@ function subTerrainMov(actor: U6CreatureActorRuntime, world: U6CreatureWorldRunt
   subMov(actor, world.terrainPoints(actor));
 }
 
-/** MoveObj, then C_1E0F_0664: a two-part animal turns and moves its legs. */
+/** Whether C_1E0F_0664 moves the type as a walker of four frames a facing (OBJ_178..OBJ_183, OBJ_199, OBJ_19A). */
+export function u6IsFourFrameWalkerRuntime(type: number): boolean {
+  const t = type & 0x3ff;
+  return (t >= 0x178 && t <= 0x183) || t === 0x199 || t === 0x19a;
+}
+
+/**
+ * C_1E0F_0664 for a walker of four frames a facing (frame = facing × 4 +
+ * pose): on a seat it sits (pose 3) facing the seat's way; otherwise it
+ * turns (MACRO_A) and its legs go 1, 0 or 2, 1, as IsWalking alternates.
+ */
+export function u6WalkerStepFrameRuntime(args: { frame: number; walking: boolean; dir: number; seat: number | null }): { frame: number; walking: boolean } {
+  if (args.seat !== null) return { frame: 3 + (args.seat << 2), walking: args.walking };
+  const facing = u6TurnFacingRuntime(args.dir & 7, args.frame >> 2);
+  let pose: number;
+  let walking = args.walking;
+  switch (args.frame & 3) {
+    case 0: walking = false; pose = 1; break;
+    case 1: pose = walking ? 0 : 2; break;
+    case 2: walking = true; pose = 1; break;
+    default: pose = 1;
+  }
+  return { frame: pose + (facing << 2), walking };
+}
+
+/** MoveObj and SetDirection, then C_1E0F_0664: a walker or a two-part animal turns and moves its legs. */
 function moveCreature(actor: U6CreatureActorRuntime, x: number, y: number, dir: number, world: U6CreatureWorldRuntime): void {
   actor.x = x;
   actor.y = y;
+  actor.direction = dir & 7;
+  if (u6IsFourFrameWalkerRuntime(actor.type)) {
+    const step = u6WalkerStepFrameRuntime({ frame: actor.frame, walking: actor.walking, dir, seat: world.seatFacing(x, y, actor.z) });
+    actor.frame = step.frame;
+    actor.walking = step.walking;
+    return;
+  }
   if (!u6IsTwoPartAnimalRuntime(actor.type)) return;
   actor.frame = u6TwoPartStepRuntime({
     frame: actor.frame, rearFrame: U6_TWO_PART_BORN_REAR.frame, x, y, dir,
@@ -380,10 +443,13 @@ function pickOpponentToFlee(actor: U6CreatureActorRuntime, world: U6CreatureWorl
 }
 
 /**
- * COMBAT_AI_Retreat for a shy creature: it does nothing far from the player;
- * it steps away from anyone within three; otherwise it wanders.
+ * COMBAT_AI_Retreat for a shy or frightened creature: it does nothing far
+ * from the player; it steps away from anyone within three; a good one that
+ * is only frightened goes to the player; otherwise it wanders. A frightened
+ * one that cannot get away turns on its foe (COMBAT_AI_Assault), which waits
+ * on combat: it stands.
  */
-export function u6ShyRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+export function u6RetreatRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
   const player = world.player(actor);
   if (u6CathesusRuntime(actor, player.x, player.y) > 7) {
     actor.points = 0;
@@ -401,17 +467,70 @@ export function u6ShyRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWor
     if (!u6TryMoveToRuntime(actor, actor.x - dx, actor.y - dy, world)) actor.points = before;
     return;
   }
+  if (actor.alignment === U6_ALIGNMENT.GOOD && actor.mode !== U6_AI.SHY) {
+    u6TryMoveToRuntime(actor, player.x, player.y, world);
+    return;
+  }
   u6WanderRuntime(actor, world);
+}
+
+/**
+ * A guard on watch (AI_0F, AI_10): half the time it stands; otherwise it
+ * steps the way it last went, or back the other way when it cannot (giving
+ * back what the failed step cost).
+ */
+export function u6PatrolRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  if (world.rand(0, 1) === 0) {
+    subMov(actor, 5);
+    return;
+  }
+  const dir = actor.direction;
+  const before = actor.points;
+  if (!u6TryStraightMoveRuntime(actor, dir, world)) {
+    actor.points = before;
+    u6TryStraightMoveRuntime(actor, dir ^ 4, world);
+  }
+}
+
+/** EGG_generate's facing for a guard on watch: AI_0F faces east, AI_10 north; anything else keeps `direction`. */
+export function u6BornDirectionRuntime(mode: number, direction: number): number {
+  if (mode === U6_AI.AI_0F) return 2;
+  if (mode === U6_AI.AI_10) return 0;
+  return direction;
+}
+
+/**
+ * C_1E0F_39B3: a guard making an arrest steps towards the one it is after.
+ * One it sees counts while within a squared distance of 50 (at exactly 50
+ * by a roll); one it does not, it goes towards all the same (PartyGravity).
+ * Returns whether it has them: it sees them and stands beside them.
+ */
+export function u6ArrestStepRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): boolean {
+  const target = world.arrestee(actor);
+  if (!target) {
+    subMov(actor, 5);
+    return false;
+  }
+  let chosen = false;
+  if (target.seen) {
+    const dist = (target.x - actor.x) ** 2 + (target.y - actor.y) ** 2;
+    chosen = dist < 50 || (dist === 50 && world.rand(0, 1) !== 0);
+  }
+  u6TryMoveToRuntime(actor, target.x, target.y, world);
+  return chosen && Math.abs(target.x - actor.x) <= 1 && Math.abs(target.y - actor.y) <= 1;
 }
 
 /** The modes this port has turns for; any other only rests (the dispatch's default). */
 export function u6CreatureModePortedRuntime(mode: number): boolean {
-  return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.MOTIONLESS;
+  return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.FEAR || mode === U6_AI.MOTIONLESS
+    || mode === U6_AI.AI_0F || mode === U6_AI.AI_10 || mode === U6_AI.ARREST || mode === U6_AI.FINDPATH;
 }
 
 /**
  * One action of a creature's turn (C_1E0F_3E6A): by its mode; an action
- * that spent nothing costs ten.
+ * that spent nothing costs ten. A guard that catches the one it is after
+ * (C_1E0F_3B60) is told to the world, and goes to AI_FINDPATH, where a
+ * creature, with no schedule, only rests.
  */
 export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
   const before = actor.points;
@@ -421,7 +540,18 @@ export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6Cre
       u6WanderRuntime(actor, world);
       break;
     case U6_AI.SHY:
-      u6ShyRuntime(actor, world);
+    case U6_AI.FEAR:
+      u6RetreatRuntime(actor, world);
+      break;
+    case U6_AI.AI_0F:
+    case U6_AI.AI_10:
+      u6PatrolRuntime(actor, world);
+      break;
+    case U6_AI.ARREST:
+      if (u6ArrestStepRuntime(actor, world)) {
+        actor.mode = U6_AI.FINDPATH;
+        world.caught(actor);
+      }
       break;
     default:
       subMov(actor, 5);
@@ -470,4 +600,26 @@ export function u6CreatureRoundRuntime(
     u6CreatureActRuntime(next, world);
     acted.add(next);
   }
+}
+
+/**
+ * The temporary actors with a conversation (LoadConversation): guard, wisp, gargoyle. TalkDriver also lets
+ * 0x16A through, but LoadConversation has none for it, so it is "Funny, no response." all the same.
+ */
+const TALKING_CREATURE_TYPES: ReadonlySet<number> = new Set([U6_OBJ_GUARD, 0x175, 0x16b]);
+
+/** The modes in which TalkDriver gets no response from an actor. */
+const DEAF_MODES: ReadonlySet<number> = new Set([U6_AI.VIGILANTE, U6_AI.FEAR, U6_AI.RETREAT, U6_AI.ARREST]);
+
+/**
+ * TalkDriver (C_1703_1E23) on a creature, before its conversation loads: the console lines when it will
+ * not talk ("\n\nNo response\n" when it is hostile, fleeing or arresting; "\nFunny, no response.\n" when
+ * it has no conversation), or null when its conversation should run.
+ */
+export function u6CreatureTalkRefusalRuntime(actor: Pick<U6CreatureActorRuntime, "type" | "mode" | "alignment">): string[] | null {
+  if (DEAF_MODES.has(actor.mode) || actor.alignment === U6_ALIGNMENT.EVIL || actor.alignment === U6_ALIGNMENT.CHAOTIC) {
+    return ["", "No response"];
+  }
+  if (!TALKING_CREATURE_TYPES.has(actor.type & 0x3ff)) return ["Funny, no response."];
+  return null;
 }

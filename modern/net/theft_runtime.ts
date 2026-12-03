@@ -8,9 +8,9 @@
  * screen it cries "Stop Thief!!!" (C_2337_1B0E: 5 more karma); otherwise the
  * console reads "Stealing!!!".
  *
- * Not ported yet: C_2337_1B0E also sends guards within 32 tiles to arrest the
- * thief and nearby townsfolk to attack (AI_ARREST, AI_VIGILANTE), which needs
- * combat AI.
+ * C_2337_1B0E's hue and cry (guards arresting, creatures fleeing) is
+ * u6HueAndCryRuntime in creature_runtime.ts. Not ported yet: townsfolk
+ * attacking (AI_VIGILANTE), which needs combat AI.
  */
 
 /** ObjStatus OWNED (0x01): all right for the party to take. */

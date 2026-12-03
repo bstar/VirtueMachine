@@ -205,7 +205,7 @@ The original drew explosions and cannon shots for its one player as they happene
 
 Each character keeps its own karma in its progress (`karma`), starting from the save's byte at objlist 0x1bf9 (84 in the pristine save; `D_2C4A.c`'s 75 when absent). `common/u6_karma.ts` ports `SubKarma`, `AddKarma` and the conversation's wrapping add. Conversation scripts change it through `KARMA+`/`KARMA-` (ops 0xc4/0xc5), and the variables `TALK_initTalk` sets (A, D, E, G, H, I, K, L, M, O, P, S, W, Y) are given to the VM; Q (IsOnQuest) and L (the gargish flag) are written back after the talk, per character (`on_quest`, `speaks_gargish`).
 
-Taking an object that is not OK to get (`C_27A1_18F5`: the OWNED bit 0x01 clear on it or anything inside it) on the surface costs 1 karma and plays `MUS_0065(13)`. If an awake NEUTRAL NPC (1..0xdf) on the thief's screen (`C_1703_0153`: within four tiles and not blacked out) sees it, "Stop Thief!!!" is printed and 5 more karma lost (`C_2337_1B0E`); otherwise "Stealing!!!". The object then becomes OK to get, as do things dropped or put. Not ported: the guards' arrest and the witnesses turning hostile, and karma for killing NPCs (NPCs have no hit points here).
+Taking an object that is not OK to get (`C_27A1_18F5`: the OWNED bit 0x01 clear on it or anything inside it) on the surface costs 1 karma and plays `MUS_0065(13)`. If an awake NEUTRAL NPC (1..0xdf) on the thief's screen (`C_1703_0153`: within four tiles and not blacked out) sees it, "Stop Thief!!!" is printed and 5 more karma lost (`C_2337_1B0E`); otherwise "Stealing!!!". The object then becomes OK to get, as do things dropped or put. A theft that is seen also raises the hue and cry among the creatures (see Guards). Not ported: townsfolk turning on the thief (`AI_VIGILANTE`), and karma for killing NPCs (NPCs have no hit points here).
 
 ## Skiffs and rafts
 
@@ -268,7 +268,7 @@ The server keeps when each character's steps are paid for, in memory only. A ste
 
 - Every connected player has an area: 40 tiles from `(x − 16) & ~7`, as `AreaX` and `AreaY` are. When a player's area moves, the creatures and hatched eggs outside every player's area are cleared (`C_1184_19AA`). Then the eggs in the moved area hatch if they are not within eight tiles of a player, or are `LOCAL` (`EGG_hatchArea`). A player new to the world hatches its whole area, as the original does on loading (`ForceHatching`).
 - An egg hatches by its hour (`qual / 10`: 1 by day, 2 by night) and its chance (`quan` percent). Its alignment is from `qual % 10`, and each embryo gives a mode (its quality) and a count. The first creature is born on the egg; the rest are teleported nearby, off-screen unless the egg is `LOCAL` or forced, or are lost.
-- Only eggs whose embryos are all horses hatch so far. The others stay unhatched until their creatures are ported.
+- Only eggs whose embryos are all horses, or guards that graze or keep watch, hatch so far. The others stay unhatched until their creatures are ported.
 - Creatures act as each game minute passes, a round of the original's turns, with rolls from the clock's stream. A creature acts towards the nearest player. Out of every player's area, its points are taken.
 - Creatures are kept in memory only, as the original's temporary actors are gone once the party moves on. A restarted server starts with none, and every egg unhatched.
 - The clock sends the creatures within 24 tiles. Creature ids start at `0x1000`, past the objlist's actors.
@@ -282,3 +282,13 @@ Horses:
 - Going up or down a level dismounts (`PartyEnter`, `C_101C_0572`); the horse stays on the level left. Boarding a vehicle while mounted loses the horse, as `Board` gives `Party[Active]` the vehicle's shape.
 - No one can step onto a creature, or onto the rear of another player's horse.
 - Not ported yet: Rest's "-Dismount first!" (Rest is not ported), dismounting when knocked out, and the conversation ops `OP_HORSED` and `OP_GETHORSE`.
+
+Guards:
+
+- Guards (`OBJ_17E`) hatch from eggs like any creature; a NEUTRAL egg makes peacekeepers. Those that graze wander about; those on watch pace (`AI_0F` east and west, `AI_10` north and south), facing their way from birth (`EGG_generate`). They and the other four-frame walkers (`C_1E0F_0664`) turn and swing their legs as they step, and sit facing a chair.
+- A seen theft (`C_2337_1B0E`) sends every NEUTRAL guard within 32 tiles to arrest the thief (`AI_ARREST`), and other NEUTRAL creatures within 6 to flee (`AI_FEAR`; a GOOD one goes to the player, `COMBAT_AI_Retreat`).
+- An arresting guard (`C_1E0F_39B3`) closes in while the thief is within a squared distance of 50, by `TryMoveTo`. Once beside a thief it can see (`C_1E0F_3B60`, as `TalkFlags[5] & 0x80` is set), it asks "Thou art under arrest! Wilt thou come quietly?". The question reaches the thief through the clock's console log, and `clock.arrest` stays true until it is answered at `POST /api/world/arrest` (`answer` Y or N; `409 no_arrest` with none pending).
+- Y: the thief is put in the Britain jail at 0xe7,0xba; lock picks are taken, a key (quality 9) is put in the desk at 0xeb,0xb7, and the cell door is locked. N: "Then defend thyself, rogue!", 5 karma and the hue and cry again, and the guards turn EVIL in `AI_ASSAULT` (they stand until combat is ported).
+- Talk to a creature (`TalkDriver`): "No response" when it is fleeing, arresting or hostile (EVIL or CHAOTIC); "Funny, no response." unless it is a guard, wisp or gargoyle, whose shared conversations load by type (`LoadConversation`, converse.b 0x66 to 0x68).
+- Deviations: the clock does not skip to 8:00 after the jailing. The thief takes no steps while the question is pending, as the original waits on it. Only the guards arresting that thief turn on a "No".
+- Not ported yet: the guards' assault and the rest of combat, townsfolk's `AI_VIGILANTE`, a stuck GOOD creature assaulting, and guards in other egg modes.
