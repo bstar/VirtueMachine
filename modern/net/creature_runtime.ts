@@ -1,0 +1,237 @@
+/**
+ * The world's creatures: what eggs hatch near the players, and their turns.
+ *
+ * The original hatches eggs as the party's 40-tile area moves
+ * (EGG_hatchArea), and when the area moves on it deletes the temporary
+ * actors left outside it and lets the eggs there hatch again (C_1184_19AA).
+ * Here every player has an area: an egg hatches when it comes into a
+ * player's area, and creatures and hatched eggs are cleared once they are
+ * outside every player's area.
+ *
+ * Creatures are kept in memory only, as the original's temporary actors are
+ * gone once the party moves on: a restarted server starts with none and
+ * every egg unhatched.
+ */
+
+import {
+  U6_TWO_PART_BORN_FRAME,
+  u6CreatureRoundRuntime,
+  u6CreatureStatsRuntime,
+  u6EggHatchRuntime,
+  u6EggHatchesAtHourRuntime,
+  u6IsTwoPartAnimalRuntime,
+  u6TryTeleportRuntime,
+  u6TwoPartRearRuntime,
+  type U6CreatureActorRuntime,
+  type U6CreatureWorldRuntime,
+  type U6EmbryoRuntime,
+  type U6RandRuntime
+} from "../common/u6_creature.ts";
+
+/** Creature ids start past the objlist's 256 actors, and never repeat while the server runs. */
+export const CREATURE_ID_FIRST = 0x1000;
+/** AREA_W, AREA_H: the tiles about the party that are kept live. */
+export const U6_AREA_SIZE = 40;
+
+export type ServerCreatureRuntime = U6CreatureActorRuntime & {
+  id: number;
+  str: number;
+  int: number;
+  hp: number;
+  level: number;
+  /** The egg it hatched from. */
+  egg_key: string;
+};
+
+/** An egg on the map and what is in it. `local` is its LOCAL status bit. */
+export type CreatureEggRuntime = {
+  key: string;
+  x: number;
+  y: number;
+  z: number;
+  qual: number;
+  quan: number;
+  local: boolean;
+  embryos: U6EmbryoRuntime[];
+};
+
+/** Where a player stands; `key` tells players apart. */
+export type CreaturePlayerRuntime = { key: string; x: number; y: number; z: number };
+
+export type CreatureStoreRuntime = {
+  creatures: ServerCreatureRuntime[];
+  /** The eggs hatched (SetHatched), by key, kept to clear them when no player is near. */
+  hatched: Map<string, CreatureEggRuntime>;
+  nextId: number;
+  /** Each player's area as last seen, by player key. */
+  areas: Map<string, string>;
+};
+
+export function createCreatureStoreRuntime(): CreatureStoreRuntime {
+  return { creatures: [], hatched: new Map(), nextId: CREATURE_ID_FIRST, areas: new Map() };
+}
+
+function mapMask(z: number): number {
+  return z ? 0xff : 0x3ff;
+}
+
+/** AreaX, AreaY: the corner of the area about (x, y), on an eight-tile grid. */
+export function u6AreaOriginRuntime(x: number, y: number, z: number): { x: number; y: number } {
+  const mask = mapMask(z) & ~7;
+  return { x: (x - 0x10) & mask, y: (y - 0x10) & mask };
+}
+
+/** Whether (x, y, z) lies in the area of a player. */
+export function u6InPlayerAreaRuntime(player: { x: number; y: number; z: number }, x: number, y: number, z: number): boolean {
+  if (player.z !== z) return false;
+  const origin = u6AreaOriginRuntime(player.x, player.y, player.z);
+  const mask = mapMask(z);
+  return ((x - origin.x) & mask) < U6_AREA_SIZE && ((y - origin.y) & mask) < U6_AREA_SIZE;
+}
+
+function areaKey(player: CreaturePlayerRuntime): string {
+  const origin = u6AreaOriginRuntime(player.x, player.y, player.z);
+  return `${player.z}:${origin.x}:${origin.y}`;
+}
+
+/** CLOSE_ENOUGH(d): within d both across and down. */
+function closeEnough(d: number, a: { x: number; y: number }, x: number, y: number): boolean {
+  return Math.abs(a.x - x) <= d && Math.abs(a.y - y) <= d;
+}
+
+/** The cells a creature covers: its own, and a two-part animal's rear. */
+export function creatureCellsRuntime(creature: Pick<U6CreatureActorRuntime, "type" | "frame" | "x" | "y">): Array<{ x: number; y: number }> {
+  if (!u6IsTwoPartAnimalRuntime(creature.type)) return [{ x: creature.x, y: creature.y }];
+  const rear = u6TwoPartRearRuntime(creature.frame);
+  return [{ x: creature.x, y: creature.y }, { x: creature.x + rear.dx, y: creature.y + rear.dy }];
+}
+
+export type CreatureHatchDepsRuntime = {
+  players: readonly CreaturePlayerRuntime[];
+  /** The eggs in an area (of `U6_AREA_SIZE` from the corner) on a level. */
+  eggsIn: (x: number, y: number, z: number) => readonly CreatureEggRuntime[];
+  hour: number;
+  rand: U6RandRuntime;
+  /** Whether the port makes creatures of this type yet. */
+  ported: (type: number) => boolean;
+  /** C_1E0F_000F for a new creature of the type: whether it may stand on the cell. */
+  canStand: (type: number, x: number, y: number, z: number) => boolean;
+};
+
+/**
+ * Keeps the creatures to the players' areas, as each area moves:
+ * C_1184_19AA clears what is outside every area, then EGG_hatchArea hatches
+ * the eggs in each moved area that are not within eight of a player (or
+ * LOCAL ones). A player new to the world hatches its area's eggs whatever
+ * the distance, as the original does on loading (ForceHatching). Only eggs
+ * whose embryos are all of ported types are hatched; the rest wait, unhatched,
+ * for their creatures to be ported. Returns whether anything changed.
+ */
+export function refreshCreatureAreasRuntime(store: CreatureStoreRuntime, deps: CreatureHatchDepsRuntime): boolean {
+  const moved: Array<{ player: CreaturePlayerRuntime; forced: boolean }> = [];
+  const present = new Set<string>();
+  for (const player of deps.players) {
+    present.add(player.key);
+    const key = areaKey(player);
+    const was = store.areas.get(player.key);
+    if (was !== key) moved.push({ player, forced: was === undefined });
+    store.areas.set(player.key, key);
+  }
+  let left = false;
+  for (const key of [...store.areas.keys()]) {
+    if (!present.has(key)) {
+      store.areas.delete(key);
+      left = true;
+    }
+  }
+  if (!moved.length && !left) return false;
+
+  const inSomeArea = (x: number, y: number, z: number) => deps.players.some((p) => u6InPlayerAreaRuntime(p, x, y, z));
+  const before = store.creatures.length;
+  store.creatures = store.creatures.filter((c) => inSomeArea(c.x, c.y, c.z));
+  let changed = store.creatures.length !== before;
+  for (const [key, egg] of [...store.hatched]) {
+    if (!inSomeArea(egg.x, egg.y, egg.z)) store.hatched.delete(key);
+  }
+
+  for (const { player, forced } of moved) {
+    const origin = u6AreaOriginRuntime(player.x, player.y, player.z);
+    for (const egg of deps.eggsIn(origin.x, origin.y, player.z)) {
+      if (!egg.embryos.length || !egg.embryos.every((e) => deps.ported(e.type))) continue;
+      const near = deps.players.some((p) => p.z === egg.z && closeEnough(8, p, egg.x, egg.y));
+      if (!(forced || !near || egg.local)) continue;
+      changed = hatchEgg(store, egg, forced, deps) || changed;
+    }
+  }
+  return changed;
+}
+
+/** EGG_hatches, for one egg. */
+function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: boolean, deps: CreatureHatchDepsRuntime): boolean {
+  if (!u6EggHatchesAtHourRuntime(egg.qual, deps.hour)) return false;
+  if (store.hatched.has(egg.key)) return false;
+  store.hatched.set(egg.key, egg);
+  const onScreenNotOk = egg.local ? false : !forced;
+  const born: ServerCreatureRuntime[] = [];
+  u6EggHatchRuntime<ServerCreatureRuntime>({
+    egg: { qual: egg.qual, quan: egg.quan },
+    embryos: egg.embryos,
+    rand: deps.rand,
+    born: (type) => {
+      const stats = u6CreatureStatsRuntime(type, deps.rand);
+      const creature: ServerCreatureRuntime = {
+        id: store.nextId++, type, frame: u6IsTwoPartAnimalRuntime(type) ? U6_TWO_PART_BORN_FRAME : 0,
+        x: egg.x, y: egg.y, z: egg.z, mode: 0, points: stats.dex, dex: stats.dex,
+        alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: egg.key
+      };
+      born.push(creature);
+      return creature;
+    },
+    teleport: (creature) => {
+      const at = u6TryTeleportRuntime({
+        at: creature, onScreenNotOk, rand: deps.rand,
+        nearPlayer: (x, y) => deps.players.some((p) => p.z === creature.z && closeEnough(5, p, x, y)),
+        canStand: (x, y) => deps.canStand(creature.type, x, y, creature.z)
+      });
+      if (!at) return false;
+      creature.x = at.x;
+      creature.y = at.y;
+      return true;
+    },
+    lost: (creature) => { born.splice(born.indexOf(creature), 1); },
+    settle: (creature, mode, alignment) => {
+      creature.mode = mode;
+      if (alignment !== null) creature.alignment = alignment;
+    }
+  });
+  store.creatures.push(...born);
+  return born.length > 0;
+}
+
+/**
+ * A round of creature turns as a game minute passes. A creature acts only in
+ * a player's area, towards the nearest player there.
+ */
+export function runCreatureRoundRuntime(store: CreatureStoreRuntime, players: readonly CreaturePlayerRuntime[], world: U6CreatureWorldRuntime): boolean {
+  if (!store.creatures.length) return false;
+  const moved = new Map(store.creatures.map((c) => [c, `${c.x}:${c.y}:${c.frame}`]));
+  u6CreatureRoundRuntime(store.creatures, world, (c) => players.some((p) => u6InPlayerAreaRuntime(p, c.x, c.y, c.z)));
+  return store.creatures.some((c) => moved.get(c) !== `${c.x}:${c.y}:${c.frame}`);
+}
+
+/** The player nearest a cell on its level (MapX, MapY for the creature), or null. */
+export function nearestPlayerRuntime(players: readonly CreaturePlayerRuntime[], at: { x: number; y: number; z: number }): CreaturePlayerRuntime | null {
+  let best: CreaturePlayerRuntime | null = null;
+  let bestDist = Infinity;
+  for (const p of players) {
+    if (p.z !== at.z) continue;
+    const d = Math.max(Math.abs(p.x - at.x), Math.abs(p.y - at.y));
+    if (d < bestDist) { best = p; bestDist = d; }
+  }
+  return best;
+}
+
+/** What a client is sent of a creature. */
+export function creatureViewRuntime(c: ServerCreatureRuntime): { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; alignment: number } {
+  return { id: c.id, type: c.type, frame: c.frame, x: c.x, y: c.y, z: c.z, mode: c.mode, alignment: c.alignment };
+}

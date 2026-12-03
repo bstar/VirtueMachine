@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import {
+  creatureEntityAtCellRuntime,
+  creatureRearBlockersRuntime,
+  creatureRowsFromJsonRuntime,
+  syncCreatureEntitiesRuntime,
+  u6TwoPartHeadFrameOfTileRuntime,
+  u6TwoPartRearTileRuntime
+} from "../sim/creature_entity_runtime.ts";
+import type { U6EntityEntryRuntime } from "../sim/entity_layer_runtime.ts";
+
+const baseTiles: number[] = [];
+for (let t = 0x1aa; t <= 0x1af; t += 1) baseTiles[t] = 0x600 + (t - 0x1aa) * 16;
+
+const rows = creatureRowsFromJsonRuntime([
+  { id: 0x1000, type: 0x1ae, frame: 6, x: 10, y: 10, z: 0, mode: 12 },
+  { id: 5, type: 0x1ae, frame: 6, x: 1, y: 1, z: 0, mode: 0 },
+  { id: 0x1001, type: "x" }
+]);
+assert.deepEqual(rows.map((r) => r.id), [0x1000], "only creature ids, and whole rows");
+
+const npc = { id: 7, x: 3, y: 3, z: 0 } as U6EntityEntryRuntime;
+const stale = { id: 0x1005, x: 4, y: 4, z: 0 } as U6EntityEntryRuntime;
+const entries: U6EntityEntryRuntime[] = [npc, stale];
+syncCreatureEntitiesRuntime(entries, rows, baseTiles);
+assert.deepEqual(entries.map((e) => e.id), [7, 0x1000], "the clock's list replaces the creatures, NPCs stay");
+assert.equal(entries[1].tileId, 0x640 + 6);
+
+// A horse born facing west: its rear is east of it, frame 14.
+assert.deepEqual(creatureRearBlockersRuntime(entries), [{ id: 0x1000, x: 11, y: 10, z: 0 }]);
+assert.equal(creatureEntityAtCellRuntime(entries, 11, 10, 0)?.id, 0x1000, "Use on the rear finds the head");
+assert.equal(creatureEntityAtCellRuntime(entries, 12, 10, 0), null);
+
+// Tiles: a head frame of OBJ_1AE or OBJ_1AF brings its rear; a rear frame brings nothing.
+assert.equal(u6TwoPartHeadFrameOfTileRuntime(0x640 + 6, baseTiles), 6);
+assert.equal(u6TwoPartHeadFrameOfTileRuntime(0x640 + 14, baseTiles), null);
+assert.deepEqual(u6TwoPartRearTileRuntime(0x650 + 1, 5, 5, baseTiles), { tileId: 0x650 + 9, x: 5, y: 6 }, "a rider facing north has the rear south");
+assert.equal(u6TwoPartRearTileRuntime(0x100, 5, 5, baseTiles), null);
+
+console.log("creature_entity_runtime_test: ok");

@@ -1204,7 +1204,7 @@ async function main() {
         [Number(boat.type) & 0x3ff, Number(boat.x), Number(boat.y), Number(boat.amount) & 0xff], JSON.stringify(setDown));
     }
 
-    // The actor Use route (cows hatch from eggs, which the server does not hatch yet): unknown and unported actors.
+    // The actor Use route: unknown and unported actors.
     const actorEntries = loadNpcBaselineRuntime(RUNTIME_DIR).entries;
     const useActor = (requestId: string, npcId: number) => rawJsonFetch(baseUrl, "/api/world/actors/use", jsonPost(authHeaders, {
       actor_id: aliasCharacterId, npc_id: npcId, request_id: requestId
@@ -1214,6 +1214,37 @@ async function main() {
     assert.ok(notCow, "an actor stands in the save");
     const refusedActor = await useActor("actor-not-usable", notCow.id);
     assert.deepEqual([refusedActor.status, refusedActor.body?.error?.code], [400, "not_usable"], JSON.stringify(refusedActor.body));
+
+    // Horses (`creature_runtime.ts`): the stable egg in Paws (a33i057) is sure to hatch one motionless horse,
+    // facing west with its rear to the east, as a player comes into its area. Use mounts it; Use on oneself
+    // dismounts, putting a fresh horse in the first free cell about the rider.
+    {
+      await placeDoorTestActor(409, 796);
+      const beat = await rawJsonFetch(baseUrl, "/api/world/presence/heartbeat", jsonPost(authHeaders, {
+        character_id: aliasCharacterId, session_id: "horse-session", map_x: 409, map_y: 796, map_z: 0, facing_dx: 0, facing_dy: 1, tick: 1, mode: "avatar"
+      }));
+      assert.equal(beat.status, 200, JSON.stringify(beat.body));
+      const creaturesSeen = async () => (await rawJsonFetch(baseUrl, "/api/world/clock", { headers: { ...authHeaders, "x-vm-character-id": aliasCharacterId } }))
+        .body?.creatures as Array<{ id: number; type: number; frame: number; x: number; y: number; z: number; mode: number }> | undefined;
+      const hatched = (await creaturesSeen())?.find((c) => c.x === 409 && c.y === 795);
+      assert.deepEqual([hatched?.type, hatched?.frame, hatched?.mode], [0x1ae, 6, 0], JSON.stringify(hatched));
+      const useCreature = (requestId: string) => rawJsonFetch(baseUrl, "/api/world/actors/use", jsonPost(authHeaders, {
+        actor_id: aliasCharacterId, npc_id: Number(hatched?.id), request_id: requestId
+      }));
+      const mounted = await useCreature("horse-mount");
+      assert.deepEqual([mounted.status, mounted.body?.changed, mounted.body?.position?.x, mounted.body?.position?.y, mounted.body?.horse?.frame],
+        [200, true, 409, 795, 6], JSON.stringify(mounted.body));
+      assert.equal((await creaturesSeen())?.some((c) => c.id === hatched?.id), false, "the horse ridden is off the map");
+      assert.equal((await useCreature("horse-mount-gone")).status, 404);
+      const rider = await rawJsonFetch(baseUrl, "/api/world/avatar", { headers: { ...authHeaders, "x-vm-character-id": aliasCharacterId } });
+      assert.deepEqual(rider.body?.progress?.horse, { frame: 6 });
+      const dismounted = await rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+        actor_id: aliasCharacterId, target_key: "aboard", request_id: "horse-dismount"
+      }));
+      assert.deepEqual([dismounted.status, dismounted.body?.changed, dismounted.body?.horse], [200, true, null], JSON.stringify(dismounted.body));
+      const fresh = (await creaturesSeen())?.filter((c) => c.type === 0x1ae && Math.max(Math.abs(c.x - 409), Math.abs(c.y - 795)) === 1) ?? [];
+      assert.equal(fresh.length, String(dismounted.body?.message_text) === "\nNo room!\n" ? 0 : 1, JSON.stringify(dismounted.body));
+    }
 
     // Five ropes from the surface, to become the balloon plans and their parts below.
     const ropeRows = surfaceRows.filter((obj) => (Number(obj.type) & 0x3ff) === 0x11c && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && Number(obj.z) === 0);

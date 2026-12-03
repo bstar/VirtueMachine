@@ -36,6 +36,13 @@ export type AvatarProgressRuntime = {
    */
   stowed_skiffs: U6VehicleRuntime[];
   /**
+   * The horse the character rides (OBJ_1AF), by its head's frame; null on
+   * foot. The rear is derived from the frame, a cell behind the way it faces.
+   * The horse's own stats are not kept: dismounting makes a fresh horse
+   * (EGG_generate), as the original does.
+   */
+  horse: { frame: number } | null;
+  /**
    * CaughtFish, kept per character: the game hour (`u6GameHourRuntime`) of the
    * last catch, or -1. The original clears it whenever the hour changes.
    */
@@ -122,6 +129,7 @@ export function normalizeAvatarProgressRuntime(
     stowed_skiffs: Array.isArray(src.stowed_skiffs)
       ? src.stowed_skiffs.map(normalizeU6VehicleRuntime).filter((v): v is U6VehicleRuntime => v !== null)
       : [],
+    horse: src.horse && typeof src.horse === "object" && Number.isInteger(src.horse.frame) ? { frame: Number(src.horse.frame) & 7 } : null,
     fish_caught_hour: Number.isInteger(src.fish_caught_hour) ? Number(src.fish_caught_hour) : -1,
     console_log: normalizeConsoleLogRuntime(src.console_log),
     console_seq: Number.isInteger(src.console_seq) ? Math.max(0, Number(src.console_seq)) : 0

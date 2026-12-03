@@ -542,6 +542,11 @@ import {
   U6_OBJ_SHIP, U6_SHIP_MIDDLE_FRAME_FIRST, U6_SHIP_STERN_FRAME_FIRST, u6ShipFacingRuntime, u6ShipPartsRuntime,
   u6VehicleFrameAfterStepRuntime, u6VehicleStepDirRuntime, u6VerbRefusedAboardRuntime, type U6VehicleRuntime
 } from "../common/u6_vehicle.ts";
+import { U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER } from "../common/u6_creature.ts";
+import {
+  creatureEntityAtCellRuntime, creatureRearBlockersRuntime, creatureRowsFromJsonRuntime, isCreatureEntityRuntime,
+  syncCreatureEntitiesRuntime, u6TwoPartRearTileRuntime
+} from "./sim/creature_entity_runtime.ts";
 import { u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime } from "../common/u6_move_points.ts";
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
 import { U6_PEER_PICTURE_PIXELS, U6_PEER_AREA_TILES, u6PeerAreaRuntime, u6PeerPictureRuntime } from "../common/u6_peer.ts";
@@ -1135,6 +1140,8 @@ type AppState = {
   speaksGargish: boolean;
   /** The skiff or raft the character rides (IN_VEHICLE), from the server; null on foot. */
   vehicle: U6VehicleRuntime | null;
+  /** The horse the character rides (OBJ_1AF), by its head's frame, from the server; null on foot. */
+  horse: { frame: number } | null;
   /** DrunkCounter, from the server: past three, the server staggers steps the client cannot foresee. */
   drunkCounter: number;
   /** The character's DEXTE, from the server: it paces steps (u6_move_points.ts). 0 until known: unpaced. */
@@ -1564,6 +1571,7 @@ const state: AppState = {
   consolePlural: true,
   speaksGargish: false,
   vehicle: null,
+  horse: null,
   drunkCounter: 0,
   avatarDex: 0,
   moveReadyAtMs: 0,
@@ -4034,7 +4042,7 @@ async function syncAuthoritativeAvatar(): Promise<void> {
 function applyAuthoritativeAvatarProgress(raw: unknown): void {
   if (!raw || typeof raw !== "object") throw new Error("Missing authoritative avatar state");
   const progress = raw as {
-    movement_seq?: unknown; party_members?: unknown; speaks_gargish?: unknown; vehicle?: unknown; drunk_counter?: unknown; stats?: unknown;
+    movement_seq?: unknown; party_members?: unknown; speaks_gargish?: unknown; vehicle?: unknown; horse?: unknown; drunk_counter?: unknown; stats?: unknown;
     position?: { x?: unknown; y?: unknown; z?: unknown };
   };
   const p = progress.position;
@@ -4042,6 +4050,8 @@ function applyAuthoritativeAvatarProgress(raw: unknown): void {
   authoritativeMoveSeq = Number(progress.movement_seq);
   if (typeof progress.speaks_gargish === "boolean") state.speaksGargish = progress.speaks_gargish;
   state.vehicle = normalizeU6VehicleRuntime(progress.vehicle);
+  const horseFrame = (progress.horse as { frame?: unknown } | null | undefined)?.frame;
+  state.horse = typeof horseFrame === "number" && Number.isInteger(horseFrame) ? { frame: horseFrame & 7 } : null;
   state.drunkCounter = Number.isInteger(progress.drunk_counter) ? Number(progress.drunk_counter) : 0;
   const dex = (progress.stats as { dex?: unknown } | undefined)?.dex;
   state.avatarDex = typeof dex === "number" && Number.isInteger(dex) ? dex : 0;
@@ -4077,7 +4087,7 @@ function payForStep(sim: AppSimState, x: number, y: number, dir: number): void {
   if (!isNetAuthenticated() || state.avatarDex <= 0) return;
   const z = sim.world.map_z;
   const points = u6StepPointsRuntime({
-    type: state.vehicle ? state.vehicle.type : 0, dir, wind: Number(sim.world.wind_dir),
+    type: state.vehicle ? state.vehicle.type : state.horse ? U6_OBJ_HORSE_WITH_RIDER : 0, dir, wind: Number(sim.world.wind_dir),
     groundTile: state.mapCtx?.tileAt(x, y, z) ?? 0,
     objectTiles: (state.objectLayer?.objectsAt(x, y, z) ?? []).map((obj) => Number(obj.tileId)),
     terrainOf: (tile) => state.terrainType?.[tile & 0x7ff] ?? 0
@@ -4544,6 +4554,9 @@ function applyAuthoritativeWorldClock(clock: WorldClockPayload | null): void {
   noteAuthoritativeWorldObjectsRevision(clock?.world_objects_revision);
   printWorldConsoleLines(clock?.console);
   showWorldEffects(clock?.effects, clock?.effects_seq);
+  if (clock && state.entityLayer && state.objectLayer?.baseTiles) {
+    syncCreatureEntitiesRuntime(state.entityLayer.entries, creatureRowsFromJsonRuntime(clock.creatures), state.objectLayer.baseTiles);
+  }
 }
 
 /** The number of the last world effect seen (null: none polled yet), and the effects still being drawn, one after another. */
@@ -5740,7 +5753,10 @@ function isBlockedAt(sim: AppSimState, wx: number, wy: number, wz: number): bool
     mover: u6MoverRuntime(state.vehicle),
     shipFrom: state.vehicle ? { x: sim.world.map_x | 0, y: sim.world.map_y | 0, facing: u6ShipFacingRuntime(state.vehicle.frame) } : null,
     tileFlags1ForTile: (tileId) => interactionState.tileFlags ? (interactionState.tileFlags[tileId & 0x07ff] ?? 0) : 0,
-    entities: interactionState.entityLayer?.entries ?? null,
+    // Creatures' rears block as their heads do.
+    entities: interactionState.entityLayer
+      ? [...interactionState.entityLayer.entries, ...creatureRearBlockersRuntime(interactionState.entityLayer.entries) as U6EntityEntryRuntime[]]
+      : null,
     mapTileAt: (x, y, z) => mapCtx.tileAt(x, y, z),
     objectFootprintTiles: (o, ox, oy) => objectFootprintTiles(sim, o, ox, oy),
     // FindLoc: top first.
@@ -6054,6 +6070,8 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
     // A ladder took the user to another level (C_101C_089E): follow the server's place.
     // ...or the crystal ball hurt the user (LooseHP): follow the server's hit points.
     if ((out.position && typeof out.position === "object") || typeof out.hp === "number" || out.shot) await syncAuthoritativeAvatar();
+    // Dismounted: the fresh horse is on the clock's creatures.
+    if (targetKey === U6_ABOARD_TARGET_KEY && out.changed === true) void netPollWorldClock();
     // A moonstone was buried: it left the pack and lies on the map.
     if (Array.isArray(out.moved) && out.moved.length) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
     if (typeof out.speaks_gargish === "boolean") state.speaksGargish = out.speaks_gargish;
@@ -6072,7 +6090,7 @@ async function netUseObjectByKey(targetKey: string, name: string, answer?: UseAn
   }
 }
 
-/** Use on an actor (`/api/world/actors/use`): only the cow (C_27A1_36E7) has a ported handler. */
+/** Use on an actor (`/api/world/actors/use`): the cow (C_27A1_36E7) and horses (C_27A1_5503) have ported handlers. */
 async function netUseActor(npcId: number, name: string): Promise<void> {
   try {
     const actorId = await netWorldObjectActorId();
@@ -6081,14 +6099,19 @@ async function netUseActor(npcId: number, name: string): Promise<void> {
     }) });
     for (const line of worldUseLedgerLinesRuntime(name, out.message_text)) pushLedgerMessage(line);
     if (out.inventory_changed === true) void netSyncInventoryProjection();
+    // Mounted: the character stands where the horse's head was, drawn as the rider.
+    if (out.position && typeof out.position === "object") await syncAuthoritativeAvatar();
+    if (out.changed === true) void netPollWorldClock();
     showLegacyLedgerPrompt();
   } catch (error) {
     applyDiagKind({ message: error instanceof Error ? error.message : "Unable to use actor." });
   }
 }
 
-/** The actor standing on a cell whose Use handler is ported (the cow), if any. */
+/** The actor standing on a cell whose Use handler is ported (the cow, or a horse by its head or rear), if any. */
 function portedUseActorAtCell(tx: number, ty: number, tz: number): U6EntityEntryRuntime | null {
+  const horse = state.entityLayer ? creatureEntityAtCellRuntime(state.entityLayer.entries, tx, ty, tz) : null;
+  if (horse && (horse.type & 0x3ff) === U6_OBJ_HORSE) return horse;
   const here = state.entityLayer?.entitiesInView(tx, ty, tz, 1, 1) ?? [];
   return here.find((entity) => (Number(entity.type) & 0x3ff) === U6_OBJ_COW) ?? null;
 }
@@ -6674,9 +6697,10 @@ function tryInteractAtCell(sim: AppSimState, tx: number, ty: number): boolean {
       return true;
     }
     // Aboard, the party's own cell is the vehicle (Party[Active]): using it leaves it next to land.
-    const vehicleTile = vehicleTileId(state.vehicle);
-    if (vehicleTile !== null && tx === (sim.world.map_x | 0) && ty === (sim.world.map_y | 0)) {
-      void netUseObjectByKey(U6_ABOARD_TARGET_KEY, legacyLookupTileString(vehicleTile));
+    // Mounted, it is the horse with its rider (C_27A1_55F0): using it dismounts.
+    const ownTile = vehicleTileId(state.vehicle) ?? (state.horse ? avatarRenderTileId() : null);
+    if (ownTile !== null && tx === (sim.world.map_x | 0) && ty === (sim.world.map_y | 0)) {
+      void netUseObjectByKey(U6_ABOARD_TARGET_KEY, legacyLookupTileString(ownTile));
       return true;
     }
     // An actor stands above the objects on its cell (FindLoc finds it first).
@@ -7584,9 +7608,11 @@ function avatarRenderTileId(): number | null {
   if (!avatar || !avatar.baseTile) {
     return null;
   }
-  // Aboard, the party is drawn as the vehicle (Party[Active] is it).
+  // Aboard, the party is drawn as the vehicle (Party[Active] is it); mounted, as the horse with its rider.
   const vehicleTile = vehicleTileId(state.vehicle);
   if (vehicleTile !== null) return vehicleTile;
+  const riderBase = state.horse ? state.objectLayer?.baseTiles?.[U6_OBJ_HORSE_WITH_RIDER] : undefined;
+  if (state.horse && riderBase !== undefined) return ((Number(riderBase) | 0) + state.horse.frame) & 0xffff;
   if (state.sim.avatarPose === "sleep") {
     const sleepBase = sleepBaseTileForEntity(avatar);
     let bed: FurniturePoseObjectRuntime | null = findObjectByAnchor(state.sim.avatarPoseAnchor);
@@ -7669,6 +7695,8 @@ function entityBedAt(entity: U6EntityEntryRuntime): FurniturePoseObjectRuntime |
 }
 
 function entityRenderTileId(e: U6EntityEntryRuntime): number {
+  // A creature is drawn as the server sends it: its type and frame.
+  if (isCreatureEntityRuntime(e)) return e.tileId;
   const pose = entityPoseAt(e);
   if (pose === "sleep") {
     const sleepBase = sleepBaseTileForEntity(e);
@@ -8056,6 +8084,9 @@ function drawTileGrid(): void {
     if (withShip && shipFrame >= U6_SHIP_MIDDLE_FRAME_FIRST && shipFrame < U6_SHIP_STERN_FRAME_FIRST) {
       for (const part of u6ShipPartsRuntime(shipFrame)) drawEntityFootprint(tileId - shipFrame + part.frame, gx + part.dx, gy + part.dy, false);
     }
+    // A horse's head brings its rear, a cell behind the way it faces.
+    const rear = state.objectLayer?.baseTiles ? u6TwoPartRearTileRuntime(tileId, gx, gy, state.objectLayer.baseTiles) : null;
+    if (rear) drawEntityTile(rear.tileId, rear.x, rear.y);
     drawEntityTile(tileId, gx, gy);
     const tf = state.tileFlags ? (state.tileFlags[tileId & 0x7ff] ?? 0) : 0;
     if (tf & 0x80) {

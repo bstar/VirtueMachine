@@ -261,3 +261,24 @@ The balloon is boarded and left like a raft, and its rules come from the same fu
 The original is turn based: when every actor has spent its points, each is given its `DEXTE` again and a minute passes (`C_1E0F_4E0A`). The port's world runs on wall time shared by every player, so the clock cannot wait for one of them (a multiplayer deviation). Points pace the stepper instead. A round lasts `U6_MOVE_ROUND_MS` (500ms, `VM_NET_MOVE_ROUND_MS` on the server; 0 turns pacing off), so a step of `points` takes `points / DEXTE` of a round. That is about 119ms a step on plain ground at the avatar's `DEXTE` of 21. The pace is spread evenly instead of in bursts at the start of each round. The rate stays the same, but movement is smooth.
 
 The server keeps when each character's steps are paid for, in memory only. A step that arrives earlier than that, less 40ms for network jitter, goes back on the request queue until it is paid for. Other players' requests never wait for it. The client paces its own steps the same way, from the `DEXTE` the server sends, so its prediction keeps in step.
+
+## Creatures and horses
+
+`common/u6_creature.ts` ports the creatures' side of the original: the monster class tables, `EGG_generate`'s stats (`mkRandom`), egg hatching (`EGG_hatches`, `COMBAT_TryTeleport`), the two-part animals' heads and rears (`C_1E0F_0664`), the turn scheduler (`C_1E0F_4E0A`) and the dispatch by AI mode (`C_1E0F_3E6A`). Grazing, wandering and shy creatures are ported; any other mode only rests. `net/creature_runtime.ts` keeps the server's creatures:
+
+- Every connected player has an area: 40 tiles from `(x − 16) & ~7`, as `AreaX` and `AreaY` are. When a player's area moves, the creatures and hatched eggs outside every player's area are cleared (`C_1184_19AA`). Then the eggs in the moved area hatch if they are not within eight tiles of a player, or are `LOCAL` (`EGG_hatchArea`). A player new to the world hatches its whole area, as the original does on loading (`ForceHatching`).
+- An egg hatches by its hour (`qual / 10`: 1 by day, 2 by night) and its chance (`quan` percent). Its alignment is from `qual % 10`, and each embryo gives a mode (its quality) and a count. The first creature is born on the egg; the rest are teleported nearby, off-screen unless the egg is `LOCAL` or forced, or are lost.
+- Only eggs whose embryos are all horses hatch so far. The others stay unhatched until their creatures are ported.
+- Creatures act as each game minute passes, a round of the original's turns, with rolls from the clock's stream. A creature acts towards the nearest player. Out of every player's area, its points are taken.
+- Creatures are kept in memory only, as the original's temporary actors are gone once the party moves on. A restarted server starts with none, and every egg unhatched.
+- The clock sends the creatures within 24 tiles. Creature ids start at `0x1000`, past the objlist's actors.
+- A two-part animal's rear is always one cell behind its head, with frame `(frame & 7) + 8`, worked out from the head (as Nuvie does). The original keeps the rear as its own object, which can be left behind by a teleport or a dismount.
+
+Horses:
+
+- Use on a horse (`C_27A1_5503`), by its head or its rear, from a step away, mounts it. The character stands where its head was and keeps its frame in `progress.horse`. Sherry's and BehLem's refusals are theirs alone; the character gets "You're already on a horse!" if it rides one. One aboard a vehicle gets "Not while aboard ship!" (`C_27A1_60F5`).
+- A rider's steps cost half (`SubMov`). The head turns and the legs move as it steps, and the rear follows. Others see the rider as `OBJ_1AF` through the presence row's `vehicle_tile`.
+- Use on oneself while riding dismounts (`C_27A1_55F0`). A fresh horse (`EGG_generate`) is put in the first cell about the rider a walker may stand on, by columns from the west, or "No room!" and it is gone.
+- Going up or down a level dismounts (`PartyEnter`, `C_101C_0572`); the horse stays on the level left. Boarding a vehicle while mounted loses the horse, as `Board` gives `Party[Active]` the vehicle's shape.
+- No one can step onto a creature, or onto the rear of another player's horse.
+- Not ported yet: Rest's "-Dismount first!" (Rest is not ported), dismounting when knocked out, and the conversation ops `OP_HORSED` and `OP_GETHORSE`.

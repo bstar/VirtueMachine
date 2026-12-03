@@ -35,6 +35,8 @@ export interface WorldClockPayload {
   /** Explosions and cannon shots near the character (`common/world_effects.ts`), and the latest effect's number. */
   effects?: unknown;
   effects_seq?: unknown;
+  /** The creatures near the character (`net/creature_runtime.ts`), each `{id, type, frame, x, y, z, mode}`. */
+  creatures?: unknown;
 }
 
 /**

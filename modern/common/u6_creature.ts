@@ -1,0 +1,473 @@
+/**
+ * Creatures: the monster classes (seg_3522), what an egg hatches (seg_2E2D)
+ * and how a creature acts in its turn (seg_1E0F, seg_2337).
+ *
+ * Everything here is pure: the world a creature lives in is handed in as
+ * callbacks, and every random roll goes through `rand` (OSI_rand) in the
+ * original's order.
+ */
+
+import { U6_DIR_INCR_X, U6_DIR_INCR_Y, u6TurnFacingRuntime } from "./u6_vehicle.ts";
+
+export type U6RandRuntime = (lo: number, hi: number) => number;
+
+/** OBJ_14F: an egg; its contents are the embryos it hatches. */
+export const U6_OBJ_EGG = 0x14f;
+/** OBJ_1AE: a horse. */
+export const U6_OBJ_HORSE = 0x1ae;
+/** OBJ_1AF: a horse with its rider. */
+export const U6_OBJ_HORSE_WITH_RIDER = 0x1af;
+/** Types from OBJ_1AA on are animals two tiles long, a head and a rear. */
+export const U6_OBJ_TWO_PART_FIRST = 0x1aa;
+
+/** ai.h: the modes ported for creatures. */
+export const U6_AI = Object.freeze({
+  MOTIONLESS: 0x00,
+  RETREAT: 0x07,
+  ASSAULT: 0x08,
+  SHY: 0x09,
+  GRAZE: 0x0c,
+  IMMOBILE: 0x0e,
+  FEAR: 0x13,
+  WANDER: 0x8f,
+  AI_9A: 0x9a
+});
+
+/** Alignments (NPCStatus & 0x60). */
+export const U6_ALIGNMENT = Object.freeze({ NEUTRAL: 0x00, EVIL: 0x20, GOOD: 0x40, CHAOTIC: 0x60 });
+
+/** D_3522_0000: the type of each monster class. */
+const CLASS_TYPES: readonly number[] = Object.freeze([
+  0x16c, 0x1ad, 0x1ab, 0x19a, 0x158, 0x180, 0x164, 0x17d, 0x165, 0x1ac, 0x1a8, 0x16f, 0x15e, 0x15d, 0x19b, 0x171,
+  0x183, 0x181, 0x178, 0x16a, 0x16b, 0x163, 0x160, 0x161, 0x17e, 0x172, 0x1ae, 0x1af, 0x176, 0x157, 0x17f, 0x199,
+  0x182, 0x17a, 0x17c, 0x062, 0x174, 0x162, 0x167, 0x156, 0x15b, 0x168, 0x1aa, 0x15a, 0x15c, 0x19c, 0x19d, 0x170,
+  0x177, 0x166, 0x169, 0x159, 0x179, 0x16e, 0x173, 0x17b, 0x175, 0x15f, 0x16d, 0x19e, 0x19f, 0x1a7, 0x184, 0x107
+]);
+/** D_3522_0082: strength. */
+const CLASS_STR: readonly number[] = Object.freeze([
+  5, 20, 16, 25, 5, 8, 1, 8, 17, 14, 27, 35, 11, 5, 40, 22, 10, 15, 20, 15, 25, 2, 1, 2, 30, 19, 22, 22, 26, 1, 14, 30,
+  12, 10, 12, 22, 20, 2, 3, 5, 21, 3, 13, 17, 5, 30, 60, 10, 6, 3, 9, 24, 15, 20, 18, 11, 1, 8, 20, 20, 10, 10, 4, 11
+]);
+/** D_3522_00C2: dexterity. */
+const CLASS_DEX: readonly number[] = Object.freeze([
+  5, 10, 15, 25, 25, 8, 28, 8, 6, 7, 8, 26, 18, 16, 35, 22, 14, 15, 17, 32, 19, 10, 10, 26, 30, 13, 27, 27, 11, 40, 16, 30,
+  16, 14, 12, 9, 27, 25, 9, 13, 20, 17, 13, 17, 10, 30, 21, 14, 6, 7, 11, 20, 18, 25, 14, 12, 40, 16, 5, 20, 10, 10, 18, 12
+]);
+/** D_3522_0102: intelligence. */
+const CLASS_INT: readonly number[] = Object.freeze([
+  2, 3, 2, 25, 4, 9, 4, 9, 3, 5, 7, 31, 5, 8, 27, 13, 15, 10, 11, 33, 8, 21, 9, 7, 9, 8, 7, 7, 2, 1, 12, 30,
+  14, 22, 18, 8, 13, 3, 3, 4, 16, 2, 3, 9, 4, 30, 8, 7, 2, 6, 4, 8, 12, 1, 9, 12, 20, 8, 1, 20, 10, 10, 8, 12
+]);
+/** D_3522_0142: armour. */
+const CLASS_ARM: readonly number[] = Object.freeze([
+  0, 6, 3, 0, 0, 0, 0, 0, 0, 0, 4, 10, 0, 0, 12, 4, 0, 0, 0, 5, 10, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 30,
+  0, 0, 0, 5, 4, 0, 0, 0, 4, 0, 3, 2, 0, 30, 15, 0, 0, 1, 0, 0, 0, 4, 4, 0, 0, 0, 4, 20, 10, 10, 0, 0
+]);
+/** D_3522_0182: damage. */
+const CLASS_DMG: readonly number[] = Object.freeze([
+  1, 10, 8, 4, 6, 3, 1, 2, 15, 3, 20, 20, 2, 3, 30, 10, 4, 4, 6, 6, 15, 1, 12, 1, 8, 12, 3, 3, 15, 1, 4, 255,
+  4, 4, 4, 15, 20, 2, 2, 6, 20, 2, 8, 30, 2, 30, 60, 6, 4, 2, 8, 20, 4, 1, 6, 4, 1, 4, 1, 20, 10, 10, 2, 4
+]);
+/** D_3522_01C2: hit points. */
+const CLASS_HP: readonly number[] = Object.freeze([
+  10, 30, 10, 30, 5, 6, 3, 6, 40, 10, 40, 100, 8, 6, 150, 50, 8, 8, 20, 50, 30, 20, 20, 5, 100, 20, 15, 15, 50, 1, 8, 255,
+  8, 30, 8, 30, 30, 5, 5, 8, 30, 5, 20, 70, 6, 30, 200, 20, 15, 5, 10, 50, 15, 30, 15, 8, 40, 8, 30, 20, 10, 10, 6, 8
+]);
+/** D_3522_0202: alignment. */
+const CLASS_ALN: readonly number[] = Object.freeze([
+  0x60, 0x60, 0x60, 0x40, 0x60, 0x60, 0, 0x60, 0x60, 0, 0x20, 0x20, 0, 0, 0x20, 0x20,
+  0, 0, 0x60, 0x20, 0x20, 0x20, 0x20, 0x60, 0x20, 0x20, 0, 0, 0x60, 0x60, 0x60, 0x40,
+  0x60, 0x20, 0x20, 0x60, 0x20, 0, 0, 0x60, 0x60, 0x60, 0x60, 0x20, 0, 0x60, 0x60, 0x20,
+  0x60, 0x60, 0x60, 0x20, 0x60, 0x60, 0x20, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0x60, 0, 0x60
+]);
+
+/** GetMonsterClass: the class of a type, or -1. */
+export function u6MonsterClassRuntime(type: number): number {
+  return CLASS_TYPES.indexOf(type & 0x3ff);
+}
+
+/** A class's table values, for callers that show or use them (armour, damage). */
+export function u6MonsterClassStatsRuntime(cls: number): { str: number; dex: number; int: number; arm: number; dmg: number; hp: number; alignment: number } | null {
+  if (cls < 0 || cls >= CLASS_TYPES.length) return null;
+  return { str: CLASS_STR[cls], dex: CLASS_DEX[cls], int: CLASS_INT[cls], arm: CLASS_ARM[cls], dmg: CLASS_DMG[cls], hp: CLASS_HP[cls], alignment: CLASS_ALN[cls] };
+}
+
+/** mkRandom (C_2E2D_0088): about the value, give or take half of it. */
+export function u6MkRandomRuntime(value: number, rand: U6RandRuntime): number {
+  const half = value >> 1;
+  if (!half) return value;
+  // Both rolls are made, left to right, as the original adds them.
+  const a = rand(0, half);
+  const b = rand(0, half);
+  return a + (value - half) + b;
+}
+
+export type U6CreatureStatsRuntime = { str: number; dex: number; int: number; hp: number; level: number; alignment: number };
+
+/** EGG_generate's stats: rolled about the class's, or tens for a type with no class. */
+export function u6CreatureStatsRuntime(type: number, rand: U6RandRuntime): U6CreatureStatsRuntime {
+  const cls = u6MonsterClassRuntime(type);
+  if (cls < 0) return { str: 10, dex: 10, int: 10, hp: 30, level: 1, alignment: U6_ALIGNMENT.EVIL };
+  const str = u6MkRandomRuntime(CLASS_STR[cls], rand);
+  const dex = u6MkRandomRuntime(CLASS_DEX[cls], rand);
+  const int = u6MkRandomRuntime(CLASS_INT[cls], rand);
+  const hp = u6MkRandomRuntime(CLASS_HP[cls], rand);
+  return { str, dex, int, hp, level: Math.trunc((hp + 29) / 30), alignment: CLASS_ALN[cls] };
+}
+
+/** Whether the type is a two-part animal: a head, and a rear one step behind it. */
+export function u6IsTwoPartAnimalRuntime(type: number): boolean {
+  const t = type & 0x3ff;
+  return t >= U6_OBJ_TWO_PART_FIRST && t <= U6_OBJ_HORSE_WITH_RIDER;
+}
+
+/** EGG_generate's frame for a new two-part animal (facing west), and its rear's, one step east. */
+export const U6_TWO_PART_BORN_FRAME = 6;
+export const U6_TWO_PART_BORN_REAR = Object.freeze({ frame: 0x0e, dx: 1, dy: 0 });
+
+/**
+ * Where the rear of a two-part animal is, and its frame, for the head's
+ * frame: one step behind the way it faces (frame >> 1, north round to west),
+ * with frame (frame & 7) + 8.
+ */
+export function u6TwoPartRearRuntime(frame: number): { frame: number; dx: number; dy: number } {
+  const facing = (frame >> 1) & 3;
+  // 0 - n rather than -n: a negative zero would not equal 0 where offsets are compared.
+  return { frame: (frame & 7) + 8, dx: 0 - U6_DIR_INCR_X[facing << 1], dy: 0 - U6_DIR_INCR_Y[facing << 1] };
+}
+
+/**
+ * C_1E0F_0664 for a two-part animal that has stepped `dir` to (x, y): a
+ * diagonal step past an obstacle at its side (C_1E0F_05D8) faces along the
+ * way it could go, the facing turns (MACRO_A), and the legs move. The rear
+ * keeps its kind of frame: one with bit 8 follows the head's, + 8.
+ */
+export function u6TwoPartStepRuntime(args: {
+  frame: number; rearFrame: number; x: number; y: number; dir: number;
+  sideBlocked: (x: number, y: number) => boolean;
+}): { frame: number; rear: { frame: number; x: number; y: number } } {
+  let dir = args.dir & 7;
+  if (dir & 1) {
+    if (args.sideBlocked(args.x, args.y - U6_DIR_INCR_Y[dir])) dir = (dir & 4) + 2;
+    else if (args.sideBlocked(args.x - U6_DIR_INCR_X[dir], args.y)) dir = (dir + 1) & 4;
+  }
+  const facing = u6TurnFacingRuntime(dir, (args.frame >> 1) & 3);
+  const frame = (args.frame & 1 ? 0 : 1) + (facing << 1);
+  const rearFrame = args.rearFrame & 8 ? (frame & 7) + 8 : (frame & 7) ^ 4;
+  return { frame, rear: { frame: rearFrame, x: args.x - U6_DIR_INCR_X[facing << 1], y: args.y - U6_DIR_INCR_Y[facing << 1] } };
+}
+
+// ---------------------------------------------------------------- eggs
+
+/** An egg's quality and quantity (its amount's high and low bytes). */
+export type U6EggRuntime = { qual: number; quan: number };
+/** An embryo: its type, how many (quan) and the AI mode they take (qual). */
+export type U6EmbryoRuntime = { type: number; qual: number; quan: number };
+
+/** EGG_hatches' time check: a day egg (qual / 10 = 1) hatches from 6 to 18 o'clock, a night egg (2) from 19 to 5. */
+export function u6EggHatchesAtHourRuntime(qual: number, hour: number): boolean {
+  const when = Math.trunc(qual / 10);
+  if (when === 1 && !(hour >= 6 && hour <= 18)) return false;
+  if (when === 2 && hour > 5 && hour < 19) return false;
+  return true;
+}
+
+/** COMBAT_TryTeleport: eight tries at a cell near `at`, none within five of the player when `onScreenNotOk`. */
+export function u6TryTeleportRuntime(args: {
+  at: { x: number; y: number }; onScreenNotOk: boolean; rand: U6RandRuntime;
+  nearPlayer: (x: number, y: number) => boolean;
+  canStand: (x: number, y: number) => boolean;
+}): { x: number; y: number } | null {
+  for (let i = 0; i < 8; i += 1) {
+    const x = args.rand(1, 4) + args.rand(1, 4) + args.at.x - 5;
+    const y = args.rand(1, 4) + args.rand(1, 4) + args.at.y - 5;
+    if (args.onScreenNotOk && args.nearPlayer(x, y)) continue;
+    if (args.canStand(x, y)) return { x, y };
+  }
+  return null;
+}
+
+/**
+ * EGG_hatches for an egg not hatched yet whose hour has come: the egg's
+ * quantity is the percent chance it hatches; each embryo gives 1 to its
+ * quantity of creatures (exactly that many when the egg is sure, 100). The
+ * first is born on the egg, the rest are teleported near it or lost. All
+ * take the first embryo's quality as their mode, and the egg's alignment
+ * when its quality gives one. `born` makes a creature (EGG_generate, which
+ * rolls its stats) on the egg; `teleport` moves it, false when it is lost.
+ * Returns whether the hatch roll succeeded. The caller marks the egg hatched
+ * either way.
+ */
+export function u6EggHatchRuntime<C>(args: {
+  egg: U6EggRuntime;
+  embryos: readonly U6EmbryoRuntime[];
+  rand: U6RandRuntime;
+  born: (type: number) => C | null;
+  teleport: (creature: C) => boolean;
+  lost: (creature: C) => void;
+  settle: (creature: C, mode: number, alignment: number | null) => void;
+}): boolean {
+  const { egg, rand } = args;
+  if (rand(1, 100) > egg.quan) return false;
+  const alignment = egg.qual % 10 ? ((egg.qual % 10) - 1) << 5 : null;
+  let mode: number = U6_AI.MOTIONLESS;
+  let firstBorn = true;
+  for (const embryo of args.embryos) {
+    let count = embryo.quan;
+    if (egg.quan !== 100) count = rand(1, count);
+    for (let i = 0; i < count; i += 1) {
+      const creature = args.born(embryo.type);
+      if (creature === null) continue;
+      let kept = true;
+      if (!firstBorn) {
+        if (!args.teleport(creature)) { args.lost(creature); kept = false; }
+      } else {
+        firstBorn = false;
+      }
+      // The mode is taken from the embryo even when the creature was lost.
+      if (mode === U6_AI.MOTIONLESS) mode = embryo.qual;
+      if (kept) args.settle(creature, mode, alignment);
+    }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- turns
+
+/**
+ * A creature as its turn sees it. A two-part animal's rear is not kept: it
+ * is always one step behind the head (`u6TwoPartRearRuntime`).
+ */
+export type U6CreatureActorRuntime = {
+  type: number;
+  frame: number;
+  x: number;
+  y: number;
+  z: number;
+  mode: number;
+  points: number;
+  dex: number;
+  alignment: number;
+};
+
+/** The world a creature acts in. */
+export type U6CreatureWorldRuntime = {
+  rand: U6RandRuntime;
+  /** C_1E0F_000F: whether the creature may step onto the cell. */
+  canStep: (actor: U6CreatureActorRuntime, x: number, y: number) => boolean;
+  /** SubTerrainMov's points for the creature's cell, before SubMov. */
+  terrainPoints: (actor: U6CreatureActorRuntime) => number;
+  /** C_1E0F_05D8: whether the cell is impassable, by its tile or an object on it. */
+  sideBlocked: (x: number, y: number, z: number) => boolean;
+  /** MapX, MapY: the player the creature acts towards (the nearest one). */
+  player: (actor: U6CreatureActorRuntime) => { x: number; y: number };
+  /**
+   * The other actors the creature can see (COMBAT_canSee), in the order
+   * COMBAT_pickOpponent goes through them; `mode` is theirs.
+   */
+  seen: (actor: U6CreatureActorRuntime) => ReadonlyArray<{ x: number; y: number; mode: number }>;
+};
+
+/** COMBAT_getCathesus: the larger of the distances across and down. */
+export function u6CathesusRuntime(a: { x: number; y: number }, x: number, y: number): number {
+  return Math.max(Math.abs(a.x - x), Math.abs(a.y - y));
+}
+
+/** SubMov: a rider's cost is halved, and at least one point is spent. */
+function subMov(actor: U6CreatureActorRuntime, points: number): void {
+  const charged = actor.type === U6_OBJ_HORSE_WITH_RIDER ? points >> 1 : points;
+  actor.points -= charged < 1 ? 1 : charged;
+}
+
+function subTerrainMov(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  subMov(actor, world.terrainPoints(actor));
+}
+
+/** MoveObj, then C_1E0F_0664: a two-part animal turns and moves its legs. */
+function moveCreature(actor: U6CreatureActorRuntime, x: number, y: number, dir: number, world: U6CreatureWorldRuntime): void {
+  actor.x = x;
+  actor.y = y;
+  if (!u6IsTwoPartAnimalRuntime(actor.type)) return;
+  actor.frame = u6TwoPartStepRuntime({
+    frame: actor.frame, rearFrame: U6_TWO_PART_BORN_REAR.frame, x, y, dir,
+    sideBlocked: (sx, sy) => world.sideBlocked(sx, sy, actor.z)
+  }).frame;
+}
+
+/** TryStraightMove (C_1E0F_32D6): pays for the cell left, then steps if it may. */
+export function u6TryStraightMoveRuntime(actor: U6CreatureActorRuntime, dir: number, world: U6CreatureWorldRuntime): boolean {
+  const d = dir & 7;
+  subTerrainMov(actor, world);
+  const x = actor.x + U6_DIR_INCR_X[d];
+  const y = actor.y + U6_DIR_INCR_Y[d];
+  if (!world.canStep(actor, x, y)) return false;
+  moveCreature(actor, x, y, d, world);
+  return true;
+}
+
+/** __TryDiagMove (C_1E0F_3470): a diagonal, when one of its sides is open too. */
+function tryDiagMove(actor: U6CreatureActorRuntime, hDir: number, vDir: number, world: U6CreatureWorldRuntime): boolean {
+  if (actor.type === 0x19d) return false;
+  const dir = vDir === 0 && hDir === 6 ? 7 : (vDir + hDir) >> 1;
+  subTerrainMov(actor, world);
+  const x = actor.x + U6_DIR_INCR_X[dir];
+  const y = actor.y + U6_DIR_INCR_Y[dir];
+  const side = world.canStep(actor, x, actor.y) || world.canStep(actor, actor.x, y);
+  if (!side || !world.canStep(actor, x, y)) return false;
+  moveCreature(actor, x, y, dir, world);
+  return true;
+}
+
+/**
+ * TryMoveTo (C_1E0F_35A7): a step towards (x, y), straight along the longer
+ * way first (by chance when far), then the diagonal, then the other way,
+ * then perhaps back along the other. False when no step was taken.
+ */
+export function u6TryMoveToRuntime(actor: U6CreatureActorRuntime, x: number, y: number, world: U6CreatureWorldRuntime): boolean {
+  const { rand } = world;
+  const dx = x - actor.x;
+  const dy = y - actor.y;
+  if ((dx === 0 && dy === 0) || actor.mode === U6_AI.IMMOBILE) {
+    subMov(actor, 5);
+    return false;
+  }
+  const hDir = dx === 0 ? (rand(0, 1) ? 2 : 6) : dx < 0 ? 6 : 2;
+  const vDir = dy === 0 ? (rand(0, 1) ? 0 : 4) : dy < 0 ? 0 : 4;
+  const ax = Math.abs(dx);
+  const ay = Math.abs(dy);
+  const vertical = ax < 4 && ay < 4
+    ? ax < ay || (ax === ay && rand(0, 1) !== 0)
+    : rand(1, ax + ay) > ax;
+  const [first, second] = vertical ? [vDir, hDir] : [hDir, vDir];
+  const moved = u6TryStraightMoveRuntime(actor, first, world)
+    || tryDiagMove(actor, hDir, vDir, world)
+    || u6TryStraightMoveRuntime(actor, second, world)
+    || (rand(0, 1) === 0 && u6TryStraightMoveRuntime(actor, second ^ 4, world));
+  if (moved) return true;
+  subTerrainMov(actor, world);
+  return false;
+}
+
+/** C_1E0F_37DB: grazing and wandering, a step one time in eight, else a rest. */
+export function u6WanderRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  if (actor.mode !== U6_AI.IMMOBILE && world.rand(0, 7) === 0) {
+    u6TryStraightMoveRuntime(actor, world.rand(0, 3) << 1, world);
+    return;
+  }
+  subMov(actor, 5);
+}
+
+/**
+ * COMBAT_pickOpponent for the modes that flee (shy, fear, retreat): the
+ * nearest actor it sees within eight, whatever its alignment, by straight
+ * distance, ties broken by chance; one that is retreating counts only near
+ * the player.
+ */
+function pickOpponentToFlee(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): { x: number; y: number } | null {
+  const player = world.player(actor);
+  let best: { x: number; y: number } | null = null;
+  let bestDist2 = 0x7fff;
+  for (const other of world.seen(actor)) {
+    if (u6CathesusRuntime(actor, other.x, other.y) > 8) continue;
+    if (other.mode === U6_AI.RETREAT && u6CathesusRuntime(player, other.x, other.y) > 5) continue;
+    const dist2 = (other.x - actor.x) ** 2 + (other.y - actor.y) ** 2;
+    if (dist2 < bestDist2 || (dist2 === bestDist2 && world.rand(0, 1) !== 0)) {
+      bestDist2 = dist2;
+      best = other;
+    }
+  }
+  return best;
+}
+
+/**
+ * COMBAT_AI_Retreat for a shy creature: it does nothing far from the player;
+ * it steps away from anyone within three; otherwise it wanders.
+ */
+export function u6ShyRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  const player = world.player(actor);
+  if (u6CathesusRuntime(actor, player.x, player.y) > 7) {
+    actor.points = 0;
+    return;
+  }
+  const opponent = pickOpponentToFlee(actor, world);
+  if (!opponent) {
+    u6WanderRuntime(actor, world);
+    return;
+  }
+  const dx = opponent.x - actor.x;
+  const dy = opponent.y - actor.y;
+  if (Math.abs(dx) < 3 && Math.abs(dy) < 3) {
+    const before = actor.points;
+    if (!u6TryMoveToRuntime(actor, actor.x - dx, actor.y - dy, world)) actor.points = before;
+    return;
+  }
+  u6WanderRuntime(actor, world);
+}
+
+/** The modes this port has turns for; any other only rests (the dispatch's default). */
+export function u6CreatureModePortedRuntime(mode: number): boolean {
+  return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.MOTIONLESS;
+}
+
+/**
+ * One action of a creature's turn (C_1E0F_3E6A): by its mode; an action
+ * that spent nothing costs ten.
+ */
+export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  const before = actor.points;
+  switch (actor.mode) {
+    case U6_AI.GRAZE:
+    case U6_AI.WANDER:
+      u6WanderRuntime(actor, world);
+      break;
+    case U6_AI.SHY:
+      u6ShyRuntime(actor, world);
+      break;
+    default:
+      subMov(actor, 5);
+  }
+  if (actor.points === before) subMov(actor, 10);
+}
+
+/** C_1E0F_4E0A's refill as a round ends: DEXTE, less what was overspent. */
+export function u6RefillPointsRuntime(points: number, dex: number): number {
+  return points < 0 ? points + dex : dex;
+}
+
+/**
+ * One round of creature turns (C_1E0F_4E0A): each is given its DEXTE (less
+ * what it overspent), then the one with the most points for its DEXTE acts,
+ * one action at a time, until none has points left. `active` is whether a
+ * creature may act (motionless ones never do; one out of every player's
+ * area has its points taken). Returns the creatures that acted.
+ */
+export function u6CreatureRoundRuntime(
+  actors: readonly U6CreatureActorRuntime[],
+  world: U6CreatureWorldRuntime,
+  active: (actor: U6CreatureActorRuntime) => boolean
+): Set<U6CreatureActorRuntime> {
+  const acted = new Set<U6CreatureActorRuntime>();
+  for (const actor of actors) actor.points = u6RefillPointsRuntime(actor.points, actor.dex);
+  for (;;) {
+    let next: U6CreatureActorRuntime | null = null;
+    let most = 0;
+    let mostDex = 1;
+    for (const actor of actors) {
+      if (actor.mode === U6_AI.MOTIONLESS || actor.points <= 0) continue;
+      if (!active(actor)) {
+        actor.points = 0;
+        continue;
+      }
+      const lead = actor.points * mostDex - actor.dex * most;
+      if (actor.points >= actor.dex || lead > 0 || (lead === 0 && actor.dex > mostDex)) {
+        next = actor;
+        most = actor.points;
+        mostDex = actor.dex;
+      }
+      if (actor.points >= actor.dex) break;
+    }
+    if (!next || most <= 0) return acted;
+    u6CreatureActRuntime(next, world);
+    acted.add(next);
+  }
+}

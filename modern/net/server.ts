@@ -75,8 +75,17 @@ const {
   U6_DRUNK_COUNTER_MASK, U6_HIC, u6DrunkStaggerRuntime, u6SoberHourRuntime, u6StepSqueezedRuntime
 }: typeof import("../common/u6_step.ts") = require("../common/u6_step.ts");
 const {
-  U6_MOVE_ROUND_MS, u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime
+  U6_MOVE_ROUND_MS, u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime, u6TerrainStepPointsRuntime
 }: typeof import("../common/u6_move_points.ts") = require("../common/u6_move_points.ts");
+const {
+  U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, u6CreatureStatsRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
+}: typeof import("../common/u6_creature.ts") = require("../common/u6_creature.ts");
+const {
+  CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
+  refreshCreatureAreasRuntime, runCreatureRoundRuntime
+}: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
+import type { CreatureEggRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
+import type { U6CreatureWorldRuntime } from "../common/u6_creature.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
 const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
@@ -683,6 +692,7 @@ function updateAuthoritativeClock(state: ServerState): { clock: WorldClockRuntim
       clock.wind_dir = u6WindStepRuntime(clock.wind_dir, clockOsiRand);
       runStatusMinute();
       burnPowderFuse();
+      runCreatureRound();
     }
   }
   clock.last_advanced_at_ms = nowMs - (deltaMs % SERVER_TICK_MS);
@@ -1417,6 +1427,8 @@ function useVehicle(target: WorldObject | null, character: ServerCharacterRuntim
       for (const part of [bow, stern]) if (part) boarded.push(part);
     }
     progress.vehicle = vehicle;
+    // Board gives Party[Active] the vehicle's shape; a horse ridden aboard is not kept.
+    progress.horse = null;
     progress.position = { x: Number(head.x) | 0, y: Number(head.y) | 0, z: Number(head.z) | 0 };
     for (const obj of boarded) {
       deleteWorldObjectRuntime(state, obj);
@@ -1489,9 +1501,9 @@ function vehicleStep(vehicle: U6VehicleRuntime | null, at: CellRuntime, dx: numb
 }
 
 /** The movement points a step from `at` takes (C_1E0F_1B0E): by the wind, the flow or the ground. */
-function stepPoints(vehicle: U6VehicleRuntime | null, at: CellRuntime, dir: number): number {
+function stepPoints(vehicle: U6VehicleRuntime | null, at: CellRuntime, dir: number, riding = false): number {
   return u6StepPointsRuntime({
-    type: vehicle ? vehicle.type : 0, dir, wind: u6WindAtLevelRuntime(state.worldClock.wind_dir, at.z),
+    type: vehicle ? vehicle.type : riding ? U6_OBJ_HORSE_WITH_RIDER : 0, dir, wind: u6WindAtLevelRuntime(state.worldClock.wind_dir, at.z),
     groundTile: state.mapRuntime?.tileAt(at.x, at.y, at.z) ?? 0,
     objectTiles: findLocObjects(at.x, at.y, at.z).map((obj: WorldObject) => Number(obj.tile_id)),
     terrainOf: (tile) => state.worldObjects.terrainType?.[tile & 0x7ff] ?? 0
@@ -2265,6 +2277,203 @@ function characterIsPresent(c: ServerCharacterRuntime): boolean {
   return !!at && state.presence.some((row) => row.user_id === String(c.user_id) && row.map_x === at.x && row.map_y === at.y && row.map_z === at.z);
 }
 
+// ---------------------------------------------------------------- creatures
+
+/** The world's creatures (`creature_runtime.ts`): hatched from eggs about the players, in memory only. */
+const creatures = createCreatureStoreRuntime();
+/** The eggs on the map with what is in them, read once for each world object state. */
+const creatureEggsByState = new WeakMap<object, CreatureEggRuntime[]>();
+
+function creatureEggs(): CreatureEggRuntime[] {
+  const objects = state.worldObjects;
+  const known = creatureEggsByState.get(objects);
+  if (known) return known;
+  const eggs: CreatureEggRuntime[] = objects.active
+    .filter((obj: WorldObject) => (Number(obj.type) & 0x3ff) === U6_OBJ_EGG && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ)
+    .map((egg: WorldObject) => ({
+      key: String(egg.object_key), x: Number(egg.x), y: Number(egg.y), z: Number(egg.z),
+      qual: qualityOf(egg), quan: Number(egg.amount) & 0xff, local: (Number(egg.status) & 0x20) !== 0,
+      embryos: objects.active
+        .filter((obj: WorldObject) => String(obj.holder_key || "") === String(egg.object_key))
+        .sort((a: WorldObject, b: WorldObject) => (Number(a.legacy_order) | 0) - (Number(b.legacy_order) | 0))
+        .map((obj: WorldObject) => ({ type: Number(obj.type) & 0x3ff, qual: qualityOf(obj), quan: Number(obj.amount) & 0xff }))
+    }));
+  creatureEggsByState.set(objects, eggs);
+  return eggs;
+}
+
+/** The characters whose players are connected, where they stand. */
+function creaturePlayers(): Array<CreaturePlayerRuntime & { character: ServerCharacterRuntime }> {
+  const nowMs = requestTimeMs();
+  const live = state.presence.filter((row) => nowMs - row.updated_at_ms <= PRESENCE_TTL_MS);
+  return state.characters
+    .filter((c) => live.some((row) => row.user_id === String(c.user_id) && row.character_name === c.name))
+    .map((c) => ({ key: String(c.character_id), ...(c.progress as AvatarProgressRuntime).position, character: c }));
+}
+
+/** The cells a character covers: its own, and its horse's rear when it rides. */
+function characterCells(progress: AvatarProgressRuntime): Array<{ x: number; y: number }> {
+  const at = progress.position;
+  if (!progress.horse) return [{ x: at.x, y: at.y }];
+  const rear = u6TwoPartRearRuntime(progress.horse.frame);
+  return [{ x: at.x, y: at.y }, { x: at.x + rear.dx, y: at.y + rear.dy }];
+}
+
+/** Whether an actor stands on the cell: an NPC, a player character (or its horse's rear), or a creature other than `self`. */
+function actorOccupies(x: number, y: number, z: number, self: ServerCreatureRuntime | null = null): boolean {
+  if ((state.npcStates || []).some((npc) => npc.x === x && npc.y === y && npc.z === z)) return true;
+  for (const p of creaturePlayers()) {
+    if (p.z !== z) continue;
+    if (characterCells(p.character.progress as AvatarProgressRuntime).some((cell) => cell.x === x && cell.y === y)) return true;
+  }
+  return creatures.creatures.some((c) => c !== self && c.z === z && creatureCellsRuntime(c).some((cell) => cell.x === x && cell.y === y));
+}
+
+/** The creature with a cell at (x, y, z), or null. */
+function creatureAt(x: number, y: number, z: number): ServerCreatureRuntime | null {
+  return creatures.creatures.find((c) => c.z === z && creatureCellsRuntime(c).some((cell) => cell.x === x && cell.y === y)) ?? null;
+}
+
+/** Whether the rear of a horse another character rides is on the cell. */
+function riderRearAt(x: number, y: number, z: number, self: ServerCharacterRuntime): boolean {
+  return creaturePlayers().some((p) => p.character !== self && p.z === z && characterCells(p.character.progress as AvatarProgressRuntime)
+    .slice(1).some((cell) => cell.x === x && cell.y === y));
+}
+
+/** C_1E0F_000F for a walker: the ground and objects let it, and no one stands there. */
+function creatureCanStand(x: number, y: number, z: number, self: ServerCreatureRuntime | null): boolean {
+  return canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, "walker") && !actorOccupies(x, y, z, self);
+}
+
+/** C_1E0F_05D8: the cell is impassable, by its ground or an object on it. */
+function cellImpassable(x: number, y: number, z: number): boolean {
+  const terrainOf = (tile: number) => state.worldObjects.terrainType?.[tile & 0x7ff] ?? 0;
+  return (terrainOf(state.mapRuntime?.tileAt(x, y, z) ?? 0) & 2) !== 0
+    || findLocObjects(x, y, z).some((obj: WorldObject) => (terrainOf(Number(obj.tile_id)) & 2) !== 0);
+}
+
+/** Hatches the eggs coming into the players' areas and clears what is left outside them all. */
+function refreshCreatures(): boolean {
+  return refreshCreatureAreasRuntime(creatures, {
+    players: creaturePlayers(),
+    eggsIn: (x, y, z) => creatureEggs().filter((egg) => egg.z === z
+      && ((egg.x - x) & (z ? 0xff : 0x3ff)) < U6_AREA_SIZE && ((egg.y - y) & (z ? 0xff : 0x3ff)) < U6_AREA_SIZE),
+    hour: state.worldClock.time_h,
+    rand: osiRand,
+    // Horses only so far: an egg with any other creature in it waits, unhatched.
+    ported: (type) => type === U6_OBJ_HORSE,
+    canStand: (_type, x, y, z) => creatureCanStand(x, y, z, null)
+  });
+}
+
+/** A round of creature turns, as a game minute passes. Its rolls come from the clock's stream. */
+function runCreatureRound(): void {
+  const players = creaturePlayers();
+  const world: U6CreatureWorldRuntime = {
+    rand: clockOsiRand,
+    canStep: (actor, x, y) => creatureCanStand(x, y, actor.z, actor as ServerCreatureRuntime),
+    terrainPoints: (actor) => u6TerrainStepPointsRuntime(
+      state.mapRuntime?.tileAt(actor.x, actor.y, actor.z) ?? 0,
+      findLocObjects(actor.x, actor.y, actor.z).map((obj: WorldObject) => Number(obj.tile_id)),
+      (tile) => state.worldObjects.terrainType?.[tile & 0x7ff] ?? 0),
+    sideBlocked: cellImpassable,
+    player: (actor) => nearestPlayerRuntime(players, actor) ?? actor,
+    // COMBAT_pickOpponent goes through the party, then the other actors.
+    seen: (actor) => [
+      ...players.filter((p) => p.z === actor.z).map((p) => ({ x: p.x, y: p.y, mode: 2 })),
+      ...(state.npcStates || []).filter((npc) => npc.z === actor.z).map((npc) => ({ x: npc.x, y: npc.y, mode: 0 })),
+      ...creatures.creatures.filter((c) => c !== actor && c.z === actor.z).map((c) => ({ x: c.x, y: c.y, mode: c.mode }))
+    ]
+  };
+  runCreatureRoundRuntime(creatures, players, world);
+}
+
+/**
+ * Use on a horse (C_27A1_5503): the character mounts it, standing where its
+ * head was, and the horse is gone from the map. Sherry's and BehLem's
+ * refusals are theirs alone, so only "already on a horse" is left; one
+ * aboard a vehicle is refused as for any mount (C_27A1_60F5).
+ */
+function useHorse(character: ServerCharacterRuntime, horse: ServerCreatureRuntime) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const at = progress.position;
+  const shown = { object_key: `creature:${horse.id}`, type: horse.type, frame: horse.frame, x: horse.x, y: horse.y, z: horse.z } as WorldObject;
+  const result = { ...idleUseResult(shown), ok: false, message: WORLD_USE_MESSAGE.TEXT, message_text: "", object_revision: (stateCheckpoint?.seq || 0) + 1 };
+  const inReach = horse.z === at.z && creatureCellsRuntime(horse).some((cell) => Math.abs(cell.x - at.x) <= 1 && Math.abs(cell.y - at.y) <= 1);
+  if (!inReach) return { ...result, message: WORLD_USE_MESSAGE.OUT_OF_RANGE, message_text: "Out of range!" };
+  if (progress.vehicle) return { ...result, message_text: U6_NOT_ABOARD_SHIP };
+  if (progress.horse) return { ...result, message_text: "\nYou're already on a horse!\n" };
+  creatures.creatures.splice(creatures.creatures.indexOf(horse), 1);
+  progress.horse = { frame: horse.frame & 7 };
+  progress.position = { x: horse.x, y: horse.y, z: horse.z };
+  return { ...result, ok: true, changed: true, position: { ...progress.position }, horse: progress.horse };
+}
+
+/**
+ * Use on a mounted character (C_27A1_55F0): the rider is on foot where the
+ * head was, and a fresh horse (EGG_generate) is put in the first cell about
+ * it a walker may stand on, by columns from the west; with none, "No room!"
+ * and the horse is gone.
+ */
+function dismountHorse(character: ServerCharacterRuntime, at: CellRuntime = (character.progress as AvatarProgressRuntime).position): string {
+  const progress = character.progress as AvatarProgressRuntime;
+  const { x, y, z } = at;
+  progress.horse = null;
+  const stats = u6CreatureStatsRuntime(U6_OBJ_HORSE, osiRand);
+  const horse: ServerCreatureRuntime = {
+    id: creatures.nextId++, type: U6_OBJ_HORSE, frame: 6, x, y, z, mode: 0, points: stats.dex, dex: stats.dex,
+    alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: ""
+  };
+  for (let i = 0; i < 3; i += 1) {
+    for (let j = 0; j < 3; j += 1) {
+      if (i === 1 && j === 1) continue;
+      if (creatureCanStand(x + i - 1, y + j - 1, z, null)) {
+        horse.x = x + i - 1;
+        horse.y = y + j - 1;
+        creatures.creatures.push(horse);
+        return "";
+      }
+    }
+  }
+  return "\nNo room!\n";
+}
+
+function useMountedSelf(character: ServerCharacterRuntime) {
+  const progress = character.progress as AvatarProgressRuntime;
+  const frame = (progress.horse as { frame: number }).frame;
+  const shown = { object_key: U6_ABOARD_TARGET_KEY, type: U6_OBJ_HORSE_WITH_RIDER, frame, ...progress.position } as WorldObject;
+  const text = dismountHorse(character);
+  return {
+    ...idleUseResult(shown), ok: true, message: WORLD_USE_MESSAGE.TEXT, message_text: text,
+    changed: true, position: { ...progress.position }, horse: null, object_revision: (stateCheckpoint?.seq || 0) + 1
+  };
+}
+
+/** A rider's step: the horse turns and its legs move (C_1E0F_0664); the rear follows from the frame. */
+function rideStep(progress: AvatarProgressRuntime, dir: number): void {
+  const horse = progress.horse as { frame: number };
+  const at = progress.position;
+  horse.frame = u6TwoPartStepRuntime({
+    frame: horse.frame, rearFrame: u6TwoPartRearRuntime(horse.frame).frame, x: at.x, y: at.y, dir,
+    sideBlocked: (x, y) => cellImpassable(x, y, at.z)
+  }).frame & 7;
+}
+
+/** The tile others see a character as: its vehicle, or its horse's head. */
+function riddenTile(progress: AvatarProgressRuntime): number {
+  if (progress.vehicle) return Number(vehicleObjectView(progress.vehicle, progress.position).tile_id);
+  if (progress.horse) return ((Number(worldBaseTiles()[U6_OBJ_HORSE_WITH_RIDER]) || 0) + progress.horse.frame) & 0xffff;
+  return 0;
+}
+
+/** The creatures a client at `position` is sent: those on its level within a screen and more. */
+function creaturesSeenFrom(position: { x: number; y: number; z: number } | undefined) {
+  if (!position) return [];
+  return creatures.creatures
+    .filter((c) => c.z === position.z && Math.max(Math.abs(c.x - position.x), Math.abs(c.y - position.y)) <= 24)
+    .map(creatureViewRuntime);
+}
+
 /**
  * C_0A33_1355's pass over each character under player control as a game
  * minute passes (`status_minute_runtime.ts`): torches burn down, rings may
@@ -2908,6 +3117,15 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const npcId = Number(body.npc_id);
     const receipt = beginTurnReceipt(res, character, body.request_id, { action: "use_actor", actorId: character.character_id, npcId });
     if (!receipt) return;
+    if (npcId >= CREATURE_ID_FIRST) {
+      const creature = creatures.creatures.find((c) => c.id === npcId);
+      if (!creature) { sendError(res, 404, "actor_not_found", "Actor not found"); return; }
+      if (creature.type !== U6_OBJ_HORSE) { sendError(res, 400, "not_usable", "Not usable"); return; }
+      const payload = useHorse(character, creature);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
     const place = Number.isInteger(npcId) ? actorPlaceRuntime(npcId) : null;
     if (!place) { sendError(res, 404, "actor_not_found", "Actor not found"); return; }
     const payload = useActor(character, place);
@@ -2934,6 +3152,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       ...(body.mantra !== undefined ? { mantra: body.mantra } : {})
     });
     if (!receipt) return;
+    if (targetKey === U6_ABOARD_TARGET_KEY && progress.horse) {
+      const payload = useMountedSelf(character);
+      receipt.commit(payload);
+      persistState(state);
+      sendJson(res, 200, payload); return;
+    }
     if (targetKey === U6_ABOARD_TARGET_KEY) {
       if (!progress.vehicle) { sendError(res, 404, "object_not_found", "Not aboard a vehicle"); return; }
       const payload = useVehicle(null, character, true);
@@ -3188,7 +3412,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const canStepTo = (x: number, y: number, z: number) => takesTurn && !step.noWind
       && x >= 0 && x < 1024 && y >= 0 && y < 1024 && z >= 0 && z <= 5
       && canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, u6MoverRuntime(vehicle),
-        vehicle ? { x: before.x, y: before.y, facing: u6ShipFacingRuntime(vehicle.frame) } : null);
+        vehicle ? { x: before.x, y: before.y, facing: u6ShipFacingRuntime(vehicle.frame) } : null)
+      && !creatureAt(x, y, z) && !riderRearAt(x, y, z, character);
     try {
       applyAvatarMoveRuntime(progress, { seq: Number(result.body.seq), dx: step.dx, dy: step.dy },
         (x, y, z) => canStepTo(x, y, z) && !u6StepSqueezedRuntime(step.dx, step.dy, (ox, oy) => canStepTo(before.x + ox, before.y + oy, z)));
@@ -3196,13 +3421,14 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (takesTurn && step.noWind) pushAvatarConsoleLineRuntime(progress, U6_NO_WIND);
     const moved = progress.position.x !== before.x || progress.position.y !== before.y || progress.position.z !== before.z;
     // A step is paid for where it starts; a blocked one costs nothing, and no wind ends the turn.
-    const points = moved ? stepPoints(vehicle, before, u6DirOfStepRuntime(step.dx, step.dy)) : takesTurn && step.noWind ? progress.stats.dex : 0;
+    const points = moved ? stepPoints(vehicle, before, u6DirOfStepRuntime(step.dx, step.dy), !!progress.horse) : takesTurn && step.noWind ? progress.stats.dex : 0;
     if (points > 0) {
       moveReadyAtMs.set(paceKey, u6MoveReadyAfterStepRuntime(moveReadyAtMs.get(paceKey) ?? 0, nowMs, u6StepPaceMsRuntime(points, progress.stats.dex, MOVE_ROUND_MS)));
     }
     if (moved && vehicle) {
       vehicle.frame = u6VehicleFrameAfterStepRuntime(vehicle.type, vehicle.frame, u6DirOfStepRuntime(step.dx, step.dy));
     } else if (moved) {
+      if (progress.horse) rideStep(progress, u6DirOfStepRuntime(step.dx, step.dy));
       // MoveObj ends in C_0A33_0FEB: stepping onto harmful ground strikes at once.
       const terrain = strikeTerrain(character, progress.stats, osiRand);
       if (terrain) {
@@ -3210,8 +3436,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
         for (const line of terrain.lines) pushAvatarConsoleLineRuntime(progress, line);
       }
       stepTrigger(character);
+      // PartyEnter (C_101C_0572) dismounts the party as it goes up or down; the horse stays above.
+      if (progress.horse && progress.position.z !== before.z) dismountHorse(character, before);
     }
     updateAuthoritativeClock(state);
+    if (moved) refreshCreatures();
     persistState(state);
     sendJson(res, 200, { progress, checkpoint: stateCheckpoint }); return;
   }
@@ -3230,13 +3459,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     const character = requireCharacter(user, body.character_id || body.actor_id, res);
     if (!character) return;
-    const { position, vehicle } = character.progress as AvatarProgressRuntime;
+    const { position } = character.progress as AvatarProgressRuntime;
     const nowMs = requestTimeMs();
     const { clock } = updateAuthoritativeClock(state);
     const row = buildPresenceHeartbeatRowRuntime({
       body: {
         ...body, character_name: character.name, map_x: position.x, map_y: position.y, map_z: position.z,
-        vehicle_tile: vehicle ? Number(vehicleObjectView(vehicle, position).tile_id) : 0
+        vehicle_tile: riddenTile(character.progress as AvatarProgressRuntime)
       },
       clockTick: clock.tick,
       nowMs,
@@ -3281,6 +3510,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const runtimeContract = runtimeContractFromHeadersRuntime(req.headers);
     const { clock, advanced } = updateAuthoritativeClock(state);
     if (advanced) persistPeriodicProgress();
+    refreshCreatures();
     const character = ownedCharacterRuntime(state.characters, String(user.user_id), req.headers["x-vm-character-id"]);
     const position = character?.progress?.position;
     // `door_states` carries every nearby object whose Use handler can change its frame (doors, lights, chests).
@@ -3296,6 +3526,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }), door_states: doorStates, door_revision: stateCheckpoint?.seq || 0, world_objects_revision: state.worldObjects.revision || 0,
     wind_dir: u6WindAtLevelRuntime(clock.wind_dir, Number(position?.z) || 0),
     effects: worldEffectsSeenFrom(position), effects_seq: worldEffectSeq,
+    creatures: creaturesSeenFrom(position),
     // What the world printed to the character as time passed; the client prints lines newer than it has seen.
     console: (character?.progress as AvatarProgressRuntime | undefined)?.console_log ?? [] });
     return;
