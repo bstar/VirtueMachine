@@ -74,6 +74,9 @@ import type { U6VehicleRuntime } from "../common/u6_vehicle.ts";
 const {
   U6_DRUNK_COUNTER_MASK, U6_HIC, u6DrunkStaggerRuntime, u6SoberHourRuntime, u6StepSqueezedRuntime
 }: typeof import("../common/u6_step.ts") = require("../common/u6_step.ts");
+const {
+  U6_MOVE_ROUND_MS, u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime
+}: typeof import("../common/u6_move_points.ts") = require("../common/u6_move_points.ts");
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
 const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
@@ -367,6 +370,13 @@ const FILES = {
 };
 const stateStore = new ServerStateStore(DATA_DIR, Object.values(FILES).filter((file: string) => file.endsWith(".json")));
 let activeRequestNowMs: number | null = null;
+/** The wall time of a movement round (u6_move_points.ts); 0 lets every step through at once. */
+const MOVE_ROUND_MS = ((raw: number) => Number.isInteger(raw) && raw >= 0 ? raw : U6_MOVE_ROUND_MS)(Number.parseInt(process.env.VM_NET_MOVE_ROUND_MS ?? "", 10));
+/**
+ * When each character's steps are paid for, by character id. Kept in memory
+ * only: a restart lets everyone rest.
+ */
+const moveReadyAtMs = new Map<string, number>();
 function requestTimeMs(): number { return activeRequestNowMs ?? Date.now(); }
 let activeCommand: { method: string; route: string; now_ms: number; body?: unknown } | null = null;
 let stateCheckpoint: { seq: number; hash: string } | null = null;
@@ -1476,6 +1486,16 @@ function vehicleStep(vehicle: U6VehicleRuntime | null, at: CellRuntime, dx: numb
     groundTile: state.mapRuntime?.tileAt(at.x, at.y, at.z) || 0
   });
   return dir === null ? { dx, dy, noWind: true } : { dx: U6_DIR_INCR_X[dir], dy: U6_DIR_INCR_Y[dir], noWind: false };
+}
+
+/** The movement points a step from `at` takes (C_1E0F_1B0E): by the wind, the flow or the ground. */
+function stepPoints(vehicle: U6VehicleRuntime | null, at: CellRuntime, dir: number): number {
+  return u6StepPointsRuntime({
+    type: vehicle ? vehicle.type : 0, dir, wind: u6WindAtLevelRuntime(state.worldClock.wind_dir, at.z),
+    groundTile: state.mapRuntime?.tileAt(at.x, at.y, at.z) ?? 0,
+    objectTiles: findLocObjects(at.x, at.y, at.z).map((obj: WorldObject) => Number(obj.tile_id)),
+    terrainOf: (tile) => state.worldObjects.terrainType?.[tile & 0x7ff] ?? 0
+  });
 }
 
 /** A bell or its pull chain (C_27A1_338D): the client swings the bells in view and rings. */
@@ -3144,6 +3164,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (!result.ok) return;
     const character = requireCharacter(user, result.body.actor_id, res);
     if (!character) return;
+    // A step asked before the last ones are paid for goes back on the queue until they are,
+    // so the stepper waits without holding up anyone else's requests.
+    const paceKey = String(character.character_id);
+    const nowMs = requestTimeMs();
+    const wait = u6MoveWaitMsRuntime(moveReadyAtMs.get(paceKey) ?? 0, nowMs);
+    if (wait > 0) { setTimeout(() => enqueueRequest(req, res), wait); return; }
     const progress = character.progress as AvatarProgressRuntime;
     // A dead character's turn is its return to Lord British's castle; the step is used up.
     const fresh = Number(result.body.seq) === progress.movement_seq + 1;
@@ -3169,6 +3195,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     } catch { sendError(res, 409, "invalid_move_command", "Movement sequence or direction is invalid"); return; }
     if (takesTurn && step.noWind) pushAvatarConsoleLineRuntime(progress, U6_NO_WIND);
     const moved = progress.position.x !== before.x || progress.position.y !== before.y || progress.position.z !== before.z;
+    // A step is paid for where it starts; a blocked one costs nothing, and no wind ends the turn.
+    const points = moved ? stepPoints(vehicle, before, u6DirOfStepRuntime(step.dx, step.dy)) : takesTurn && step.noWind ? progress.stats.dex : 0;
+    if (points > 0) {
+      moveReadyAtMs.set(paceKey, u6MoveReadyAfterStepRuntime(moveReadyAtMs.get(paceKey) ?? 0, nowMs, u6StepPaceMsRuntime(points, progress.stats.dex, MOVE_ROUND_MS)));
+    }
     if (moved && vehicle) {
       vehicle.frame = u6VehicleFrameAfterStepRuntime(vehicle.type, vehicle.frame, u6DirOfStepRuntime(step.dx, step.dy));
     } else if (moved) {

@@ -542,6 +542,7 @@ import {
   U6_OBJ_SHIP, U6_SHIP_MIDDLE_FRAME_FIRST, U6_SHIP_STERN_FRAME_FIRST, u6ShipFacingRuntime, u6ShipPartsRuntime,
   u6VehicleFrameAfterStepRuntime, u6VehicleStepDirRuntime, u6VerbRefusedAboardRuntime, type U6VehicleRuntime
 } from "../common/u6_vehicle.ts";
+import { u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime } from "../common/u6_move_points.ts";
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
 import { U6_PEER_PICTURE_PIXELS, U6_PEER_AREA_TILES, u6PeerAreaRuntime, u6PeerPictureRuntime } from "../common/u6_peer.ts";
 import { unseenWorldEffectsRuntime } from "../common/world_effects.ts";
@@ -1136,6 +1137,10 @@ type AppState = {
   vehicle: U6VehicleRuntime | null;
   /** DrunkCounter, from the server: past three, the server staggers steps the client cannot foresee. */
   drunkCounter: number;
+  /** The character's DEXTE, from the server: it paces steps (u6_move_points.ts). 0 until known: unpaced. */
+  avatarDex: number;
+  /** When the character's steps are paid for (performance.now() time). */
+  moveReadyAtMs: number;
   loopHealth: AppLoopHealthState;
   mapCtx: U6MapRuntime | null;
   mouseInCanvas: boolean;
@@ -1560,6 +1565,8 @@ const state: AppState = {
   speaksGargish: false,
   vehicle: null,
   drunkCounter: 0,
+  avatarDex: 0,
+  moveReadyAtMs: 0,
   converseArchiveA: null,
   converseArchiveB: null,
   converseArchiveDiag: "",
@@ -4027,7 +4034,7 @@ async function syncAuthoritativeAvatar(): Promise<void> {
 function applyAuthoritativeAvatarProgress(raw: unknown): void {
   if (!raw || typeof raw !== "object") throw new Error("Missing authoritative avatar state");
   const progress = raw as {
-    movement_seq?: unknown; party_members?: unknown; speaks_gargish?: unknown; vehicle?: unknown; drunk_counter?: unknown;
+    movement_seq?: unknown; party_members?: unknown; speaks_gargish?: unknown; vehicle?: unknown; drunk_counter?: unknown; stats?: unknown;
     position?: { x?: unknown; y?: unknown; z?: unknown };
   };
   const p = progress.position;
@@ -4036,6 +4043,8 @@ function applyAuthoritativeAvatarProgress(raw: unknown): void {
   if (typeof progress.speaks_gargish === "boolean") state.speaksGargish = progress.speaks_gargish;
   state.vehicle = normalizeU6VehicleRuntime(progress.vehicle);
   state.drunkCounter = Number.isInteger(progress.drunk_counter) ? Number(progress.drunk_counter) : 0;
+  const dex = (progress.stats as { dex?: unknown } | undefined)?.dex;
+  state.avatarDex = typeof dex === "number" && Number.isInteger(dex) ? dex : 0;
   if (Array.isArray(progress.party_members) && progress.party_members.every(v => typeof v === "number" && Number.isInteger(v))) {
     state.sim.partyMembers = progress.party_members.slice();
     state.sim.partySize = progress.party_members.length;
@@ -4061,6 +4070,20 @@ function vehicleStepPrediction(sim: AppSimState, dx: number, dy: number): { dx: 
     groundTile: (state as GameplayInteractionStateView).mapCtx?.tileAt(x, y, z) ?? 0
   });
   return dir === null ? null : { dx: U6_DIR_INCR_X[dir], dy: U6_DIR_INCR_Y[dir] };
+}
+
+/** Paces the next step as the server does: by the points this one, from (x, y), takes (C_1E0F_1B0E). */
+function payForStep(sim: AppSimState, x: number, y: number, dir: number): void {
+  if (!isNetAuthenticated() || state.avatarDex <= 0) return;
+  const z = sim.world.map_z;
+  const points = u6StepPointsRuntime({
+    type: state.vehicle ? state.vehicle.type : 0, dir, wind: Number(sim.world.wind_dir),
+    groundTile: state.mapCtx?.tileAt(x, y, z) ?? 0,
+    objectTiles: (state.objectLayer?.objectsAt(x, y, z) ?? []).map((obj) => Number(obj.tileId)),
+    terrainOf: (tile) => state.terrainType?.[tile & 0x7ff] ?? 0
+  });
+  const nowMs = performance.now();
+  state.moveReadyAtMs = u6MoveReadyAfterStepRuntime(state.moveReadyAtMs, nowMs, u6StepPaceMsRuntime(points, state.avatarDex));
 }
 
 function queueAuthoritativeMove(dx: number, dy: number): void {
@@ -7033,6 +7056,7 @@ function applyCommand(sim: AppSimState, cmd: SimCommandRuntime): void {
         if (patch.avatarWalkAnimUntilMs != null) {
           state.avatarWalkAnimUntilMs = patch.avatarWalkAnimUntilMs;
         }
+        if (moveResult.kind === "avatar-move") payForStep(_sim, moveResult.targetX - step.dx, moveResult.targetY - step.dy, u6DirOfStepRuntime(step.dx, step.dy));
         if (moveResult.kind === "avatar-move" && state.vehicle) {
           state.vehicle.frame = u6VehicleFrameAfterStepRuntime(state.vehicle.type, state.vehicle.frame, u6DirOfStepRuntime(step.dx, step.dy));
           queueAuthoritativeMove(dx, dy);
@@ -7255,6 +7279,10 @@ function queueMove(dx: number, dy: number): void {
     return;
   }
   if (blockGameplayForBrokenServer()) {
+    return;
+  }
+  // The server holds a step until the last ones are paid for; asking sooner only queues it there.
+  if (u6MoveWaitMsRuntime(state.moveReadyAtMs, performance.now()) > 0) {
     return;
   }
   clearTransientReconnectMessageOnCommand();

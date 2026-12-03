@@ -248,3 +248,16 @@ The balloon is boarded and left like a raft, and its rules come from the same fu
 - Past three drinks (`DrunkCounter > 3`), half the steps print "Hic!" and go a way rolled from 0 to 7. The client does not predict a drunk character's steps, and waits for the server's place instead.
 - `DrunkCounter` wraps as the original's unsigned char does, and falls by one as each game hour ends, for every character.
 - Not ported: the original slides a blocked diagonal step along x or y when walking with the mouse, but the client has no mouse walking.
+
+## Movement points
+
+`common/u6_move_points.ts` ports what a step costs (`C_1E0F_1B0E`'s `SubMov` calls), read where the step starts:
+
+- On foot, `SubTerrainMov`: five, plus `TerrainType >> 4` of the ground and of each object anchored on the cell, skipping impassable ones. A diagonal pays five more.
+- A ship by the wind (`D_180A`, by `(dir − WindDir) & 7`), with nothing to pay when there is no wind. A skiff by the flow under it (`D_1812`); still water counts as flowing its way. A raft or the balloon pays five.
+- `SubMov` halves a rider's costs (`OBJ_1AF`) and charges at least one point. The `SpellFx` changes are not modelled.
+- A blocked step costs nothing. A raft or balloon with no wind ends the turn, which the port charges as a whole round.
+
+The original is turn based: when every actor has spent its points, each is given its `DEXTE` again and a minute passes (`C_1E0F_4E0A`). The port's world runs on wall time shared by every player, so the clock cannot wait for one of them (a multiplayer deviation). Points pace the stepper instead. A round lasts `U6_MOVE_ROUND_MS` (500ms, `VM_NET_MOVE_ROUND_MS` on the server; 0 turns pacing off), so a step of `points` takes `points / DEXTE` of a round. That is about 119ms a step on plain ground at the avatar's `DEXTE` of 21. The pace is spread evenly instead of in bursts at the start of each round. The rate stays the same, but movement is smooth.
+
+The server keeps when each character's steps are paid for, in memory only. A step that arrives earlier than that, less 40ms for network jitter, goes back on the request queue until it is paid for. Other players' requests never wait for it. The client paces its own steps the same way, from the `DEXTE` the server sends, so its prediction keeps in step.

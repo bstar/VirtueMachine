@@ -543,9 +543,12 @@ async function main() {
         assert.equal(Number(observerClock.body.door_states.find((obj: ContractWorldObjectRow) => obj.object_key === door.key)?.frame), door.opened, "another nearby account must see the shared open door");
         await placeDoorTestActor(307, 352, otherCharacterId);
       }
+      const firstAskedAt = Date.now();
       for (let seq = 2; seq <= 3; seq++) {
         const step = await rawJsonFetch(baseUrl, "/api/world/avatar/move", jsonPost(authHeaders, { actor_id: aliasCharacterId, seq, dx: door.dx, dy: door.dy }));
         assert.equal(step.status, 200);
+        // Movement points: five a step at DEXTE 21 is 119ms of a 500ms round; the server holds the second step.
+        if (seq === 3) assert.ok(Date.now() - firstAskedAt >= 119 - 40, "a step asked at once waits for the last to be paid for");
         assert.deepEqual(step.body?.progress?.position, { x: door.x + door.dx * (seq - 2), y: door.y + door.dy * (seq - 2), z: 0 }, "open castle entrance must allow passage despite decorative frame");
       }
       const closed = await rawJsonFetch(baseUrl, "/api/world/doors/state", jsonPost(authHeaders, { ...command, open: false, request_id: `door-close-${door.key}` }));
