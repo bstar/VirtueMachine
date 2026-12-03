@@ -552,7 +552,7 @@ import { u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, 
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
 import { LegacyConsoleWriterRuntime } from "./ui/legacy_console_writer_runtime.ts";
 import { U6_PEER_PICTURE_PIXELS, U6_PEER_AREA_TILES, u6PeerAreaRuntime, u6PeerPictureRuntime } from "../common/u6_peer.ts";
-import { unseenWorldEffectsRuntime } from "../common/world_effects.ts";
+import { parseWorldMissileRuntime, unseenWorldEffectsRuntime, type WorldMissileRuntime } from "../common/world_effects.ts";
 import {
   U6_EXPLOSION_OFFSETS,
   U6_EXPLOSION_RANGE,
@@ -4575,7 +4575,8 @@ function showWorldEffects(rows: unknown, latest: unknown): void {
   worldEffectSeen = next.seen;
   for (const effect of next.effects) {
     worldEffectsShown = worldEffectsShown
-      .then(() => effect.kind === "shot" ? showCannonShot(effect.shot) : showExplosion(effect.at, effect.tile))
+      .then(() => effect.kind === "shot" ? showCannonShot(effect.shot)
+        : effect.kind === "missile" ? showMissile(effect.missile) : showExplosion(effect.at, effect.tile))
       .catch(() => { /* A missed effect is only a missed picture. */ });
   }
 }
@@ -5685,10 +5686,13 @@ async function netAttackAtCell(tx: number, ty: number): Promise<void> {
     const out = await netRequest("/api/world/attack", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({
       actor_id: await netWorldObjectActorId(), x: tx, y: ty, weapon_index: weaponIndex
     }) });
-    const writer = new LegacyConsoleWriterRuntime({ plural: state.consolePlural, speaksGargish: state.speaksGargish, capitalise: true });
-    writer.puts(String(out.text || ""));
-    state.consolePlural = writer.plural;
-    for (const line of writer.lines()) pushLedgerMessage(line);
+    const text = String(out.text || "");
+    const missile = parseWorldMissileRuntime(out.missile);
+    // The missile flies after the target is named, before what it struck is printed.
+    const split = missile ? Math.max(0, Math.min(text.length, Number(out.missile_at) | 0)) : text.length;
+    printAttackText(text.slice(0, split));
+    if (missile) await showMissile(missile).catch(() => { /* A missed flight is only a missed picture. */ });
+    printAttackText(text.slice(split));
     if (state.entityLayer && state.objectLayer?.baseTiles && Array.isArray(out.creatures)) {
       syncCreatureEntitiesRuntime(state.entityLayer.entries, creatureRowsFromJsonRuntime(out.creatures), state.objectLayer.baseTiles);
     }
@@ -5703,6 +5707,15 @@ async function netAttackAtCell(tx: number, ty: number): Promise<void> {
     applyDiagKind({ message: error instanceof Error ? error.message : "Unable to attack." });
     showLegacyLedgerPrompt();
   }
+}
+
+/** Attack's console text, printed as the message console prints it ('`' capitalises). */
+function printAttackText(text: string): void {
+  if (!text) return;
+  const writer = new LegacyConsoleWriterRuntime({ plural: state.consolePlural, speaksGargish: state.speaksGargish, capitalise: true });
+  writer.puts(text);
+  state.consolePlural = writer.plural;
+  for (const line of writer.lines()) pushLedgerMessage(line);
 }
 
 function tryAttackAtCell(sim: AppSimState, tx: number, ty: number): boolean {
@@ -6391,6 +6404,15 @@ async function showExplosion(at: { x: number; y: number; z: number }, tile: numb
     tile,
     attr: U6_MISSILE_ATTR.TRAIL | U6_MISSILE_ATTR.EXPLOSION_SOUND,
     enters: missileEntersOnClient(at.z)
+  });
+}
+
+/** A missile struck in combat (COMBAT_Missile): from the attacker to where it came down. */
+async function showMissile(missile: WorldMissileRuntime): Promise<void> {
+  if (missile.from.z !== (state.sim.world.map_z | 0)) return;
+  await flyMissiles({
+    from: missile.from, to: [missile.to], maxRange: missile.range, tile: missile.tile, attr: 0,
+    enters: missileEntersOnClient(missile.from.z)
   });
 }
 

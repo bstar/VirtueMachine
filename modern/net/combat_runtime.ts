@@ -4,10 +4,11 @@
  * from "Attack with" to the wound, and what it changes, in the original's
  * order and with its rolls (`common/u6_combat.ts`).
  *
- * Ported: melee blows (a weapon's reach, bare hands' one) at creatures, at
- * oneself ("pass."), out of range and out of ammunition. Missile blows are
- * not (the caller is told so before anything is printed or rolled), nor are
- * blows at people, other players or objects.
+ * Ported: blows at creatures, melee and missile (bows, crossbows, slings,
+ * wands, thrown spears, axes and daggers), at oneself ("pass."), out of range
+ * and out of ammunition. Not ported (the caller is told, before anything is
+ * changed): blows at people, other players or objects, a missile that comes
+ * down on one, and the missiles `u6MissilePortedRuntime` names.
  */
 
 import {
@@ -21,7 +22,10 @@ import {
   u6DamagePointsRuntime,
   u6HitPointsRollRuntime,
   u6IsImmortalRuntime,
+  u6IsThrownWeaponRuntime,
+  u6IsWandRuntime,
   u6KillExperienceRuntime,
+  u6MissilePortedRuntime,
   u6MonsterFlagsRuntime,
   u6OutOfAmmunitionLineRuntime,
   u6UndeadDamageRuntime,
@@ -33,6 +37,7 @@ import {
   type U6CombatRandRuntime
 } from "../common/u6_combat.ts";
 import { U6_AI, U6_ALIGNMENT, u6MonsterClassRuntime } from "../common/u6_creature.ts";
+import { u6MissileFlightRuntime } from "../common/u6_missiles.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import { U6_STOP_THIEF_KARMA } from "./theft_runtime.ts";
 
@@ -65,7 +70,21 @@ export type PlayerBlowRuntime = {
   nameOf: (type: number, frame: number) => string;
   /** C_1E0F_000F for a creature: whether it may stand on the cell. */
   canStand: (creature: ServerCreatureRuntime, x: number, y: number) => boolean;
+  /** For a missile: its tile, and the world it flies through. */
+  missile?: {
+    tile: number;
+    /** Missiles' test of a cell: its map tile and objects let a missile in (a window only `adjacent` to the source). */
+    enters: (x: number, y: number, adjacent: boolean) => boolean;
+    /** C_2337_08F1: what a missile coming down on the cell strikes. */
+    at: (x: number, y: number) => MissileCellRuntime;
+  };
 };
+
+/** What is struck on a cell: a creature, the attacker, nothing, or someone or something this port does not strike yet. */
+export type MissileCellRuntime = { kind: "creature"; creature: ServerCreatureRuntime } | { kind: "self" } | { kind: "none" } | { kind: "unported" };
+
+/** A missile's flight, for drawing: from the attacker to where it came down. */
+export type BlowMissileRuntime = { from: { x: number; y: number }; to: { x: number; y: number }; tile: number; range: number };
 
 export type PlayerBlowResultRuntime = {
   /** Console text: '`' marks a capital, as the main console prints it. */
@@ -76,8 +95,15 @@ export type PlayerBlowResultRuntime = {
   karmaLoss: number;
   /** C_2337_1B0E's call to the creatures about the attacker ("yells for help"). */
   hueAndCry: boolean;
-  /** The glass sword shattered: delete it. */
+  /** The glass sword shattered, or the wand vanished: delete it. */
   weaponBroke: boolean;
+  /** The missile flown, and where in `text` it flies (after the target's name). */
+  missile: BlowMissileRuntime | null;
+  missileAt: number;
+  /** Arrows or bolts used: one of this type is taken. */
+  ammunitionUsed: number | null;
+  /** A thrown weapon: where it lands (D_EBFE), or null when it is lost on an actor. Undefined when nothing was thrown. */
+  thrownTo?: { x: number; y: number } | null;
   /** Whether a creature changed or one was added or removed. */
   changed: boolean;
 };
@@ -88,7 +114,9 @@ export type PlayerBlowResultRuntime = {
  * the ammunition and range checks have passed, with nothing printed or rolled.
  */
 export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlowRuntime): PlayerBlowResultRuntime | null {
-  const out: PlayerBlowResultRuntime = { text: "", exp: 0, karmaLoss: 0, hueAndCry: false, weaponBroke: false, changed: false };
+  const out: PlayerBlowResultRuntime = {
+    text: "", exp: 0, karmaLoss: 0, hueAndCry: false, weaponBroke: false, changed: false, missile: null, missileAt: 0, ammunitionUsed: null
+  };
   const { attacker, rand } = blow;
   const weaponType = blow.weapon?.type ?? null;
   const strikeType = weaponType ?? attacker.type;
@@ -102,23 +130,68 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
     out.text = `${text}pass.\n`;
     return out;
   }
-  const creature = blow.target.creature;
+  const selected = blow.target.creature;
   // __DoHit takes the name before the blow: a creature killed is named, not its body.
-  const name = blow.nameOf(creature.type, creature.frame);
-  if (u6CombatRangeRuntime(blow.at.x, blow.at.y, attacker.x, attacker.y) > u6WeaponRangeRuntime(strikeType)) {
+  const name = blow.nameOf(selected.type, selected.frame);
+  const range = u6WeaponRangeRuntime(strikeType);
+  if (u6CombatRangeRuntime(blow.at.x, blow.at.y, attacker.x, attacker.y) > range) {
     out.text = `${text}${name}.\n\nOut of range!\n`;
     return out;
   }
-  if (u6AttackIsMissileRuntime(strikeType, blow.at.x - attacker.x, blow.at.y - attacker.y)) return null;
+  const isMissile = u6AttackIsMissileRuntime(strikeType, blow.at.x - attacker.x, blow.at.y - attacker.y);
+  if (isMissile && (!blow.missile || !u6MissilePortedRuntime(strikeType))) return null;
   text += `${name}.\n\n`;
 
   const points = u6DamagePointsRuntime({ type: strikeType, actor: weaponType === null });
-  let damage = points < 0 ? 1 : points;
-  const hit = u6AttackTestRuntime(attacker, { type: creature.type, str: creature.str, dex: creature.dex }, weaponType, rand);
+  const damage = points < 0 ? 1 : points;
+  const defender = (c: ServerCreatureRuntime) => ({ type: c.type, str: c.str, dex: c.dex });
+  let struck: MissileCellRuntime = { kind: "creature", creature: selected };
+  let hit = u6AttackTestRuntime(attacker, defender(selected), weaponType, rand);
+  if (isMissile && blow.missile) {
+    const missile = blow.missile;
+    let x = blow.at.x;
+    let y = blow.at.y;
+    let tested = hit;
+    if (!hit) {
+      // A missile that misses goes astray, to a cell about its mark.
+      tested = false;
+      x += rand(0, 2) - 1;
+      y += rand(0, 2) - 1;
+      struck = missile.at(x, y);
+    }
+    const flight = u6MissileFlightRuntime({
+      from: { x: attacker.x, y: attacker.y }, to: [{ x, y }], maxRange: range, tile: missile.tile, attr: 0,
+      enters: (tx, ty, adjacent) => missile.enters(tx, ty, adjacent)
+    });
+    if (!flight.reached) {
+      x = flight.ends[0].x;
+      y = flight.ends[0].y;
+      struck = missile.at(x, y);
+    }
+    if (struck.kind === "unported") return null;
+    out.missile = { from: { x: attacker.x, y: attacker.y }, to: { x, y }, tile: missile.tile, range };
+    out.missileAt = text.length;
+    if (ammunition !== null) out.ammunitionUsed = ammunition;
+    if (weaponType !== null && u6IsThrownWeaponRuntime(weaponType)
+      && (Math.abs(x - attacker.x) > 1 || Math.abs(y - attacker.y) > 1)) {
+      out.thrownTo = struck.kind === "creature" || struck.kind === "self" ? null : { ...flight.entered[0] };
+    }
+    if (weaponType !== null && u6IsWandRuntime(weaponType) && rand(1, 100) === 37) {
+      text += "A wand has vanished!\n";
+      out.weaponBroke = true;
+    }
+    if (!tested) {
+      // Tested again on what it came down on; the attacker tests against itself.
+      if (struck.kind === "creature") hit = u6AttackTestRuntime(attacker, defender(struck.creature), weaponType, rand);
+      else if (struck.kind === "self") hit = u6AttackTestRuntime(attacker, attacker, weaponType, rand);
+      else hit = true;
+    }
+  }
   out.changed = true;
-  if (hit) {
-    damage = u6UndeadDamageRuntime(damage, creature.type, weaponType);
-    text += doHit(store, blow, creature, name, damage, out);
+  if (hit && struck.kind === "creature") {
+    const target = struck.creature;
+    text += doHit(store, blow, target, target === selected ? name : blow.nameOf(target.type, target.frame),
+      u6UndeadDamageRuntime(damage, target.type, weaponType), target === selected, out);
     if (weaponType === U6_OBJ_GLASS_SWORD) {
       text += "Thy sword hath shattered!\n";
       out.weaponBroke = true;
@@ -129,7 +202,7 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
 }
 
 /** __DoHit (C_2337_1D20) on a creature, which has no armour. Returns its text. */
-function doHit(store: CreatureStoreRuntime, blow: PlayerBlowRuntime, creature: ServerCreatureRuntime, name: string, damage: number, out: PlayerBlowResultRuntime): string {
+function doHit(store: CreatureStoreRuntime, blow: PlayerBlowRuntime, creature: ServerCreatureRuntime, name: string, damage: number, selected: boolean, out: PlayerBlowResultRuntime): string {
   let text = "";
   const hitPts = u6HitPointsRollRuntime(damage, 0, blow.rand);
   if (hitPts <= 0) text += `\`${name} grazed.\n`;
@@ -138,8 +211,8 @@ function doHit(store: CreatureStoreRuntime, blow: PlayerBlowRuntime, creature: S
     text += loss.text;
     out.exp += loss.exp;
   }
-  // C_2337_1C1E: the creature is the one selected.
-  text += alignmentReaction(blow.attacker, creature, name, hitPts, out);
+  // C_2337_1C1E, only on the one selected: a missile gone astray angers no one it strikes.
+  if (selected) text += alignmentReaction(blow.attacker, creature, name, hitPts, out);
   if (creature.hp === 0) return `${text}\`${name} killed!\n`;
   if (hitPts > 0) {
     const severity = u6CreatureSeverityRuntime(name, creature);

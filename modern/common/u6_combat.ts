@@ -99,6 +99,42 @@ export function u6AttackIsMissileRuntime(weaponType: number, dx: number, dy: num
   return Math.abs(dx) > 1 || Math.abs(dy) > 1 || MISSILE_WEAPONS.has(t);
 }
 
+/** Missiles this port does not fly yet: the triple crossbow's three bolts, OBJ_053's fire, OBJ_05B, and spells cast by OBJ_039 and OBJ_150. */
+const UNPORTED_MISSILE_WEAPONS: ReadonlySet<number> = new Set([0x032, 0x053, 0x05b, 0x039, 0x150]);
+
+export function u6MissilePortedRuntime(weaponType: number): boolean {
+  return !UNPORTED_MISSILE_WEAPONS.has(weaponType & 0x3ff);
+}
+
+/** C_2337_0B99's thrown weapons (spear, axe, dagger): they land where they fall, or are lost on an actor. */
+const THROWN_WEAPONS: ReadonlySet<number> = new Set([0x024, 0x025, 0x026]);
+
+export function u6IsThrownWeaponRuntime(weaponType: number): boolean {
+  return THROWN_WEAPONS.has(weaponType & 0x3ff);
+}
+
+/** The wands (OBJ_04F, OBJ_050): one shot in a hundred, OSI_rand(1, 100) == 37, makes the wand vanish. */
+export function u6IsWandRuntime(weaponType: number): boolean {
+  const t = weaponType & 0x3ff;
+  return t === 0x04f || t === 0x050;
+}
+
+/**
+ * C_2337_0B99's missile tile: an arrow or bolt for bows and crossbows, the
+ * wands' and the cannon's own tiles, a sling stone (TIL_18E) for the sling,
+ * else the weapon's own tile.
+ */
+export function u6MissileTileRuntime(weaponType: number, weaponTile: number, baseTileOf: (type: number) => number): number {
+  const t = weaponType & 0x3ff;
+  if (t === 0x029 || t === 0x036) return baseTileOf(0x037);
+  if (t === 0x02a || t === 0x032) return baseTileOf(0x038);
+  if (t === 0x04f) return 0x188;
+  if (t === 0x050) return 0x189;
+  if (t === 0x19c) return 0x18f;
+  if (t === 0x021) return 0x18e;
+  return weaponTile;
+}
+
 /** Bows and crossbows, and what they shoot (C_2337_2875): OBJ_037 arrows, OBJ_038 bolts. */
 export function u6AmmunitionForRuntime(weaponType: number): number | null {
   const t = weaponType & 0x3ff;

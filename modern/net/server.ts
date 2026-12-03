@@ -90,12 +90,13 @@ const {
   refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
 const { u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
-const { U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6ReadiedWeaponsRuntime }: typeof import("../common/u6_combat.ts") = require("../common/u6_combat.ts");
+const { U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6MissileTileRuntime, u6ReadiedWeaponsRuntime }: typeof import("../common/u6_combat.ts") = require("../common/u6_combat.ts");
 const { decompressU6LzwRuntime }: typeof import("../client-web/conversation/archive_runtime.ts") = require("../client-web/conversation/archive_runtime.ts");
 const { decodeLookLzdEntriesRuntime }: typeof import("../client-web/assets/legacy_pixmap_runtime.ts") = require("../client-web/assets/legacy_pixmap_runtime.ts");
 const { legacyLookupTileStringRuntime }: typeof import("../client-web/ui/legacy_text_runtime.ts") = require("../client-web/ui/legacy_text_runtime.ts");
 import type { LegacyLookStringEntryRuntime } from "../client-web/assets/legacy_pixmap_runtime.ts";
 import type { CreatureEggRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
+import type { MissileCellRuntime } from "./combat_runtime.ts";
 import type { U6CreatureWorldRuntime } from "../common/u6_creature.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
@@ -2447,6 +2448,46 @@ function runCreatureRound(): void {
 /** Offenders a guard has caught, waiting on their answer (C_1E0F_3B60's CON_getch): the guard's id, by character id. */
 const pendingArrests = new Map<string, number>();
 
+/** Missiles' test of a cell: a map tile that stops missiles (a window only next to the source), or an object's tile that does. */
+function missileEnters(x: number, y: number, z: number, adjacent: boolean): boolean {
+  const tileFlags = state.worldObjects.tileFlags;
+  const flags = tileFlags?.[(state.mapRuntime?.tileAt(x, y, z) || 0) & 0x7ff] ?? 0;
+  return ((adjacent && (flags & 0x08) !== 0) || (flags & 0x20) === 0)
+    && !findLocObjects(x, y, z).some((obj: WorldObject) => ((tileFlags?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x20) !== 0);
+}
+
+/**
+ * C_2337_08F1 for a player's missile: what it strikes on the cell. A
+ * creature, the attacker, or nothing; another character, an NPC, remains or
+ * an object it could see are not struck by this port yet.
+ */
+function missileCellAt(x: number, y: number, z: number, self: ServerCharacterRuntime): MissileCellRuntime {
+  const creature = creatureAt(x, y, z);
+  if (creature) return { kind: "creature", creature };
+  if (characterCells(self.progress as AvatarProgressRuntime).some((cell) => cell.x === x && cell.y === y)) return { kind: "self" };
+  const here = (p: { x?: unknown; y?: unknown; z?: unknown } | null | undefined) => !!p && Number(p.x) === x && Number(p.y) === y && Number(p.z) === z;
+  if (state.characters.some((c) => c !== self && characterIsPresent(c) && here((c.progress as AvatarProgressRuntime).position))) return { kind: "unported" };
+  if ((state.npcStates || []).some(here) || creatures.remains.some(here)) return { kind: "unported" };
+  // COMBAT_canSee: an object whose tile is IsTileIg (TileFlag2 0x10) is not seen.
+  const flags2 = state.worldObjects.tileFlags2;
+  const seen = findLocObjects(x, y, z).some((obj: WorldObject) => ((flags2?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x10) === 0);
+  return seen ? { kind: "unported" } : { kind: "none" };
+}
+
+/** C_2337_0B99: a thrown weapon falling on water (TERRAIN_FLAG_01 and 02) or the void (TIL_0FC..0FF) with nothing there is lost. */
+function missileLostAt(x: number, y: number, z: number): boolean {
+  const tile = (state.mapRuntime?.tileAt(x, y, z) ?? 0) & 0x7ff;
+  const terrain = state.worldObjects.terrainType?.[tile] ?? 0;
+  return (((terrain & 0x01) !== 0 && (terrain & 0x02) !== 0) || (tile >= 0x0fc && tile <= 0x0ff)) && findLocObjects(x, y, z).length === 0;
+}
+
+/** C_2337_0B99's MoveObj and SetOwned: the thrown weapon lies where it fell, free to take. */
+function dropThrownObject(obj: WorldObject, x: number, y: number, z: number): void {
+  moveObjectToMapRuntime(state, obj, { x, y, z });
+  obj.status = (Number(obj.status) | U6_OBJ_STATUS_OWNED) & 0xff;
+  persistPatchedObject(state, obj);
+}
+
 /** C_2337_1B0E as the creatures hear it, about the character (`creature_runtime.ts`). */
 function hueAndCry(character: ServerCharacterRuntime): void {
   u6HueAndCryRuntime(creatures, { key: String(character.character_id), ...(character.progress as AvatarProgressRuntime).position });
@@ -3740,15 +3781,43 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       target: creature ? { kind: "creature", creature } : { kind: "self" },
       rand: osiRand,
       nameOf: objectLookName,
-      canStand: (c, cx, cy) => creatureCanStand(cx, cy, c.z, null)
+      canStand: (c, cx, cy) => creatureCanStand(cx, cy, c.z, null),
+      missile: {
+        tile: weapon
+          ? u6MissileTileRuntime(weapon.type, Number(weapon.obj.tile_id) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0)
+          : 0,
+        enters: (mx, my, adjacent) => missileEnters(mx, my, at.z, adjacent),
+        at: (mx, my) => missileCellAt(mx, my, at.z, character)
+      }
     });
     if (!blow) { sendError(res, 422, "attack_not_ported", "Missile attacks are not ported yet"); return; }
     progress.stats.exp = u6AddExperienceRuntime(progress.stats.exp, blow.exp);
     if (blow.karmaLoss) progress.karma = u6SubKarmaRuntime(progress.karma, blow.karmaLoss);
     if (blow.hueAndCry) hueAndCry(character);
-    if (blow.weaponBroke && weapon) {
-      deleteWorldObjectRuntime(state, weapon.obj);
-      refreshWorldObjectIndexes(state);
+    let inventoryChanged = blow.weaponBroke;
+    if (blow.ammunitionUsed !== null) {
+      // FindInvType: the first stack of arrows or bolts; SubQuan by one, or DeleteObj the last.
+      const stack = held.sort(compareLegacyWorldObjectOrder).find((obj) => (Number(obj.type) & 0x3ff) === blow.ammunitionUsed);
+      if (stack) {
+        if ((Number(stack.amount) | 0) > 1) persistObjectAmountRuntime(state, stack, (Number(stack.amount) | 0) - 1);
+        else deleteWorldObjectRuntime(state, stack);
+        inventoryChanged = true;
+      }
+    }
+    if (blow.thrownTo !== undefined && weapon) {
+      // One of its kind from the bag if there is one, else the readied weapon itself.
+      const thrown = held.find((obj) => (Number(obj.type) & 0x3ff) === weapon.type && coordUseOfStatus(obj.status) !== OBJ_COORD_USE_EQUIP) ?? weapon.obj;
+      if (blow.thrownTo && !missileLostAt(blow.thrownTo.x, blow.thrownTo.y, at.z)) {
+        dropThrownObject(thrown, blow.thrownTo.x, blow.thrownTo.y, at.z);
+      } else {
+        deleteWorldObjectRuntime(state, thrown);
+      }
+      inventoryChanged = true;
+    }
+    if (blow.weaponBroke && weapon) deleteWorldObjectRuntime(state, weapon.obj);
+    if (inventoryChanged) refreshWorldObjectIndexes(state);
+    if (blow.missile) {
+      noteWorldEffect({ kind: "missile", missile: { ...blow.missile, from: { ...blow.missile.from, z: at.z }, to: { ...blow.missile.to, z: at.z } } }, character);
     }
     if (weaponIndex === 0) {
       moveReadyAtMs.set(id, u6MoveReadyAfterStepRuntime(moveReadyAtMs.get(id) ?? 0, nowMs, u6StepPaceMsRuntime(10, progress.stats.dex, MOVE_ROUND_MS)));
@@ -3759,7 +3828,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     sendJson(res, 200, {
       ok: true, text: blow.text,
       next_weapon: nextWeapon,
-      inventory_changed: blow.weaponBroke, karma: progress.karma, exp: progress.stats.exp,
+      inventory_changed: inventoryChanged, karma: progress.karma, exp: progress.stats.exp,
+      missile: blow.missile ? { ...blow.missile, z: at.z } : null, missile_at: blow.missileAt,
       creatures: creaturesSeenFrom(progress.position)
     });
     return;

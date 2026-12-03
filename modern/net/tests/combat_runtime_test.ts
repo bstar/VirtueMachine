@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { U6_OBJ_AVATAR, U6_OBJ_BLOOD } from "../../common/u6_combat.ts";
 import { U6_AI, U6_ALIGNMENT, U6_OBJ_GUARD } from "../../common/u6_creature.ts";
 import { createCreatureStoreRuntime, type ServerCreatureRuntime } from "../creature_runtime.ts";
-import { u6PlayerBlowRuntime, type PlayerBlowRuntime } from "../combat_runtime.ts";
+import { u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime } from "../combat_runtime.ts";
 
 /** A roll source that replays `values` and records each (lo, hi) asked. */
 function scripted(values: number[]) {
@@ -125,7 +125,7 @@ function setup(target: ServerCreatureRuntime, rolls: number[], fields: Partial<P
   assert.equal(u6PlayerBlowRuntime(self.store, self.blow)?.text, "Attack with bare hands-pass.\n");
   const bow = setup(guard, [], { weapon: { type: 0x029, name: "bow" } });
   assert.equal(u6PlayerBlowRuntime(bow.store, bow.blow)?.text, "Attack with bow-Out of arrows!\n");
-  // With arrows, a bow's blow is a missile, which is not ported: null, and nothing changes.
+  // With arrows but no world to fly through, the missile cannot be flown: null, and nothing changes.
   const armed = setup(guard, [], { weapon: { type: 0x029, name: "bow" }, hasAmmunition: true });
   assert.equal(u6PlayerBlowRuntime(armed.store, armed.blow), null);
   assert.equal(guard.alignment, U6_ALIGNMENT.NEUTRAL);
@@ -137,6 +137,96 @@ function setup(target: ServerCreatureRuntime, rolls: number[], fields: Partial<P
   const { store, blow } = setup(guard, [1], { weapon: { type: 0x030, name: "glass sword" } });
   const out = u6PlayerBlowRuntime(store, blow);
   assert.equal(out?.text, "Attack with glass sword-guard.\n\n`guard yells for help!\n`guard killed!\nThy sword hath shattered!\n");
+  assert.equal(out?.weaponBroke, true);
+}
+
+// Missiles: the world a missile flies through, open but for `walls`, with creatures where `cells` says.
+function missileWorld(cells: Record<string, MissileCellRuntime> = {}, walls: string[] = []) {
+  return {
+    tile: 0x1f0,
+    enters: (x: number, y: number) => !walls.includes(`${x},${y}`),
+    at: (x: number, y: number): MissileCellRuntime => cells[`${x},${y}`] ?? { kind: "none" }
+  };
+}
+const BOW = { type: 0x029, name: "bow" };
+
+// A bow's hit: the arrow flies after the name, and one is used; then the wound, as in melee.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const { store, blow, r } = setup(guard, [17, 4], { weapon: BOW, hasAmmunition: true, missile: missileWorld() });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with bow-guard.\n\n`guard yells for help!\n`guard barely wounded.\n");
+  assert.equal(out?.missileAt, "Attack with bow-guard.\n\n".length);
+  assert.deepEqual(out?.missile, { from: { x: 10, y: 10 }, to: { x: 13, y: 10 }, tile: 0x1f0, range: 5 });
+  assert.equal(out?.ammunitionUsed, 0x037);
+  assert.deepEqual(r.asked, [[1, 30], [1, 10]]);
+  assert.equal(guard.hp, 96);
+}
+
+// A miss goes astray to a cell about the mark; on empty ground it strikes nothing, and angers no one.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const { store, blow, r } = setup(guard, [1, 2, 1], { weapon: BOW, hasAmmunition: true, missile: missileWorld() });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with bow-guard.\n\n");
+  assert.deepEqual(out?.missile?.to, { x: 14, y: 10 });
+  assert.deepEqual(r.asked, [[1, 30], [0, 2], [0, 2]]);
+  assert.equal(guard.alignment, U6_ALIGNMENT.NEUTRAL);
+  assert.equal(out?.ammunitionUsed, 0x037);
+}
+
+// Astray onto another creature: tested again, and struck, but only the one selected calls for help.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const other = creature(U6_OBJ_GUARD, { id: 0x1001, x: 13, y: 11 });
+  const { store, blow, r } = setup(guard, [1, 1, 2, 20, 2], {
+    weapon: BOW, hasAmmunition: true, missile: missileWorld({ "13,11": { kind: "creature", creature: other } })
+  });
+  store.creatures.push(other);
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with bow-guard.\n\n`guard barely wounded.\n");
+  assert.deepEqual(r.asked, [[1, 30], [0, 2], [0, 2], [1, 30], [1, 10]]);
+  assert.deepEqual([other.hp, other.alignment, out?.karmaLoss], [98, U6_ALIGNMENT.NEUTRAL, 0]);
+}
+
+// A wall stops the arrow short: it comes down there, on what is there, here nothing.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const { store, blow } = setup(guard, [20], { weapon: BOW, hasAmmunition: true, missile: missileWorld({}, ["12,10"]) });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with bow-guard.\n\n");
+  assert.deepEqual(out?.missile?.to, { x: 12, y: 10 });
+  assert.equal(guard.hp, 100);
+}
+
+// A missile coming down on someone the port does not strike yet: null, before anything changes.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const { store, blow } = setup(guard, [1, 1, 1], { weapon: BOW, hasAmmunition: true, missile: missileWorld({ "13,10": { kind: "unported" } }) });
+  assert.equal(u6PlayerBlowRuntime(store, blow), null);
+}
+
+// A thrown dagger: lost on the creature it strikes; astray, it lands on the last cell it entered.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 12 });
+  const dagger = { type: 0x026, name: "dagger" };
+  const struck = setup(guard, [20, 1], { weapon: dagger, missile: missileWorld() });
+  assert.equal(u6PlayerBlowRuntime(struck.store, struck.blow)?.thrownTo, null);
+  const astray = setup(creature(U6_OBJ_GUARD, { x: 12 }), [1, 2, 2], { weapon: dagger, missile: missileWorld() });
+  assert.deepEqual(u6PlayerBlowRuntime(astray.store, astray.blow)?.thrownTo, { x: 13, y: 11 });
+  // Beside the attacker a dagger strikes in hand, thrown nowhere.
+  const near = setup(creature(U6_OBJ_GUARD), [20, 1], { weapon: dagger, missile: missileWorld() });
+  const melee = u6PlayerBlowRuntime(near.store, near.blow);
+  assert.deepEqual([melee?.thrownTo, melee?.missile], [undefined, null]);
+}
+
+// A wand's shot: one in a hundred (37) it vanishes, after the flight and before the wound.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const { store, blow, r } = setup(guard, [20, 37, 5], { weapon: { type: 0x04f, name: "wand" }, missile: missileWorld() });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.equal(out?.text, "Attack with wand-guard.\n\nA wand has vanished!\n`guard yells for help!\n`guard barely wounded.\n");
+  assert.deepEqual(r.asked, [[1, 30], [1, 100], [1, 30]]);
   assert.equal(out?.weaponBroke, true);
 }
 
