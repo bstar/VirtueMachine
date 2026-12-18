@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { U6_OBJ_AVATAR, U6_OBJ_BLOOD } from "../../common/u6_combat.ts";
 import { U6_AI, U6_ALIGNMENT, U6_OBJ_GUARD } from "../../common/u6_creature.ts";
 import { createCreatureStoreRuntime, type ServerCreatureRuntime } from "../creature_runtime.ts";
-import { u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime } from "../combat_runtime.ts";
+import { u6LooseHpCreatureRuntime, u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime } from "../combat_runtime.ts";
 
 /** A roll source that replays `values` and records each (lo, hi) asked. */
 function scripted(values: number[]) {
@@ -109,6 +109,18 @@ function setup(target: ServerCreatureRuntime, rolls: number[], fields: Partial<P
     { id: 0x2000, type: U6_OBJ_BLOOD, frame: 2, x: 11, y: 10, z: 0 }
   ]);
   assert.deepEqual([out?.karmaLoss, out?.exp], [10, 0]);
+}
+
+// A gazer killed vanishes, and lets out insects on its cell (EGG_generate), assaulting.
+{
+  const gazer = creature(0x163, { hp: 2, egg_key: "g" });
+  const store = createCreatureStoreRuntime();
+  store.creatures.push(gazer);
+  u6LooseHpCreatureRuntime(store, gazer, 5, (lo) => lo, () => true);
+  assert.equal(store.remains.length, 0);
+  assert.equal(store.creatures.length, 1);
+  const [insects] = store.creatures;
+  assert.deepEqual([insects.type, insects.x, insects.y, insects.mode, insects.comMode, insects.egg_key], [0x157, gazer.x, gazer.y, U6_AI.ASSAULT, U6_AI.ASSAULT, "g"]);
 }
 
 // An EVIL slime killed: experience, no karma; it leaves nothing.

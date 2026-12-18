@@ -18,10 +18,8 @@ import {
   U6_ALIGNMENT,
   U6_OBJ_GUARD,
   U6_OBJ_HORSE,
-  U6_TWO_PART_BORN_FRAME,
   u6CreatureModePortedRuntime,
   u6CreatureRoundRuntime,
-  u6CreatureStatsRuntime,
   u6EggHatchRuntime,
   u6EggHatchesAtHourRuntime,
   u6EmbryoIsObjectRuntime,
@@ -35,8 +33,9 @@ import {
   type U6RandRuntime
 } from "../common/u6_creature.ts";
 import { u6FormationRuntime, type U6FormationRuntime } from "../common/u6_creature_formation.ts";
-import { u6ClassSpellsRuntime, u6CreaturePossessionsRuntime, type U6PossessionRuntime } from "../common/u6_creature_possessions.ts";
+import { u6ClassSpellsRuntime, type U6PossessionRuntime } from "../common/u6_creature_possessions.ts";
 import { u6CreatureSpellPortedRuntime } from "./creature_combat_runtime.ts";
+import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
 import { u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
 
 /** Creature ids start past the objlist's 256 actors, and never repeat while the server runs. */
@@ -229,15 +228,7 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
         placed.push(object);
         return object;
       }
-      const stats = u6CreatureStatsRuntime(type, deps.rand);
-      // EGG_generate rolls the stats, then what the creature carries.
-      const possessions = u6CreaturePossessionsRuntime(type, deps.rand);
-      const creature: ServerCreatureRuntime = {
-        id: store.nextId++, type, frame: u6IsTwoPartAnimalRuntime(type) ? U6_TWO_PART_BORN_FRAME : 0,
-        x: egg.x, y: egg.y, z: egg.z, mode: 0, comMode: 0, points: stats.dex, dex: stats.dex,
-        alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: egg.key,
-        direction: 0, walking: false, arrest_of: null, possessions
-      };
+      const creature = u6EggGenerateRuntime(store, type, egg, egg.key, deps.rand);
       born.push(creature);
       return creature;
     },
@@ -327,16 +318,16 @@ const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0
  * The beasts that are only their class, mode and blows: no spells, no blow
  * the port does not strike (acid, dragging under, stealing), no swarm at
  * death and no body of many parts. Rats, bats, sheep, dogs, deer, wolves,
- * birds, snakes, rabbits, mice, rot worms, skeletons, headlesses, trolls,
+ * birds, snakes, rabbits, mice, insects, rot worms, skeletons, headlesses, trolls,
  * mongbats, and the two-part scorpions, ants, cows and alligators.
  */
 const PLAIN_BEASTS: ReadonlySet<number> = new Set([
-  0x156, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x162, 0x164, 0x166, 0x167, 0x168,
+  0x156, 0x157, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x162, 0x164, 0x166, 0x167, 0x168,
   0x170, 0x172, 0x173, 0x174, 0x1aa, 0x1ab, 0x1ac, 0x1ad
 ]);
 
-/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes and squids. */
-const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171, 0x159]);
+/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids and gazers. */
+const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171, 0x159, 0x163]);
 
 function u6PlainBeastRuntime(type: number): boolean {
   return PLAIN_BEASTS.has(type) || (CASTING_BEASTS.has(type) && u6ClassSpellsRuntime(type).every(u6CreatureSpellPortedRuntime));

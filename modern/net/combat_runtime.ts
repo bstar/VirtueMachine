@@ -41,6 +41,7 @@ import { U6_AI, U6_ALIGNMENT, u6MonsterClassRuntime } from "../common/u6_creatur
 import { u6MissileFlightRuntime } from "../common/u6_missiles.ts";
 import { u6CreatureDexRuntime, u6CreatureProtectionAdjustRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
+import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
 import { U6_STOP_THIEF_KARMA } from "./theft_runtime.ts";
 
 /** LooseHP's SubKarma for killing a NEUTRAL actor. */
@@ -313,13 +314,22 @@ export function u6LooseHpCreatureRuntime(
   return { text: "", exp: 0, karmaLoss: 0 };
 }
 
+/** IsMonster_IN's class (the gazer's), and the insects (OBJ_157) its death lets out. */
+const U6_CLASS_GAZER = 0x15;
+const U6_OBJ_INSECTS = 0x157;
+
 /** SetTypeUnconscious for a creature that died: it leaves the creatures for its remains and blood. */
 function die(store: CreatureStoreRuntime, creature: ServerCreatureRuntime, rand: U6CombatRandRuntime): void {
   const { remains, bleeds } = u6CreatureDeathRuntime(creature.type, creature.frame);
   const at = { x: creature.x, y: creature.y, z: creature.z };
   store.creatures.splice(store.creatures.indexOf(creature), 1);
   if (remains) store.remains.push({ id: creature.id, ...remains, ...at });
-  // Not ported: an insect's death hatches an egg of insects (EGG_generate(OBJ_157)).
+  // IsMonster_IN: a gazer's death lets out insects (EGG_generate, which assaults).
+  if (u6MonsterClassRuntime(creature.type) === U6_CLASS_GAZER) {
+    const insects = u6EggGenerateRuntime(store, U6_OBJ_INSECTS, at, creature.egg_key, rand);
+    insects.mode = insects.comMode = U6_AI.ASSAULT;
+    store.creatures.push(insects);
+  }
   if (bleeds) store.remains.push({ id: store.nextId++, type: U6_OBJ_BLOOD, frame: rand(0, 2), ...at });
 }
 
