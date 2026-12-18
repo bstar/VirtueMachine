@@ -4,6 +4,7 @@ import {
   createCreatureStoreRuntime,
   refreshCreatureAreasRuntime,
   u6CreatureEggPortedRuntime,
+  u6SlimeFramesRuntime,
   type CreatureEggObjectRuntime,
   type CreatureEggRuntime,
   type CreatureHatchDepsRuntime,
@@ -55,6 +56,21 @@ function deps(players: CreaturePlayerRuntime[], eggs: CreatureEggRuntime[], over
   assert.deepEqual(store.creatures.map((c) => [c.type, c.mode, c.x]), [[RAT, 0x08, 97]]);
   // C_1184_19AA: the temporary objects outside every area go as the area moves.
   assert.deepEqual(cleared, [{ x: 400, y: 400, z: 0 }]);
+}
+
+{
+  // C_1184_0BC1: a slime's frame shows the slimes beside it, N=1 E=2 S=4 W=8.
+  const slimes = [
+    { type: 0x177, frame: 0, x: 10, y: 10, z: 0 },
+    { type: 0x177, frame: 0, x: 11, y: 10, z: 0 },
+    { type: 0x177, frame: 0, x: 10, y: 9, z: 0 },
+    { type: 0x177, frame: 0, x: 11, y: 11, z: 0 },
+    { type: 0x177, frame: 9, x: 30, y: 30, z: 0 },
+    { type: 0x177, frame: 0, x: 10, y: 11, z: 1 },
+    { type: 0x15c, frame: 3, x: 9, y: 10, z: 0 }
+  ];
+  u6SlimeFramesRuntime(slimes);
+  assert.deepEqual(slimes.map((s) => s.frame), [1 | 2, 8 | 4, 4, 1, 0, 0, 3]);
 }
 
 console.log("creature_runtime_test: ok");

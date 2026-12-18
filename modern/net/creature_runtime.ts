@@ -37,6 +37,7 @@ import { u6ClassSpellsRuntime, type U6PossessionRuntime } from "../common/u6_cre
 import { u6CreatureSpellPortedRuntime } from "./creature_combat_runtime.ts";
 import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
 import { u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
+import { U6_DIR_INCR_X, U6_DIR_INCR_Y } from "../common/u6_vehicle.ts";
 
 /** Creature ids start past the objlist's 256 actors, and never repeat while the server runs. */
 export const CREATURE_ID_FIRST = 0x1000;
@@ -306,6 +307,26 @@ export function creatureViewRuntime(c: ServerCreatureRuntime): CreatureViewRunti
   return { id: c.id, type: c.type, frame: c.frame, x: c.x, y: c.y, z: c.z, mode: c.mode, alignment: c.alignment };
 }
 
+/** OBJ_177, the slime. */
+export const U6_OBJ_SLIME = 0x177;
+
+/**
+ * C_1184_0BC1: every slime's frame shows on which of its four sides another
+ * slime lies (north 1, east 2, south 4, west 8), so they draw as one mass.
+ * The original runs it as a slime is added, moved or deleted.
+ */
+export function u6SlimeFramesRuntime(creatures: readonly Pick<ServerCreatureRuntime, "type" | "frame" | "x" | "y" | "z">[]): void {
+  const slimes = creatures.filter((c) => c.type === U6_OBJ_SLIME);
+  const at = new Set(slimes.map((c) => `${c.x},${c.y},${c.z}`));
+  for (const slime of slimes) {
+    let frame = 0;
+    for (let dir = 0, bit = 1; dir < 8; dir += 2, bit <<= 1) {
+      if (at.has(`${slime.x + U6_DIR_INCR_X[dir]},${slime.y + U6_DIR_INCR_Y[dir]},${slime.z}`)) frame |= bit;
+    }
+    slime.frame = frame;
+  }
+}
+
 /** What a client is sent of remains: a dead actor, motionless. */
 export function remainsViewRuntime(r: CreatureRemainsRuntime): CreatureViewRuntime {
   return { id: r.id, type: r.type, frame: r.frame, x: r.x, y: r.y, z: r.z, mode: U6_AI.MOTIONLESS, alignment: U6_ALIGNMENT.NEUTRAL, dead: true };
@@ -323,7 +344,7 @@ const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0
  */
 const PLAIN_BEASTS: ReadonlySet<number> = new Set([
   0x156, 0x157, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x162, 0x164, 0x166, 0x167, 0x168,
-  0x170, 0x172, 0x173, 0x174, 0x1aa, 0x1ab, 0x1ac, 0x1ad
+  0x170, 0x172, 0x173, 0x174, 0x177, 0x1aa, 0x1ab, 0x1ac, 0x1ad
 ]);
 
 /** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents and wisps. */

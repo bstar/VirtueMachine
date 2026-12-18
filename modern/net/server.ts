@@ -90,7 +90,8 @@ const { u6ActorBlocksStepRuntime, u6CreatureCanStepRuntime }: typeof import("../
 const { u6CreaturePossessionsRuntime, u6PickWeaponRuntime }: typeof import("../common/u6_creature_possessions.ts") = require("../common/u6_creature_possessions.ts");
 const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
-  creatureFormationRuntime, refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
+  creatureFormationRuntime, refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime,
+  u6SlimeFramesRuntime, U6_OBJ_SLIME
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
 const { u6LooseHpCreatureRuntime, u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
 const { u6CreatureIdleRuntime, u6CreatureMinuteRuntime }: typeof import("./creature_ailments_runtime.ts") = require("./creature_ailments_runtime.ts");
@@ -2450,7 +2451,29 @@ function clearEggObjects(keep: (x: number, y: number, z: number) => boolean): vo
 let eggObjectsPurged = false;
 
 /** Hatches the eggs coming into the players' areas and clears what is left outside them all. */
+/** Where the slimes were when their frames were last drawn together. */
+let slimeLayout = "";
+
+/**
+ * C_1184_0BC1 once the slimes have been added, moved or deleted. Run as a
+ * round, a hatching or a blow ends, it may also join a slime's neighbours
+ * as it falls asleep (its shape no longer a slime's), which the original
+ * leaves for the next slime that moves.
+ */
+function settleSlimes(): void {
+  const layout = creatures.creatures.filter((c) => c.type === U6_OBJ_SLIME).map((c) => `${c.id}:${c.x},${c.y},${c.z}`).join(";");
+  if (layout === slimeLayout) return;
+  slimeLayout = layout;
+  u6SlimeFramesRuntime(creatures.creatures);
+}
+
 function refreshCreatures(): boolean {
+  const changed = hatchAndClearCreatures();
+  settleSlimes();
+  return changed;
+}
+
+function hatchAndClearCreatures(): boolean {
   if (!eggObjectsPurged && state.worldObjects) {
     eggObjectsPurged = true;
     clearEggObjects(() => false);
@@ -2543,6 +2566,7 @@ function runCreatureRound(): void {
       || creatures.creatures.some((c) => c.z === z && c.x === x && c.y === y)
   };
   runCreatureRoundRuntime(creatures, players, world);
+  settleSlimes();
 }
 
 type CreatureRoundPlayer = ReturnType<typeof creaturePlayers>[number];
@@ -4066,6 +4090,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       }
     });
     if (!blow) { sendError(res, 422, "attack_not_ported", "Missile attacks are not ported yet"); return; }
+    settleSlimes();
     progress.stats.exp = u6AddExperienceRuntime(progress.stats.exp, blow.exp);
     if (blow.karmaLoss) progress.karma = u6SubKarmaRuntime(progress.karma, blow.karmaLoss);
     if (blow.hueAndCry) hueAndCry(character);
