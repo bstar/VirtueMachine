@@ -60,6 +60,11 @@ export type ServerCreatureRuntime = U6CreatureActorRuntime & {
    * hostile by nature fights any.
    */
   foe_of?: string | null;
+  /** ObjStatus CURSED and INVISIBLE (`creature_ailments_runtime.ts`). */
+  cursed?: boolean;
+  invisible?: boolean;
+  /** OrigShapeType while it lies asleep in its body's shape: what it wakes to. */
+  awake?: { type: number; frame: number } | null;
 };
 
 /** An egg on the map and what is in it. `local` is its LOCAL status bit. */

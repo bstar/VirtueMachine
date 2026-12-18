@@ -298,6 +298,8 @@ export type U6CreatureActorRuntime = {
    * (__DoHit) since its last action; it is itself again after each action.
    */
   leader?: string | null;
+  /** NPCStatus's ailment bits (U6_NPC_STATUS): PROTECTED, PARALYZED, ASLEEP, POISONED. */
+  status?: number;
 };
 
 /** An actor a creature sees, as COMBAT_pickOpponent weighs it. */
@@ -1130,6 +1132,10 @@ export function u6RefillPointsRuntime(points: number, dex: number): number {
   return points < 0 ? points + dex : dex;
 }
 
+/** U6_NPC_STATUS.PARALYZED and ASLEEP. */
+const STATUS_PARALYZED = 0x02;
+const STATUS_ASLEEP = 0x04;
+
 /**
  * One round of creature turns (C_1E0F_4E0A): each is given its DEXTE (less
  * what it overspent), then the one with the most points for its DEXTE acts,
@@ -1149,7 +1155,8 @@ export function u6CreatureRoundRuntime(
     let most = 0;
     let mostDex = 1;
     for (const actor of actors) {
-      if (actor.mode === U6_AI.MOTIONLESS || actor.points <= 0) continue;
+      // Paralysis and sleep (no creature keeps a schedule) pass an actor over, as death does.
+      if (actor.mode === U6_AI.MOTIONLESS || actor.points <= 0 || ((actor.status ?? 0) & (STATUS_PARALYZED | STATUS_ASLEEP))) continue;
       if (!active(actor)) {
         actor.points = 0;
         continue;

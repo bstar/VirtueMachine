@@ -92,7 +92,8 @@ const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
   creatureFormationRuntime, refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
-const { u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
+const { u6LooseHpCreatureRuntime, u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
+const { u6CreatureIdleRuntime, u6CreatureMinuteRuntime }: typeof import("./creature_ailments_runtime.ts") = require("./creature_ailments_runtime.ts");
 const { u6ConsoleLinesRuntime, u6CreatureBlowRuntime }: typeof import("./creature_combat_runtime.ts") = require("./creature_combat_runtime.ts");
 const {
   U6_MONSTER_FLAG, U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6CombatRangeRuntime, u6MissileTileRuntime, u6ProtectionRuntime,
@@ -2605,7 +2606,7 @@ function creatureInterfered(actor: ServerCreatureRuntime, players: readonly Crea
     return u6ActorTakesTurnRuntime(stats) && near(player);
   }
   const creature = creatures.creatures.find((c) => `creature:${c.id}` === actor.leader);
-  return !!creature && near(creature);
+  return !!creature && !u6CreatureIdleRuntime(creature) && near(creature);
 }
 
 /**
@@ -2877,6 +2878,25 @@ function runStatusMinute(): void {
     for (const line of outcome.lines) pushAvatarConsoleLineRuntime(progress, line);
   }
   if (objectsChanged) refreshWorldObjectIndexes(state);
+  runCreatureStatusMinute();
+}
+
+/**
+ * C_0A33_1355's pass goes on over the creatures (`creature_ailments_runtime.ts`).
+ * A poisoned slime that divides is told to the characters who see it.
+ */
+function runCreatureStatusMinute(): void {
+  for (const creature of [...creatures.creatures]) {
+    if (creature.hp <= 0) continue;
+    u6CreatureMinuteRuntime(creature, clockOsiRand, (c, points) => {
+      const { text } = u6LooseHpCreatureRuntime(creatures, c, points, clockOsiRand, (cc, x, y) => creatureCanStand(cc, x, y, cc.z, null));
+      const lines = u6ConsoleLinesRuntime(text);
+      if (!lines.length) return;
+      for (const ch of charactersSeeing({ x: c.x, y: c.y, z: c.z })) {
+        for (const line of lines) pushAvatarConsoleLineRuntime(ch.progress as AvatarProgressRuntime, line);
+      }
+    });
+  }
 }
 
 /**

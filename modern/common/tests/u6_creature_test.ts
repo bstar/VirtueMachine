@@ -202,6 +202,13 @@ assert.equal(u6RefillPointsRuntime(4, 27), 27);
   assert.equal(away.points, 0, "out of the area its points are taken");
   assert.equal(a.points, -3, "27 spent five at a time, the last overspent");
 }
+{
+  // The paralyzed (0x02) and the sleeping (0x04) are passed over.
+  const held = horse({ points: 0, status: 0x02 });
+  const sleeper = horse({ points: 0, status: 0x04 });
+  const acted = u6CreatureRoundRuntime([held, sleeper], world(() => 5), () => true);
+  assert.equal(acted.size, 0);
+}
 
 // A walker's legs: 1, 0 or 2, then 1 again, as IsWalking alternates; a seat sits it down.
 {

@@ -35,6 +35,7 @@ import {
 import { U6_NPC_STATUS, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import { u6MonsterClassRuntime, U6_AI, type U6CreatureWeaponRuntime } from "../common/u6_creature.ts";
 import { u6MissileFlightRuntime } from "../common/u6_missiles.ts";
+import { u6CreatureDexRuntime, u6CreatureIntRuntime, u6CreatureStrRuntime } from "./creature_ailments_runtime.ts";
 import { u6DoHitCreatureRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime, type BlowMissileRuntime } from "./combat_runtime.ts";
 import { U6_OBJ_CREATURE_SPELL } from "../common/u6_creature_possessions.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
@@ -124,7 +125,7 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   // C_1944_0B85: C_1944_0278 lets the opponent shrug it off, else 1 to 10 points.
   [SPELL_MAGIC_ARROW, {
     tile: 0x236,
-    damage: (caster, target, rand) => Math.trunc((Math.trunc(target.dex / 2) + 30 - caster.int) / 2) > rand(1, 30) ? null : rand(1, 10),
+    damage: (caster, target, rand) => Math.trunc((Math.trunc(target.dex / 2) + 30 - u6CreatureIntRuntime(caster)) / 2) > rand(1, 30) ? null : rand(1, 10),
     told: (damage) => damage, weighFirst: false
   }],
   // C_1944_1232: 1 to 20, twice that to a class fire burns double, nothing to one it does not harm.
@@ -166,7 +167,7 @@ function foeAt(foe: CreatureFoeRuntime): { x: number; y: number } {
 }
 
 function combatantOf(foe: CreatureFoeRuntime): U6CombatantRuntime {
-  return foe.kind === "player" ? foe.combatant : { type: foe.creature.type, str: foe.creature.str, dex: foe.creature.dex };
+  return foe.kind === "player" ? foe.combatant : { type: foe.creature.type, str: u6CreatureStrRuntime(foe.creature), dex: u6CreatureDexRuntime(foe.creature) };
 }
 
 /**
@@ -188,7 +189,7 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
   if (weapon.type === U6_OBJ_CREATURE_SPELL) return castSpell(store, blow, attacker.possessions[weapon.index].qual, out);
   const points = u6DamagePointsRuntime({ type: weapon.type, actor: self });
   const damage = points < 0 ? 1 : points;
-  const attackerCombatant: U6CombatantRuntime = { type: attacker.type, str: attacker.str, dex: attacker.dex };
+  const attackerCombatant: U6CombatantRuntime = { type: attacker.type, str: u6CreatureStrRuntime(attacker), dex: u6CreatureDexRuntime(attacker) };
   // __DoHit names its victim before the blow: a creature killed is named, not its body.
   const nameOf = (foe: CreatureFoeRuntime) => foe.kind === "player" ? foe.name : blow.nameOf(foe.creature.type, foe.creature.frame);
   let struck: CreatureMissileCellRuntime = blow.target;
@@ -237,8 +238,7 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
       attacker: { key: `creature:${attacker.id}`, x: attacker.x, y: attacker.y, alignment: attacker.alignment, player: false },
       creature: victim, name, damage: u6UndeadDamageRuntime(damage, victim.type, weaponType), selected,
       rand, canStand: blow.canStand,
-      // The poison is told; creatures' ailments are not kept yet.
-      effects: poison(name, () => undefined)
+      effects: poison(name, () => { victim.status = (victim.status ?? 0) | U6_NPC_STATUS.POISONED; })
     }).text;
     return out;
   }

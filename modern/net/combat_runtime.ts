@@ -39,6 +39,7 @@ import {
 } from "../common/u6_combat.ts";
 import { U6_AI, U6_ALIGNMENT, u6MonsterClassRuntime } from "../common/u6_creature.ts";
 import { u6MissileFlightRuntime } from "../common/u6_missiles.ts";
+import { u6CreatureDexRuntime, u6CreatureProtectionAdjustRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import { U6_STOP_THIEF_KARMA } from "./theft_runtime.ts";
 
@@ -147,7 +148,7 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
 
   const points = u6DamagePointsRuntime({ type: strikeType, actor: weaponType === null });
   const damage = points < 0 ? 1 : points;
-  const defender = (c: ServerCreatureRuntime) => ({ type: c.type, str: c.str, dex: c.dex });
+  const defender = (c: ServerCreatureRuntime) => ({ type: c.type, str: u6CreatureStrRuntime(c), dex: u6CreatureDexRuntime(c) });
   let struck: MissileCellRuntime = { kind: "creature", creature: selected };
   let hit = u6AttackTestRuntime(attacker, defender(selected), weaponType, rand);
   if (isMissile && blow.missile) {
@@ -212,9 +213,10 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   return out;
 }
 
-/** __GetProtection for a creature: the armour it was given as it hatched. No spell curses or protects one yet. */
+/** __GetProtection for a creature: the armour it was given as it hatched, less a curse, more protection. */
 export function creatureProtectionRuntime(creature: ServerCreatureRuntime): number {
-  return u6ProtectionRuntime(creature.possessions.filter((item) => item.equipped).map((item) => item.type), false, false);
+  return u6ProtectionRuntime(creature.possessions.filter((item) => item.equipped).map((item) => item.type), false, false)
+    + u6CreatureProtectionAdjustRuntime(creature);
 }
 
 /** Who strikes a creature: a player character (in AI_COMMAND) or another creature. */
@@ -246,8 +248,10 @@ export function u6DoHitCreatureRuntime(store: CreatureStoreRuntime, hit: Creatur
   const { creature, name, attacker } = hit;
   const out: CreatureHitResultRuntime = { text: "", exp: 0, karmaLoss: 0, hueAndCry: false };
   const hitPts = u6HitPointsRollRuntime(hit.damage, creatureProtectionRuntime(creature), hit.rand);
-  if (hitPts <= 0) out.text += `\`${name} grazed.\n`;
-  else {
+  if (hitPts <= 0) {
+    out.text += `\`${name} grazed.\n`;
+    u6CreatureWakeRuntime(creature); // COMBAT_showHit
+  } else {
     if (creature.mode > U6_AI.FOLLOW && creature.mode < U6_AI.AI_10
       && Math.abs(creature.x - attacker.x) < 2 && Math.abs(creature.y - attacker.y) < 2) creature.leader = attacker.key;
     const loss = u6LooseHpCreatureRuntime(store, creature, hitPts, hit.rand, hit.canStand);
@@ -278,7 +282,10 @@ export function u6LooseHpCreatureRuntime(
   store: CreatureStoreRuntime, creature: ServerCreatureRuntime, hitPts: number, rand: U6CombatRandRuntime,
   canStand: (creature: ServerCreatureRuntime, x: number, y: number) => boolean
 ): { text: string; exp: number; karmaLoss: number } {
-  if (u6IsImmortalRuntime(creature.type)) {
+  // LooseHP reads the type, then COMBAT_showHit wakes a sleeper.
+  const type = creature.type;
+  u6CreatureWakeRuntime(creature);
+  if (u6IsImmortalRuntime(type)) {
     creature.hp = 255;
     return { text: "", exp: 0, karmaLoss: 0 };
   }
@@ -292,7 +299,7 @@ export function u6LooseHpCreatureRuntime(
   }
   creature.hp -= hitPts;
   if (creature.mode === U6_AI.SHY) creature.mode = U6_AI.ASSAULT;
-  if (u6MonsterClassRuntime(creature.type) !== U6_CLASS_SLIME) return { text: "", exp: 0, karmaLoss: 0 };
+  if (u6MonsterClassRuntime(type) !== U6_CLASS_SLIME) return { text: "", exp: 0, karmaLoss: 0 };
   // The slime divides onto the first of eight tries that it may stand on.
   for (let i = 0; i < 8; i += 1) {
     const x = creature.x + rand(0, 2) - 1;
