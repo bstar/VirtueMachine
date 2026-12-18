@@ -52,7 +52,7 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   const r = scripted(rolls);
   const blow: CreatureBlowRuntime = {
     attacker, weapon: BARE, target, interfered: false, rand: r.rand,
-    nameOf: (type) => NAMES[type] ?? "thing", canStand: () => true,
+    nameOf: (type) => NAMES[type] ?? "thing", canStand: () => true, centre: { x: 20, y: 20 },
     missile: { tile: 0x1f0, enters: () => true, at: (): CreatureMissileCellRuntime => ({ kind: "none" }), sweep: () => ({ actors: [], enters: true }) },
     ...fields
   };
@@ -286,7 +286,24 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.equal(u6CreatureBlowRuntime(held.store, held.blow), null);
 }
 
-// Not ported: another spell, and a thrown spear at a distance; nothing is rolled.
+// A wisp's SPELL_81 (__TryHit): it is moved to the centre of the screen (here, the nearest player)
+// and teleports to the first of eight cells about it that it may stand on, or goes back.
+{
+  const wisp = () => creature(0x175, { possessions: [{ type: 0x150, frame: 0, qual: 0x81, quan: 1, equipped: true, invisible: true as const }] });
+  const SPELL: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  const tried: string[] = [];
+  const hop = setup(wisp(), avatar(13, 10), [1, 1, 4, 4, 2, 2, 3, 3], {
+    weapon: SPELL, canStand: (_c, x, y) => { tried.push(`${x},${y}`); return tried.length === 2; }
+  });
+  assert.deepEqual(u6CreatureBlowRuntime(hop.store, hop.blow), { text: "Wisp teleports!\n", missile: null, struckPlayers: [] });
+  assert.deepEqual(tried, ["17,23", "19,21"]);
+  assert.deepEqual([hop.blow.attacker.x, hop.blow.attacker.y], [19, 21]);
+  const stuck = setup(wisp(), avatar(13, 10), Array(32).fill(1), { weapon: SPELL, canStand: () => false });
+  assert.deepEqual(u6CreatureBlowRuntime(stuck.store, stuck.blow)?.text, "");
+  assert.deepEqual([stuck.blow.attacker.x, stuck.blow.attacker.y, stuck.r.left()], [11, 10, 0]);
+}
+
+// Not ported: SPELL_81 but for a wisp, and a thrown spear at a distance; nothing is rolled.
 {
   const charmer = creature(U6_OBJ_GUARD, { possessions: [{ type: 0x150, frame: 0, qual: 0x81, quan: 1, equipped: true }] });
   const caster = setup(charmer, avatar(12, 10), [], { weapon: { index: 0, type: 0x150, range: 7, loaded: true } });

@@ -2624,7 +2624,8 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
   const blow = u6CreatureBlowRuntime(creatures, {
     attacker: actor, weapon, target, interfered: creatureInterfered(actor, players), rand: clockOsiRand,
     nameOf: objectLookName,
-    canStand: (c, x, y) => creatureCanStand(c, x, y, c.z, null),
+    centre: nearestPlayerRuntime(players, actor) ?? actor,
+    canStand: (c, x, y) => creatureCanStand(c, x, y, c.z, c),
     missile: {
       tile: item ? u6MissileTileRuntime(item.type, ((worldBaseTiles()[item.type] ?? 0) + item.frame) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0) : 0,
       enters: (x, y, adjacent) => missileEnters(x, y, z, adjacent),

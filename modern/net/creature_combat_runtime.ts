@@ -76,7 +76,9 @@ export type CreatureBlowRuntime = {
   rand: U6CombatRandRuntime;
   /** GetObjectString of a creature: its look name. */
   nameOf: (type: number, frame: number) => string;
-  /** C_1E0F_000F for a creature: whether it may stand on the cell (a slime divides). */
+  /** MapX, MapY: the centre of the screen, where a wisp teleports about; in multiplayer, the cell of the player nearest the attacker. */
+  centre: { x: number; y: number };
+  /** C_1E0F_000F for a creature: whether it may stand on the cell (a slime divides, a wisp teleports). */
   canStand: (creature: ServerCreatureRuntime, x: number, y: number) => boolean;
   missile: {
     /** The missile's tile (C_2337_0B99's protTile). */
@@ -123,6 +125,11 @@ const SPELL_LIGHTNING = 0x44;
 const SPELL_PARALYZE = 0x45;
 const SPELL_CHARM = 0x50;
 const SPELL_FLAME_WIND = 0x53;
+const SPELL_TELEPORT = 0x81;
+/** OBJ_175, the wisp: the one creature __TryHit teleports for SPELL_81. */
+const OBJ_WISP = 0x175;
+/** TeleportMsg (D_356A_021D), printed with the console on. */
+const TELEPORT_TEXT = "Wisp teleports!\n";
 /** MONSTER_IS: sleep does not take it. MONSTER_IP: nor poison. MONSTER_IF: fire does it no harm. MONSTER_DF: fire does it double. */
 const MONSTER_IS = 0x0001;
 const MONSTER_IP = 0x0004;
@@ -141,6 +148,9 @@ type SpellTargetRuntime = { type: number; str: number; dex: number; int: number 
  * after. One that ails gives the ailment it lays on, or null.
  */
 type CreatureSpellRuntime = { tile: number } & ({
+  /** __TryHit's own SPELL_81 for a wisp: it teleports about the centre of the screen (COMBAT_TryTeleport). */
+  kind: "teleport";
+} | {
   /** A field laid where the missile comes down (C_1944_27AF): the field's type. */
   kind: "field";
   field: number;
@@ -181,6 +191,7 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   }],
   // C_1944_1232: 1 to 20, twice that to a class fire burns double, nothing to one it does not harm.
   [SPELL_FIREBALL, { kind: "harm", tile: 0x17e, damage: fireDamage, told: () => 1, weighFirst: false }],
+  [SPELL_TELEPORT, { kind: "teleport", tile: 0 }],
   // C_1944_27AF: a fire field (OBJ_13D).
   [SPELL_FIRE_FIELD, { kind: "field", tile: 0x17e, field: 0x13d }],
   // C_1944_3DB8: C_1944_1232 on each actor the wind sweeps over.
@@ -325,6 +336,8 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   const { attacker, rand } = blow;
   const spell = CREATURE_SPELLS.get(spellNum) as CreatureSpellRuntime;
   if (spell.kind === "wind") return castWind(store, blow, spell, out);
+  // Not a wisp, SPELL_81 goes to C_1944_43D5, which this port does not cast.
+  if (spell.kind === "teleport") return attacker.type === OBJ_WISP ? teleport(blow, out) : null;
   const at = foeAt(blow.target);
   const from = { x: attacker.x, y: attacker.y };
   const flight = u6MissileFlightRuntime({
@@ -345,6 +358,32 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
     return out;
   }
   harm(store, blow, spell, target, out);
+  return out;
+}
+
+/**
+ * __TryHit's SPELL_81: the wisp is moved to the centre of the screen and
+ * COMBAT_TryTeleport tries eight cells up to three away from there
+ * (OSI_rand(1, 4) + OSI_rand(1, 4) - 5 each way); it goes to the first it
+ * may stand on, or back where it was.
+ */
+function teleport(blow: CreatureBlowRuntime, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime {
+  const { attacker, rand } = blow;
+  const back = { x: attacker.x, y: attacker.y };
+  attacker.x = blow.centre.x;
+  attacker.y = blow.centre.y;
+  for (let i = 0; i < 8; i++) {
+    const x = rand(1, 4) + rand(1, 4) + attacker.x - 5;
+    const y = rand(1, 4) + rand(1, 4) + attacker.y - 5;
+    if (blow.canStand(attacker, x, y)) {
+      attacker.x = x;
+      attacker.y = y;
+      out.text += TELEPORT_TEXT;
+      return out;
+    }
+  }
+  attacker.x = back.x;
+  attacker.y = back.y;
   return out;
 }
 
