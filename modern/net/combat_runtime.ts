@@ -250,13 +250,13 @@ export function u6DoHitCreatureRuntime(store: CreatureStoreRuntime, hit: Creatur
   else {
     if (creature.mode > U6_AI.FOLLOW && creature.mode < U6_AI.AI_10
       && Math.abs(creature.x - attacker.x) < 2 && Math.abs(creature.y - attacker.y) < 2) creature.leader = attacker.key;
-    const loss = looseHp(store, hit, hitPts);
+    const loss = u6LooseHpCreatureRuntime(store, creature, hitPts, hit.rand, hit.canStand);
     out.text += loss.text;
     out.exp += loss.exp;
     out.karmaLoss += loss.karmaLoss;
   }
   // C_2337_1C1E, only on the one selected: a missile gone astray angers no one it strikes.
-  if (hit.selected) out.text += alignmentReaction(attacker, creature, name, hitPts, out);
+  if (hit.selected) out.text += u6StruckReactionRuntime(attacker, creature, name, hitPts, out);
   if (creature.hp === 0) {
     out.text += `\`${name} killed!\n`;
     return out;
@@ -270,9 +270,14 @@ export function u6DoHitCreatureRuntime(store: CreatureStoreRuntime, hit: Creatur
   return out;
 }
 
-/** LooseHP (C_2337_12F5) for a creature: its text (a slime dividing), the experience it gives, and SubKarma for a NEUTRAL one killed. */
-function looseHp(store: CreatureStoreRuntime, hit: CreatureHitRuntime, hitPts: number): { text: string; exp: number; karmaLoss: number } {
-  const { creature, rand } = hit;
+/**
+ * LooseHP (C_2337_12F5) for a creature: its text (a slime dividing), the
+ * experience it gives, and SubKarma for a NEUTRAL one killed.
+ */
+export function u6LooseHpCreatureRuntime(
+  store: CreatureStoreRuntime, creature: ServerCreatureRuntime, hitPts: number, rand: U6CombatRandRuntime,
+  canStand: (creature: ServerCreatureRuntime, x: number, y: number) => boolean
+): { text: string; exp: number; karmaLoss: number } {
   if (u6IsImmortalRuntime(creature.type)) {
     creature.hp = 255;
     return { text: "", exp: 0, karmaLoss: 0 };
@@ -292,7 +297,7 @@ function looseHp(store: CreatureStoreRuntime, hit: CreatureHitRuntime, hitPts: n
   for (let i = 0; i < 8; i += 1) {
     const x = creature.x + rand(0, 2) - 1;
     const y = creature.y + rand(0, 2) - 1;
-    if (!hit.canStand(creature, x, y)) continue;
+    if (!canStand(creature, x, y)) continue;
     // CloneObject; AddMonster leaves the slot's old level, the parent's here.
     // CloneObject copies the actor, not what it carries.
     store.creatures.push({ ...creature, id: store.nextId++, x, y, points: 0, arrest_of: null, possessions: [] });
@@ -321,7 +326,10 @@ function die(store: CreatureStoreRuntime, creature: ServerCreatureRuntime, rand:
  * Multiplayer: one turned on a player holds the grudge against that player
  * alone (`foe_of`); among the players, it fights only them.
  */
-function alignmentReaction(attacker: CreatureHitAttackerRuntime, creature: ServerCreatureRuntime, name: string, hitPts: number, out: CreatureHitResultRuntime): string {
+export function u6StruckReactionRuntime(
+  attacker: CreatureHitAttackerRuntime, creature: ServerCreatureRuntime, name: string, hitPts: number,
+  out: { karmaLoss: number; hueAndCry: boolean }
+): string {
   if (creature.alignment !== U6_ALIGNMENT.NEUTRAL) return "";
   let text = "";
   if (attacker.player && (u6MonsterFlagsRuntime(creature.type) & U6_MONSTER_FLAG.HUMAN) && hitPts > 0) {

@@ -146,9 +146,44 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.deepEqual(out.struckPlayers, []);
 }
 
-// Not ported: a spell, and a thrown spear at a distance; nothing is rolled.
+// A drake's spells (C_1944_12FC): the missile flies up to eight cells and strikes the opponent; the console stays quiet.
 {
-  const caster = setup(creature(U6_OBJ_GUARD), avatar(12, 10), [], { weapon: { index: 0, type: 0x150, range: 7, loaded: true } });
+  const DRAKE = 0x171;
+  const SLUG = 0x16c;
+  const DRAGON = 0x19b;
+  const spell = (qual: number) => ({ possessions: [{ type: 0x150, frame: 0, qual, quan: 1, equipped: true, invisible: true as const }] });
+  const SPELL: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  const foe = avatar(14, 10);
+  const lightning = setup(creature(DRAKE, spell(0x44)), foe, [17], { weapon: SPELL });
+  const out = u6CreatureBlowRuntime(lightning.store, lightning.blow);
+  assert.deepEqual(lightning.r.asked, [[1, 30]]);
+  assert.deepEqual(out, { text: "", missile: { from: { x: 11, y: 10 }, to: { x: 14, y: 10 }, tile: 0x188, range: 8 }, struckPlayers: ["p1"] });
+  assert.equal(foe.stats.hp, 13);
+
+  // A fireball does a slug double; the NEUTRAL horse it angers turns on the caster's side and is weighed after.
+  const slug = creature(SLUG, { id: 0x1001, x: 13, hp: 30, level: 1, alignment: U6_ALIGNMENT.NEUTRAL, mode: U6_AI.GRAZE });
+  const fire = setup(creature(DRAKE, spell(0x22)), { kind: "creature", creature: slug }, [6], { weapon: SPELL });
+  assert.equal(u6CreatureBlowRuntime(fire.store, fire.blow)?.text, "");
+  assert.deepEqual([slug.hp, slug.alignment, slug.mode], [18, U6_ALIGNMENT.GOOD, U6_AI.ASSAULT]);
+
+  // Fire does a dragon no harm: nothing is rolled.
+  const dragon = creature(DRAGON, { id: 0x1002, x: 13 });
+  const proof = setup(creature(DRAKE, spell(0x22)), { kind: "creature", creature: dragon }, [], { weapon: SPELL });
+  assert.equal(u6CreatureBlowRuntime(proof.store, proof.blow)?.missile?.tile, 0x17e);
+  assert.equal(dragon.hp, 100);
+
+  // A wall stops it short, and one standing next to the caster keeps it from casting at a distance.
+  const walled = setup(creature(DRAKE, spell(0x44)), avatar(14, 10), [], { weapon: SPELL });
+  walled.blow.missile.enters = (x) => x < 13;
+  assert.deepEqual(u6CreatureBlowRuntime(walled.store, walled.blow)?.missile?.to, { x: 13, y: 10 }, "where it was refused");
+  const crowded = setup(creature(DRAKE, spell(0x44)), avatar(14, 10), [], { weapon: SPELL, interfered: true });
+  assert.deepEqual(u6CreatureBlowRuntime(crowded.store, crowded.blow), { text: "", missile: null, struckPlayers: [] });
+}
+
+// Not ported: another spell, and a thrown spear at a distance; nothing is rolled.
+{
+  const sleeper = creature(U6_OBJ_GUARD, { possessions: [{ type: 0x150, frame: 0, qual: 0x14, quan: 1, equipped: true }] });
+  const caster = setup(sleeper, avatar(12, 10), [], { weapon: { index: 0, type: 0x150, range: 7, loaded: true } });
   assert.equal(u6CreatureBlowRuntime(caster.store, caster.blow), null);
   const thrower = setup(creature(U6_OBJ_GUARD, { x: 10 }), avatar(13, 10), [], { weapon: { index: 0, type: 0x026, range: 4, loaded: true } });
   assert.equal(u6CreatureBlowRuntime(thrower.store, thrower.blow), null);
