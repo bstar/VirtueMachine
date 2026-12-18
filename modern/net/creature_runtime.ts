@@ -33,6 +33,7 @@ import {
   type U6EmbryoRuntime,
   type U6RandRuntime
 } from "../common/u6_creature.ts";
+import { u6FormationRuntime, type U6FormationRuntime } from "../common/u6_creature_formation.ts";
 import { u6CreaturePossessionsRuntime, type U6PossessionRuntime } from "../common/u6_creature_possessions.ts";
 
 /** Creature ids start past the objlist's 256 actors, and never repeat while the server runs. */
@@ -261,6 +262,22 @@ export function nearestPlayerRuntime(players: readonly CreaturePlayerRuntime[], 
   return best;
 }
 
+/**
+ * C_1E0F_4746's battle lines about `player`, facing (`facingDx`, `facingDy`):
+ * the party is the players in their area, they first; the actors are the
+ * creatures there, in the store's order.
+ */
+export function creatureFormationRuntime(
+  store: CreatureStoreRuntime, players: readonly CreaturePlayerRuntime[], player: CreaturePlayerRuntime, facing: { dx: number; dy: number }
+): U6FormationRuntime<ServerCreatureRuntime> {
+  return u6FormationRuntime({
+    player: { x: player.x, y: player.y, facingDx: facing.dx, facingDy: facing.dy },
+    area: u6AreaOriginRuntime(player.x, player.y, player.z),
+    party: [player, ...players.filter((p) => p !== player && u6InPlayerAreaRuntime(player, p.x, p.y, p.z))],
+    actors: store.creatures.filter((c) => c.hp > 0 && u6InPlayerAreaRuntime(player, c.x, c.y, c.z))
+  });
+}
+
 export type CreatureViewRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; alignment: number; dead?: true };
 
 /** What a client is sent of a creature. */
@@ -273,8 +290,8 @@ export function remainsViewRuntime(r: CreatureRemainsRuntime): CreatureViewRunti
   return { id: r.id, type: r.type, frame: r.frame, x: r.x, y: r.y, z: r.z, mode: U6_AI.MOTIONLESS, alignment: U6_ALIGNMENT.NEUTRAL, dead: true };
 }
 
-/** The modes a hatched guard may have that this port has turns for: grazing, pacing on watch, and assault. */
-const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0F, U6_AI.AI_10, U6_AI.ASSAULT]);
+/** The modes a hatched guard may have that this port has turns for: grazing, pacing on watch, assault and the battle lines. */
+const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0F, U6_AI.AI_10, U6_AI.ASSAULT, U6_AI.FRONT, U6_AI.REAR, U6_AI.FLANK]);
 
 /**
  * The beasts that are only their class, mode and blows: no spells, no blow

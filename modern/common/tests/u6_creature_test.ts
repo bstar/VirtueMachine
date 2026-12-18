@@ -24,12 +24,16 @@ import {
   u6CreatureTurnFrameRuntime,
   u6BersekRuntime,
   u6ImmobileRuntime,
+  u6FrontRuntime,
+  u6RearRuntime,
+  u6FlankRuntime,
   type U6CreatureActorRuntime,
   u6CreatureTalkRefusalRuntime,
   type U6CreatureWeaponRuntime,
   type U6CreatureWorldRuntime,
   type U6SeenActorRuntime
 } from "../u6_creature.ts";
+import { u6FormationRuntime, type U6FormationRuntime } from "../u6_creature_formation.ts";
 
 /** A roll source that replays `values` and records each (lo, hi) asked. */
 function scripted(values: number[]) {
@@ -145,6 +149,8 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
     doorway: () => undefined,
     arrestee: () => null,
     caught: () => undefined,
+    formation: () => ({ area: { x: 0, y: 0 }, party: { x: 12, y: 10 }, enemies: { x: 10, y: 10 }, enemyCount: 0, leader: null, left: null, right: null, actors: [] }),
+    actorAt: () => false,
     ...over
   };
 }
@@ -459,6 +465,89 @@ assert.equal(u6BornDirectionRuntime(U6_AI.GRAZE, 6), 6);
   const neutral = horse({ type: 0x15b, mode: U6_AI.IMMOBILE, alignment: U6_ALIGNMENT.NEUTRAL });
   u6ImmobileRuntime(neutral, world(scripted([]).rand, { seen: () => [playerAt(11, 10)] }));
   assert.equal(neutral.points, 22);
+}
+
+// C_1E0F_4746: the centres, the enemies within 24 (one in retreat only within 5), the front line's leader and ends.
+{
+  const foe = (x: number, y: number, mode: number, alignment: number = U6_ALIGNMENT.EVIL) => ({ x, y, mode, alignment });
+  const leader = foe(16, 12, U6_AI.FRONT);
+  const leftEnd = foe(16, 8, U6_AI.FRONT);
+  const f = u6FormationRuntime({
+    player: { x: 10, y: 10, facingDx: 1, facingDy: 0 }, area: { x: 0, y: 0 }, party: [{ x: 10, y: 10 }],
+    actors: [foe(16, 10, U6_AI.ASSAULT), leader, leftEnd, foe(12, 12, U6_AI.FRONT, U6_ALIGNMENT.NEUTRAL), foe(20, 10, U6_AI.RETREAT), foe(34, 10, U6_AI.ASSAULT)]
+  });
+  assert.deepEqual([f.party, f.enemies, f.enemyCount], [{ x: 10, y: 10 }, { x: 16, y: 10 }, 3]);
+  assert.equal(f.leader, leader, "the first in the front line leads");
+  assert.equal(f.right, leader, "the end farthest right of the axis");
+  assert.equal(f.left, leftEnd, "the end farthest left of the axis");
+  const none = u6FormationRuntime({ player: { x: 10, y: 10, facingDx: 0, facingDy: -3 }, area: { x: 0, y: 0 }, party: [{ x: 10, y: 10 }], actors: [] });
+  assert.deepEqual([none.enemies, none.enemyCount, none.leader], [{ x: 10, y: 9 }, 0, null], "with no enemies, the cell the player faces");
+  const onTop = u6FormationRuntime({
+    player: { x: 10, y: 10, facingDx: 1, facingDy: 0 }, area: { x: 0, y: 0 }, party: [{ x: 10, y: 10 }],
+    actors: [foe(9, 10, U6_AI.ASSAULT), foe(11, 10, U6_AI.ASSAULT)]
+  });
+  assert.deepEqual(onTop.enemies, { x: 11, y: 10 }, "centres that meet are drawn apart the way the player faces");
+}
+
+function lines(over: Partial<U6FormationRuntime<U6CreatureActorRuntime>> = {}): U6FormationRuntime<U6CreatureActorRuntime> {
+  return { area: { x: 0, y: 0 }, party: { x: 10, y: 10 }, enemies: { x: 16, y: 10 }, enemyCount: 1, leader: null, left: null, right: null, actors: [], ...over };
+}
+
+// COMBAT_AI_Front: to its place beside the leader, past whoever stands there; in place, the leader sometimes makes for the centre.
+{
+  const leader = horse({ x: 14, y: 10, mode: U6_AI.FRONT });
+  const f = horse({ x: 12, y: 13, mode: U6_AI.FRONT });
+  // The leader's cell is taken, so (14, 11), the side of the axis it stands on; the diagonal tie goes across first.
+  u6FrontRuntime(f, world(scripted([0]).rand, { formation: () => lines({ leader }), actorAt: (x, y) => x === 14 && y === 10 }));
+  assert.deepEqual([f.x, f.y, f.points], [13, 13, 22]);
+  const lead = horse({ x: 12, y: 10, mode: U6_AI.FRONT });
+  u6FrontRuntime(lead, world(scripted([0, 0, 0]).rand, { formation: () => lines({ leader: lead }) }));
+  assert.deepEqual([lead.x, lead.points], [11, 22], "on the axis, one in eight, the leader goes to the centre");
+  const far = horse({ x: 30, y: 10, mode: U6_AI.FRONT });
+  u6FrontRuntime(far, world(scripted([0]).rand, { formation: () => lines({ leader: far }) }));
+  assert.deepEqual([far.x, far.points], [30, 22], "eight or more from the centre it stands");
+  const calm = horse({ mode: U6_AI.FRONT });
+  u6FrontRuntime(calm, world(scripted([]).rand, { formation: () => lines({ enemyCount: 0 }) }));
+  assert.deepEqual([calm.x, calm.points], [10, 17], "with no enemies it spends five, then, near the centre, assaults");
+}
+
+// COMBAT_AI_Rear: back along the axis while level with the front line; behind it, in past its ends.
+{
+  const front = horse({ x: 14, y: 10, mode: U6_AI.FRONT });
+  const ahead = horse({ x: 12, y: 10, mode: U6_AI.REAR });
+  u6RearRuntime(ahead, world(scripted([0, 1]).rand, { formation: () => lines({ actors: [front, ahead] }) }));
+  assert.deepEqual([ahead.x, ahead.points], [13, 22], "nearer the party than the line, it falls back");
+  const behind = horse({ x: 17, y: 12, mode: U6_AI.REAR });
+  u6RearRuntime(behind, world(scripted([0, 1]).rand, { formation: () => lines({ actors: [front, behind], right: front }) }));
+  assert.deepEqual([behind.x, behind.y, behind.points], [17, 11, 22], "outside the line's end, it steps in");
+  const calm = horse({ mode: U6_AI.REAR });
+  u6RearRuntime(calm, world(scripted([]).rand, { formation: () => lines({ enemyCount: 0 }) }));
+  assert.equal(calm.points, 22);
+}
+
+// COMBAT_AI_Flank: for the foe farthest out on its side, round to that foe's outer side; in reach it strikes.
+{
+  const flankWorld = (rand: number[], seen: U6SeenActorRuntime[], over: Partial<U6CreatureWorldRuntime> = {}) =>
+    world(scripted(rand).rand, { formation: () => lines(), player: () => ({ x: 10, y: 10 }), seen: () => seen, ...over });
+  const inner = playerAt(15, 12, { key: "inner", alignment: U6_ALIGNMENT.EVIL });
+  const outer = playerAt(15, 14, { key: "outer", alignment: U6_ALIGNMENT.EVIL });
+  const friend = playerAt(15, 16, { key: "friend", alignment: U6_ALIGNMENT.GOOD });
+  const fleeing = playerAt(16, 16, { key: "fleeing", alignment: U6_ALIGNMENT.EVIL, mode: U6_AI.RETREAT });
+  const neutral = playerAt(14, 17, { key: "neutral", alignment: U6_ALIGNMENT.NEUTRAL });
+  const f = horse({ x: 13, y: 13, mode: U6_AI.FLANK, alignment: U6_ALIGNMENT.GOOD });
+  // Below the axis, so it goes for (15, 14) and makes for (15, 15).
+  u6FlankRuntime(f, flankWorld([0], [inner, friend, fleeing, neutral, outer]));
+  assert.deepEqual([f.x, f.y, f.points], [14, 13, 22]);
+  const struck: string[] = [];
+  const s = horse({ x: 13, y: 13, mode: U6_AI.FLANK, alignment: U6_ALIGNMENT.GOOD });
+  u6FlankRuntime(s, flankWorld([], [playerAt(14, 14, { key: "near", alignment: U6_ALIGNMENT.EVIL })], { strike: (_a, o) => { struck.push(o.key); } }));
+  assert.deepEqual([struck, s.points], [["near"], 17]);
+  const idle = horse({ x: 13, y: 13, mode: U6_AI.FLANK, alignment: U6_ALIGNMENT.GOOD });
+  u6FlankRuntime(idle, flankWorld([1], [friend]));
+  assert.deepEqual([idle.x, idle.points], [13, 22], "with no foe it wanders");
+  const away = horse({ x: 20, y: 13, mode: U6_AI.FLANK, alignment: U6_ALIGNMENT.GOOD });
+  u6FlankRuntime(away, flankWorld([], [outer]));
+  assert.deepEqual([away.x, away.points], [20, 22], "more than seven from the player it stands");
 }
 
 console.log("u6_creature_test: ok");

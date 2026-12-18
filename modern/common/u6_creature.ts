@@ -10,6 +10,7 @@
 import { u6MissileRangeRuntime } from "./u6_missiles.ts";
 import { u6MaxHpRuntime } from "./u6_actor_stats.ts";
 import { U6_DIR_INCR_X, U6_DIR_INCR_Y, u6TurnFacingRuntime } from "./u6_vehicle.ts";
+import { u6Int16Runtime as i16, type U6FormationRuntime } from "./u6_creature_formation.ts";
 
 export type U6RandRuntime = (lo: number, hi: number) => number;
 
@@ -35,6 +36,8 @@ export const U6_AI = Object.freeze({
   /** The party member the player controls. */
   COMMAND: 0x02,
   FRONT: 0x03,
+  REAR: 0x04,
+  FLANK: 0x05,
   BERSEK: 0x06,
   RETREAT: 0x07,
   ASSAULT: 0x08,
@@ -356,6 +359,10 @@ export type U6CreatureWorldRuntime = {
   arrestee: (actor: U6CreatureActorRuntime) => { x: number; y: number; seen: boolean } | null;
   /** C_1E0F_3B60: the guard has caught the one it is after, and stands beside them. */
   caught: (actor: U6CreatureActorRuntime) => void;
+  /** C_1E0F_4746's battle lines about the player the creature acts towards (`u6_creature_formation.ts`). */
+  formation: (actor: U6CreatureActorRuntime) => U6FormationRuntime<U6CreatureActorRuntime>;
+  /** C_1184_0B3D: whether a living actor stands on the cell. */
+  actorAt: (x: number, y: number, z: number) => boolean;
 };
 
 /** COMBAT_getCathesus: the larger of the distances across and down. */
@@ -782,6 +789,188 @@ export function u6ArrestStepRuntime(actor: U6CreatureActorRuntime, world: U6Crea
   return chosen && Math.abs(target.x - actor.x) <= 1 && Math.abs(target.y - actor.y) <= 1;
 }
 
+/**
+ * C_2337_310E for a creature in the front line: it takes its place in the
+ * line beside the leader (D_EBF7), across the axis from the party to the
+ * enemies: the leader's own cell, then, while an actor stands there, the
+ * next cell along whichever of its two sideways steps (the side of the axis
+ * it stands on) keeps nearer the leader's depth. When it has a place to go
+ * to it goes, or, blocked, assaults (COMBAT_AI_Assault), and is done (false).
+ * With no enemies, no leader, its place outside the area or its place
+ * already reached, it is not done (true): with no enemies it has spent five.
+ */
+function takePlaceInLine(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): boolean {
+  const f = world.formation(actor);
+  const leader = f.leader;
+  if (f.enemyCount === 0 || !leader) {
+    subMov(actor, 5);
+    return true;
+  }
+  const { x, y } = actor;
+  const px = f.party.x;
+  const py = f.party.y;
+  const ax = i16(leader.x - px);
+  const ay = i16(leader.y - py);
+  const across = i16(i16((x - px) * ay) - i16((y - py) * ax));
+  const side = across === 0 ? world.rand(0, 1) !== 0 : across > 0;
+  let stepX = ay > 0 ? 1 : -1;
+  let stepY = ax > 0 ? -1 : 1;
+  if (!side) {
+    stepX = -stepX;
+    stepY = -stepY;
+  }
+  const depth = i16(i16((leader.x - px) * ax) + i16((leader.y - py) * ay));
+  const length = i16(ax * ax + ay * ay) || 1;
+  let tx = i16(Math.trunc(i16(depth * ax) / length) + px);
+  let ty = i16(Math.trunc(i16(depth * ay) / length) + py);
+  for (;;) {
+    if (tx < f.area.x || f.area.x + 39 < tx || ty < f.area.y || f.area.y + 39 < ty || (x === tx && y === ty)) return true;
+    if (!world.actorAt(tx, ty, actor.z)) break;
+    const alongX = i16(i16((tx + stepX - px) * ax) + i16((ty - py) * ay));
+    const alongY = i16(i16((tx - px) * ax) + i16((ty + stepY - py) * ay));
+    if (Math.abs(alongX - depth) < Math.abs(alongY - depth)) tx += stepX;
+    else ty += stepY;
+  }
+  const points = actor.points;
+  if (!u6TryMoveToRuntime(actor, tx, ty, world)) {
+    actor.points = points;
+    u6AssaultRuntime(actor, world);
+  }
+  return false;
+}
+
+/**
+ * COMBAT_AI_Front (C_2337_3464): a creature in the front line takes its
+ * place in it (C_2337_310E). When it has none to go to: within eight of the
+ * party's centre it assaults, the leader one time in eight going to the
+ * centre instead; farther off it stands, for five.
+ */
+export function u6FrontRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  if (!takePlaceInLine(actor, world)) return;
+  const f = world.formation(actor);
+  if (u6CathesusRuntime(actor, f.party.x, f.party.y) < 8) {
+    if (f.leader === actor && world.rand(0, 7) === 0) {
+      u6TryMoveToRuntime(actor, f.party.x, f.party.y, world);
+      return;
+    }
+  } else {
+    subMov(actor, 5);
+    return;
+  }
+  u6AssaultRuntime(actor, world);
+}
+
+/**
+ * COMBAT_AI_Rear (C_2337_34C9): a creature in the rear keeps behind the
+ * front line of its alignment: from the enemies' side, it steps back along
+ * the axis while no nearer the party than the nearest of that line; behind
+ * it, it steps in towards the line's middle past either end (D_EBF9 on the
+ * one side, D_EBF1 on the other). Blocked, or with nowhere to go, it
+ * assaults. With no enemies it stands, for five.
+ */
+export function u6RearRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  const f = world.formation(actor);
+  if (f.enemyCount === 0) {
+    subMov(actor, 5);
+    return;
+  }
+  const one = f.right ?? actor;
+  const other = f.left ?? actor;
+  const bx = f.enemies.x;
+  const by = f.enemies.y;
+  const ax = f.party.x - bx;
+  const ay = f.party.y - by;
+  let nearest = 0x7fff;
+  for (const a of f.actors) {
+    if (a.hp <= 0 || a.mode !== U6_AI.FRONT || a.alignment !== actor.alignment) continue;
+    const depth = i16(i16((a.x - bx) * ax) + i16((a.y - by) * ay));
+    if (depth < nearest) nearest = depth;
+  }
+  const depth = i16(i16((actor.x - bx) * ax) + i16((actor.y - by) * ay));
+  const points = actor.points;
+  let stuck: boolean;
+  if (depth >= nearest) {
+    stuck = !u6TryMoveToRuntime(actor, actor.x - ax, actor.y - ay, world);
+  } else {
+    const across = (a: { x: number; y: number }) => i16(i16((a.x - bx) * ay) - i16((a.y - by) * ax));
+    const own = across(actor);
+    if (across(one) < own) stuck = !u6TryMoveToRuntime(actor, actor.x - ay, actor.y + ax, world);
+    else if (across(other) > own) stuck = !u6TryMoveToRuntime(actor, actor.x + ay, actor.y - ax, world);
+    else stuck = true;
+  }
+  if (stuck) {
+    actor.points = points;
+    u6AssaultRuntime(actor, world);
+  }
+}
+
+/** The modes COMBAT_AI_Flank passes over a foe in, beyond five of the player. */
+const FLEEING_MODES: ReadonlySet<number> = new Set([U6_AI.RETREAT, U6_AI.SHY, U6_AI.AI_9A]);
+
+/**
+ * COMBAT_AI_Flank (C_2337_37F2): a creature on the flank goes round the
+ * side of the axis it stands on, for the foe it sees farthest out on that
+ * side (within seven of the player or five of itself; one fleeing only
+ * within five of the player). In its weapon's reach with a missile's way
+ * clear it strikes, for ten; in reach with no way clear it steps aside; out
+ * of reach it makes for the foe's outer side. Blocked, it assaults. With no
+ * foe it wanders; with no enemies, or more than seven from the player, it
+ * stands, for five.
+ */
+export function u6FlankRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  const f = world.formation(actor);
+  const player = world.player(actor);
+  if (f.enemyCount === 0 || u6CathesusRuntime(actor, player.x, player.y) > 7) {
+    subMov(actor, 5);
+    return;
+  }
+  const own = actor.alignment;
+  const ex = f.enemies.x - f.party.x;
+  const ey = f.enemies.y - f.party.y;
+  const across = (x: number, y: number) => i16(i16((x - f.party.x) * ey) - i16((y - f.party.y) * ex));
+  const mine = across(actor.x, actor.y);
+  const side = mine === 0 ? world.rand(0, 1) !== 0 : mine > 0;
+  const outX = side ? ey : -ey;
+  const outY = side ? -ex : ex;
+  let foe: U6SeenActorRuntime | null = null;
+  let farthest = -0x8000;
+  for (const other of world.seen(actor)) {
+    if (!other.fightable || other.alignment === own) continue;
+    if (own === U6_ALIGNMENT.GOOD && !(other.alignment & 0x20)) continue;
+    if (own === U6_ALIGNMENT.EVIL && !(other.alignment & 0x40)) continue;
+    if (FLEEING_MODES.has(other.mode) && u6CathesusRuntime(player, other.x, other.y) > 5) continue;
+    if (u6CathesusRuntime(player, other.x, other.y) > 7 && u6CathesusRuntime(actor, other.x, other.y) > 5) continue;
+    const out = side ? across(other.x, other.y) : i16(-across(other.x, other.y));
+    if (out > farthest) {
+      farthest = out;
+      foe = other;
+    }
+  }
+  if (!foe) {
+    u6WanderRuntime(actor, world);
+    return;
+  }
+  const weapon = world.pickWeapon(actor, foe);
+  const dx = foe.x - actor.x;
+  const dy = foe.y - actor.y;
+  let to: { x: number; y: number };
+  if (Math.abs(dx) < 8 && Math.abs(dy) < 8 && u6MissileRangeRuntime(dx, dy) <= weapon.range) {
+    if (world.missileReaches(actor, foe.x, foe.y, weapon.range)) {
+      u6CreatureTryHitRuntime(actor, foe, weapon, world);
+      subMov(actor, 10);
+      return;
+    }
+    to = world.rand(0, 1) ? { x: actor.x - dy, y: actor.y + dx } : { x: actor.x + dy, y: actor.y - dx };
+  } else {
+    to = { x: foe.x + Math.sign(outX), y: foe.y + Math.sign(outY) };
+  }
+  const points = actor.points;
+  if (!u6TryMoveToRuntime(actor, to.x, to.y, world)) {
+    actor.points = points;
+    u6AssaultRuntime(actor, world);
+  }
+}
+
 /** COMBAT_AI_Bersek's alignment test: GOOD takes on EVIL, EVIL takes on GOOD, CHAOTIC spares CHAOTIC and NEUTRAL; NEUTRAL anyone. */
 function bersekFoe(own: number, other: number): boolean {
   if (own === U6_ALIGNMENT.GOOD && other !== U6_ALIGNMENT.EVIL) return false;
@@ -863,7 +1052,7 @@ export function u6CreatureModePortedRuntime(mode: number): boolean {
   return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.FEAR || mode === U6_AI.RETREAT || mode === U6_AI.MOTIONLESS
     || mode === U6_AI.AI_0F || mode === U6_AI.AI_10 || mode === U6_AI.ARREST || mode === U6_AI.FINDPATH
     || mode === U6_AI.ASSAULT || mode === U6_AI.VIGILANTE || mode === U6_AI.LIKE || mode === U6_AI.UNFRIENDLY
-    || mode === U6_AI.BERSEK || mode === U6_AI.IMMOBILE;
+    || mode === U6_AI.BERSEK || mode === U6_AI.IMMOBILE || mode === U6_AI.FRONT || mode === U6_AI.REAR || mode === U6_AI.FLANK;
 }
 
 /**
@@ -887,6 +1076,15 @@ export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6Cre
     case U6_AI.ASSAULT:
     case U6_AI.VIGILANTE:
       u6AssaultRuntime(actor, world);
+      break;
+    case U6_AI.FRONT:
+      u6FrontRuntime(actor, world);
+      break;
+    case U6_AI.REAR:
+      u6RearRuntime(actor, world);
+      break;
+    case U6_AI.FLANK:
+      u6FlankRuntime(actor, world);
       break;
     case U6_AI.BERSEK:
       u6BersekRuntime(actor, world);

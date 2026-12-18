@@ -31,6 +31,7 @@ import type {
 import type { U6MapRuntime as U6MapRuntimeType } from "./world_map_runtime.ts";
 import type { WorldObject, WorldObjectState, WorldObjectDeltas } from "./world_object_types.ts";
 import type { ConversationSessionMapRuntime } from "./conversation_runtime_types.ts";
+import type { U6FormationRuntime } from "../common/u6_creature_formation.ts";
 import type { WorldObjectInteractionVerb, WorldRouteInteractionVerb } from "../common/world_interaction_contract.ts";
 
 const { grantNpcItemRuntime }: typeof import("./npc_grant_runtime.ts") = require("./npc_grant_runtime.ts");
@@ -89,7 +90,7 @@ const { u6ActorBlocksStepRuntime, u6CreatureCanStepRuntime }: typeof import("../
 const { u6CreaturePossessionsRuntime, u6PickWeaponRuntime }: typeof import("../common/u6_creature_possessions.ts") = require("../common/u6_creature_possessions.ts");
 const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
-  refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
+  creatureFormationRuntime, refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
 const { u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
 const { u6ConsoleLinesRuntime, u6CreatureBlowRuntime }: typeof import("./creature_combat_runtime.ts") = require("./creature_combat_runtime.ts");
@@ -2443,6 +2444,8 @@ function refreshCreatures(): boolean {
 /** A round of creature turns, as a game minute passes. Its rolls come from the clock's stream. */
 function runCreatureRound(): void {
   const players = creaturePlayers();
+  // C_1E0F_4746 draws the battle lines once, before the turns: here once a round for each player's area.
+  const formations = new Map<string, U6FormationRuntime<ServerCreatureRuntime>>();
   const world: U6CreatureWorldRuntime = {
     rand: clockOsiRand,
     canStep: (actor, x, y) => creatureCanStand(actor, x, y, actor.z, actor as ServerCreatureRuntime, true),
@@ -2485,12 +2488,33 @@ function runCreatureRound(): void {
       const stats = (offender.character.progress as AvatarProgressRuntime).stats;
       return { x: offender.x, y: offender.y, seen: !u6IsDeadRuntime(stats) && !stats.invisible };
     },
-    caught: (actor) => guardCaught(actor as ServerCreatureRuntime)
+    caught: (actor) => guardCaught(actor as ServerCreatureRuntime),
+    formation: (actor) => {
+      const player = nearestPlayerRuntime(players, actor);
+      const key = player ? player.key : "";
+      let lines = formations.get(key);
+      if (!lines) {
+        lines = player
+          ? creatureFormationRuntime(creatures, players, player, playerFacing(player as CreatureRoundPlayer))
+          : creatureFormationRuntime(creatures, [], { key: "", x: actor.x, y: actor.y, z: actor.z }, { dx: 0, dy: 0 });
+        formations.set(key, lines);
+      }
+      return lines;
+    },
+    actorAt: (x, y, z) => players.some((p) => p.z === z && p.x === x && p.y === y && !u6IsDeadRuntime((p.character.progress as AvatarProgressRuntime).stats))
+      || (state.npcStates || []).some((npc) => npc.z === z && npc.x === x && npc.y === y)
+      || creatures.creatures.some((c) => c.z === z && c.x === x && c.y === y)
   };
   runCreatureRoundRuntime(creatures, players, world);
 }
 
 type CreatureRoundPlayer = ReturnType<typeof creaturePlayers>[number];
+
+/** The way a player faces (GetDirection of Party[0]), from their presence. */
+function playerFacing(p: CreatureRoundPlayer): { dx: number; dy: number } {
+  const row = state.presence.find((r) => r.user_id === String(p.character.user_id) && r.character_name === p.character.name);
+  return { dx: Math.sign(Number(row?.facing_dx) || 0), dy: Math.sign(Number(row?.facing_dy) || 0) };
+}
 
 /** Whether a player character is alive and seen (COMBAT_canSee: not invisible). */
 function playerSeen(p: CreatureRoundPlayer): boolean {
