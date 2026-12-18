@@ -396,6 +396,75 @@ export function u6WalkerStepFrameRuntime(args: { frame: number; walking: boolean
   return { frame: pose + (facing << 2), walking };
 }
 
+/** C_1E0F_0664's two-frames-a-facing types below the two-part animals (frame = facing × 2 + pose). */
+export function u6IsTwoFrameFacerRuntime(type: number): boolean {
+  const t = type & 0x3ff;
+  return t === 0x15c || t === 0x15d || t === 0x15e || t === 0x156 || t === 0x166 || t === 0x169 ||
+    t === 0x15f || t === 0x15a || (t >= 0x16f && t <= 0x174) || t === 0x188;
+}
+
+/** The facing-per-frame types whose frame is their facing (OBJ_162, OBJ_167, OBJ_19E, OBJ_184). */
+const FACING_FRAME_TYPES: ReadonlySet<number> = new Set([0x162, 0x167, 0x19e, 0x184]);
+
+/**
+ * C_1E0F_0664 for the creatures that are neither four-frame walkers nor
+ * two-part animals; null for a type it leaves alone. The facing turns by
+ * MACRO_A, then:
+ * - OBJ_16A: twelve frames a facing, its pose going 7, 3 or 11, 7 as IsWalking alternates;
+ * - OBJ_164 (a bird): a random frame, 0 to 2, whichever way it goes;
+ * - OBJ_16B: three frames a facing, its pose going 1, 0 or 2, 1;
+ * - a two-frame facer: a diagonal step past an obstacle at its side
+ *   (C_1E0F_05D8) faces along the way it could go, and the pose flips;
+ * - OBJ_162, OBJ_167, OBJ_19E, OBJ_184: the frame is the facing;
+ * - OBJ_1A8: eight frames a facing, its pose flipping between 3 and 7.
+ */
+export function u6CreatureTurnFrameRuntime(args: {
+  type: number; frame: number; walking: boolean; dir: number; x: number; y: number;
+  rand: U6RandRuntime; sideBlocked: (x: number, y: number) => boolean;
+}): { frame: number; walking: boolean } | null {
+  const t = args.type & 0x3ff;
+  const frame = args.frame;
+  let dir = args.dir & 7;
+  let walking = args.walking;
+  if (t === 0x16a) {
+    const facing = u6TurnFacingRuntime(dir, Math.trunc(frame / 12));
+    let pose: number;
+    switch (frame % 12) {
+      case 3: walking = false; pose = 7; break;
+      case 7: pose = walking ? 3 : 11; break;
+      case 11: walking = true; pose = 7; break;
+      default: pose = 7;
+    }
+    return { frame: pose + facing * 12, walking };
+  }
+  if (t === 0x164) return { frame: args.rand(0, 2), walking };
+  if (t === 0x16b) {
+    const facing = u6TurnFacingRuntime(dir, Math.trunc(frame / 3));
+    let pose: number;
+    switch (frame % 3) {
+      case 0: walking = false; pose = 1; break;
+      case 1: pose = walking ? 0 : 2; break;
+      case 2: walking = true; pose = 1; break;
+      default: pose = 1;
+    }
+    return { frame: pose + facing * 3, walking };
+  }
+  if (u6IsTwoFrameFacerRuntime(t)) {
+    if (dir & 1) {
+      if (args.sideBlocked(args.x, args.y - U6_DIR_INCR_Y[dir])) dir = (dir & 4) + 2;
+      else if (args.sideBlocked(args.x - U6_DIR_INCR_X[dir], args.y)) dir = (dir + 1) & 4;
+    }
+    const facing = u6TurnFacingRuntime(dir, frame >> 1);
+    return { frame: (frame & 1 ? 0 : 1) + (facing << 1), walking };
+  }
+  if (FACING_FRAME_TYPES.has(t)) return { frame: u6TurnFacingRuntime(dir, frame), walking };
+  if (t === 0x1a8) {
+    const facing = u6TurnFacingRuntime(dir, frame >> 3);
+    return { frame: (frame & 4 ? 3 : 7) + (facing << 3), walking };
+  }
+  return null;
+}
+
 /** MoveObj and SetDirection, then C_1E0F_0664: a walker or a two-part animal turns and moves its legs. */
 function moveCreature(actor: U6CreatureActorRuntime, x: number, y: number, dir: number, world: U6CreatureWorldRuntime): void {
   world.doorway(actor, actor.x, actor.y, true);
@@ -415,7 +484,17 @@ function turnCreature(actor: U6CreatureActorRuntime, dir: number, world: U6Creat
     actor.walking = step.walking;
     return;
   }
-  if (!u6IsTwoPartAnimalRuntime(actor.type)) return;
+  if (!u6IsTwoPartAnimalRuntime(actor.type)) {
+    const turned = u6CreatureTurnFrameRuntime({
+      type: actor.type, frame: actor.frame, walking: actor.walking, dir, x, y,
+      rand: world.rand, sideBlocked: (sx, sy) => world.sideBlocked(sx, sy, actor.z)
+    });
+    if (turned) {
+      actor.frame = turned.frame;
+      actor.walking = turned.walking;
+    }
+    return;
+  }
   actor.frame = u6TwoPartStepRuntime({
     frame: actor.frame, rearFrame: U6_TWO_PART_BORN_REAR.frame, x, y, dir,
     sideBlocked: (sx, sy) => world.sideBlocked(sx, sy, actor.z)

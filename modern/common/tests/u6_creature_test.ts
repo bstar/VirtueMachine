@@ -21,6 +21,7 @@ import {
   u6TwoPartRearRuntime,
   u6TwoPartStepRuntime,
   u6WalkerStepFrameRuntime,
+  u6CreatureTurnFrameRuntime,
   type U6CreatureActorRuntime,
   u6CreatureTalkRefusalRuntime,
   type U6CreatureWeaponRuntime,
@@ -205,6 +206,40 @@ assert.equal(u6RefillPointsRuntime(4, 27), 27);
   assert.deepEqual(poses, [5, 6, 5, 4, 5], "facing east (1 × 4): 1, 2, 1, 0, 1");
   assert.deepEqual(u6WalkerStepFrameRuntime({ frame: 5, walking: true, dir: 2, seat: 3 }), { frame: 15, walking: true });
   assert.equal(u6WalkerStepFrameRuntime({ frame: 4, walking: false, dir: 1, seat: null }).frame >> 2, 1, "a diagonal keeps a facing beside it");
+}
+
+// The other creatures' frames as they step (C_1E0F_0664).
+{
+  const open = () => false;
+  const roll = (n: number) => () => n;
+  const turn = (type: number, frame: number, dir: number, walking = false, sideBlocked: (x: number, y: number) => boolean = open) =>
+    u6CreatureTurnFrameRuntime({ type, frame, walking, dir, x: 9, y: 9, rand: roll(2), sideBlocked });
+  // A two-frame facer (a wolf): the pose flips and the facing turns.
+  assert.deepEqual(turn(0x15f, 0, 2), { frame: 3, walking: false });
+  assert.deepEqual(turn(0x15f, 3, 2), { frame: 2, walking: false });
+  assert.equal(turn(0x15f, 2, 7)?.frame, 7, "east to north-west turns west");
+  assert.equal(turn(0x15f, 2, 7, false, (x, y) => x === 10 && y === 9)?.frame, 1, "west blocked: it faces north");
+  // OBJ_16B: three frames a facing.
+  let at = { frame: 3, walking: true };
+  const poses: number[] = [];
+  for (let i = 0; i < 4; i += 1) {
+    at = turn(0x16b, at.frame, 2, at.walking) ?? at;
+    poses.push(at.frame);
+  }
+  assert.deepEqual(poses, [4, 5, 4, 3], "facing east (1 × 3): 1, 2, 1, 0");
+  // OBJ_16A: twelve frames a facing, its poses 7, 11, 7, 3.
+  at = { frame: 12 + 3, walking: true };
+  poses.length = 0;
+  for (let i = 0; i < 4; i += 1) {
+    at = turn(0x16a, at.frame, 2, at.walking) ?? at;
+    poses.push(at.frame);
+  }
+  assert.deepEqual(poses, [19, 23, 19, 15]);
+  assert.deepEqual(turn(0x164, 0, 4), { frame: 2, walking: false }, "a bird takes a random frame");
+  assert.deepEqual(turn(0x162, 0, 6), { frame: 3, walking: false }, "a mouse's frame is its facing");
+  assert.deepEqual(turn(0x1a8, 0, 4), { frame: 7 + 16, walking: false }, "a cyclops' pose flips 7, 3");
+  assert.deepEqual(turn(0x1a8, 23, 4), { frame: 3 + 16, walking: false });
+  assert.equal(turn(0x175, 0, 2), null, "a wisp has one look");
 }
 
 function guard(over: Partial<U6CreatureActorRuntime> = {}): U6CreatureActorRuntime {
