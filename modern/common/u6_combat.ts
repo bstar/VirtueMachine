@@ -7,7 +7,7 @@
  */
 
 import { u6MonsterClassRuntime, u6MonsterClassStatsRuntime, U6_AI } from "./u6_creature.ts";
-import { u6ObjectDamagePointsRuntime } from "./u6_object_stats.ts";
+import { u6ArmorPointsRuntime, u6ObjectDamagePointsRuntime } from "./u6_object_stats.ts";
 import { u6MaxHpRuntime } from "./u6_actor_stats.ts";
 
 export type U6CombatRandRuntime = (lo: number, hi: number) => number;
@@ -200,6 +200,18 @@ export function u6UndeadDamageRuntime(damage: number, defenderType: number, weap
   const t = weaponType === null ? -1 : weaponType & 0x3ff;
   if (t === U6_OBJ_GLASS_SWORD || t === 0x032 || t === 0x036) return damage;
   return (damage + 1) >> 1;
+}
+
+/**
+ * __GetProtection (C_2337_09BF): the armour points (GetArmorPoints) of what
+ * an actor has equipped, 3 less when it is cursed and 3 more when protected.
+ */
+export function u6ProtectionRuntime(equippedTypes: readonly number[], cursed: boolean, isProtected: boolean): number {
+  let points = 0;
+  for (const type of equippedTypes) points += u6ArmorPointsRuntime(type);
+  if (cursed) points -= 3;
+  if (isProtected) points += 3;
+  return points;
 }
 
 /**

@@ -28,6 +28,7 @@ import {
   u6MissilePortedRuntime,
   u6MonsterFlagsRuntime,
   u6OutOfAmmunitionLineRuntime,
+  u6ProtectionRuntime,
   u6UndeadDamageRuntime,
   u6WeaponRangeRuntime,
   U6_CLASS_SLIME,
@@ -201,10 +202,15 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   return out;
 }
 
-/** __DoHit (C_2337_1D20) on a creature, which has no armour. Returns its text. */
+/** __GetProtection for a creature: the armour it was given as it hatched. No spell curses or protects one yet. */
+export function creatureProtectionRuntime(creature: ServerCreatureRuntime): number {
+  return u6ProtectionRuntime(creature.possessions.filter((item) => item.equipped).map((item) => item.type), false, false);
+}
+
+/** __DoHit (C_2337_1D20) on a creature. Returns its text. */
 function doHit(store: CreatureStoreRuntime, blow: PlayerBlowRuntime, creature: ServerCreatureRuntime, name: string, damage: number, selected: boolean, out: PlayerBlowResultRuntime): string {
   let text = "";
-  const hitPts = u6HitPointsRollRuntime(damage, 0, blow.rand);
+  const hitPts = u6HitPointsRollRuntime(damage, creatureProtectionRuntime(creature), blow.rand);
   if (hitPts <= 0) text += `\`${name} grazed.\n`;
   else {
     const loss = looseHp(store, blow, creature, hitPts, out);

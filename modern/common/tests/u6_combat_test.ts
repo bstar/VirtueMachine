@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  u6ProtectionRuntime,
   U6_CLASS_SLIME,
   U6_MONSTER_FLAG,
   U6_OBJ_AVATAR,
@@ -157,5 +158,10 @@ assert.equal(u6AddExperienceRuntime(9990, 46), 9999);
 
 // IsMonster_IM: class 0x1F never loses hit points.
 assert.equal(u6IsImmortalRuntime(U6_OBJ_GUARD), false);
+
+// __GetProtection: armour points of what is equipped, -3 cursed, +3 protected.
+assert.equal(u6ProtectionRuntime([0x016, 0x003, 0x02f], false, false), 10);
+assert.equal(u6ProtectionRuntime([0x001], true, false), -2);
+assert.equal(u6ProtectionRuntime([], false, true), 3);
 
 console.log("u6_combat_test: ok");

@@ -55,6 +55,18 @@ function setup(target: ServerCreatureRuntime, rolls: number[], fields: Partial<P
   assert.deepEqual([out.karmaLoss, out.hueAndCry, out.exp], [5, true, 0]);
 }
 
+// A guard in plate (0x016, 7 points) and a helm (0x003, 3): rand(1, 10) of armour comes off the blow's 4.
+{
+  const armour = [0x016, 0x003].map((type) => ({ type, frame: 0, qual: 0, quan: 1, equipped: true }));
+  const guard = creature(U6_OBJ_GUARD, { possessions: [...armour, { type: 0x058, frame: 0, qual: 0, quan: 30, equipped: false }] });
+  const { store, blow, r } = setup(guard, [17, 4, 5]);
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.ok(out);
+  assert.deepEqual(r.asked, [[1, 30], [1, 4], [1, 10]]);
+  assert.equal(out.text, "Attack with bare hands-guard.\n\n`guard grazed.\n");
+  assert.equal(guard.hp, 100);
+}
+
 // A miss: the text stops after the target; the guard still turns, but none yells, for nothing was hit.
 {
   const guard = creature(U6_OBJ_GUARD);
