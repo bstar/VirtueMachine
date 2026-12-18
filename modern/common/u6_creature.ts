@@ -8,6 +8,7 @@
  */
 
 import { u6MissileRangeRuntime } from "./u6_missiles.ts";
+import { u6MaxHpRuntime } from "./u6_actor_stats.ts";
 import { U6_DIR_INCR_X, U6_DIR_INCR_Y, u6TurnFacingRuntime } from "./u6_vehicle.ts";
 
 export type U6RandRuntime = (lo: number, hi: number) => number;
@@ -267,8 +268,12 @@ export type U6CreatureActorRuntime = {
   y: number;
   z: number;
   mode: number;
+  /** NPCComMode: the mode it was born to (EGG_generate), which a retreat returns to. */
+  comMode: number;
   points: number;
   dex: number;
+  hp: number;
+  level: number;
   alignment: number;
   /** GetDirection (NPCFlag & 7): the way it last stepped. */
   direction: number;
@@ -557,10 +562,13 @@ export function u6AssaultRuntime(actor: U6CreatureActorRuntime, world: U6Creatur
 }
 
 /**
- * COMBAT_AI_Retreat for a shy or frightened creature: it does nothing far
- * from the player; it steps away from anyone within three; a good one that
- * is only frightened goes to the player; otherwise it wanders. A frightened
- * one that cannot get away turns on its foe (COMBAT_AI_Assault).
+ * COMBAT_AI_Retreat for a retreating, shy or frightened creature: it does
+ * nothing far from the player; it steps away from anyone within three
+ * (eight when retreating); a good one that is not shy goes to the player;
+ * otherwise it wanders. A frightened or retreating one that cannot get away
+ * turns on its foe (COMBAT_AI_Assault). One retreating that had someone to
+ * flee then heals a point one turn in four, and goes back to its own mode
+ * (NPCComMode) once it is out of the critical quarter.
  */
 export function u6RetreatRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
   const player = world.player(actor);
@@ -575,19 +583,24 @@ export function u6RetreatRuntime(actor: U6CreatureActorRuntime, world: U6Creatur
   }
   const dx = opponent.x - actor.x;
   const dy = opponent.y - actor.y;
-  if (Math.abs(dx) < 3 && Math.abs(dy) < 3) {
+  const reach = actor.mode === U6_AI.RETREAT ? 8 : 3;
+  const shy = actor.mode === U6_AI.SHY || actor.mode === U6_AI.AI_9A;
+  if (Math.abs(dx) < reach && Math.abs(dy) < reach) {
     const before = actor.points;
     if (!u6TryMoveToRuntime(actor, actor.x - dx, actor.y - dy, world)) {
       actor.points = before;
-      if (actor.mode !== U6_AI.SHY && actor.mode !== U6_AI.AI_9A) u6AssaultRuntime(actor, world);
+      if (!shy) u6AssaultRuntime(actor, world);
     }
-    return;
-  }
-  if (actor.alignment === U6_ALIGNMENT.GOOD && actor.mode !== U6_AI.SHY) {
+  } else if (actor.alignment === U6_ALIGNMENT.GOOD && !shy) {
     u6TryMoveToRuntime(actor, player.x, player.y, world);
-    return;
+  } else {
+    u6WanderRuntime(actor, world);
   }
-  u6WanderRuntime(actor, world);
+  if (actor.mode === U6_AI.RETREAT && world.rand(0, 3) === 0) {
+    const maxHp = u6MaxHpRuntime(actor.level);
+    if (maxHp > actor.hp) actor.hp += 1;
+    if (Math.trunc(actor.hp * 4 / maxHp) > 0) actor.mode = actor.comMode;
+  }
 }
 
 /**
@@ -638,7 +651,7 @@ export function u6ArrestStepRuntime(actor: U6CreatureActorRuntime, world: U6Crea
 
 /** The modes this port has turns for; any other only rests (the dispatch's default). */
 export function u6CreatureModePortedRuntime(mode: number): boolean {
-  return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.FEAR || mode === U6_AI.MOTIONLESS
+  return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.FEAR || mode === U6_AI.RETREAT || mode === U6_AI.MOTIONLESS
     || mode === U6_AI.AI_0F || mode === U6_AI.AI_10 || mode === U6_AI.ARREST || mode === U6_AI.FINDPATH
     || mode === U6_AI.ASSAULT || mode === U6_AI.VIGILANTE;
 }
@@ -656,6 +669,7 @@ export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6Cre
     case U6_AI.WANDER:
       u6WanderRuntime(actor, world);
       break;
+    case U6_AI.RETREAT:
     case U6_AI.SHY:
     case U6_AI.FEAR:
       u6RetreatRuntime(actor, world);

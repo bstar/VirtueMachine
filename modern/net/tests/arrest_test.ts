@@ -45,7 +45,7 @@ assert.equal(u6CreatureEggPortedRuntime({ type: 0x17a, qual: U6_AI.GRAZE, quan: 
 
 function creature(over: Partial<ServerCreatureRuntime>): ServerCreatureRuntime {
   return {
-    id: 0x1000, type: U6_OBJ_GUARD, frame: 0, x: 100, y: 100, z: 0, mode: U6_AI.GRAZE, points: 0, dex: 30,
+    id: 0x1000, type: U6_OBJ_GUARD, frame: 0, x: 100, y: 100, z: 0, mode: U6_AI.GRAZE, comMode: U6_AI.GRAZE, points: 0, dex: 30,
     alignment: U6_ALIGNMENT.NEUTRAL, str: 30, int: 9, hp: 100, level: 4, egg_key: "", direction: 0, walking: false, arrest_of: null, possessions: [],
     ...over
   };

@@ -32,7 +32,7 @@ const BOLTS = 0x038;
 
 function creature(type: number, fields: Partial<ServerCreatureRuntime> = {}): ServerCreatureRuntime {
   return {
-    id: 0x1000, type, frame: 0, x: 11, y: 10, z: 0, mode: U6_AI.ASSAULT, points: 0, dex: 20, alignment: U6_ALIGNMENT.EVIL,
+    id: 0x1000, type, frame: 0, x: 11, y: 10, z: 0, mode: U6_AI.ASSAULT, comMode: U6_AI.ASSAULT, points: 0, dex: 20, alignment: U6_ALIGNMENT.EVIL,
     direction: 0, walking: false, str: 30, int: 9, hp: 100, level: 4, egg_key: "e", arrest_of: null, possessions: [], ...fields
   };
 }

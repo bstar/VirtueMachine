@@ -43,8 +43,6 @@ export type ServerCreatureRuntime = U6CreatureActorRuntime & {
   id: number;
   str: number;
   int: number;
-  hp: number;
-  level: number;
   /** The egg it hatched from. */
   egg_key: string;
   /** For a guard making an arrest (AI_ARREST): the character it is after. */
@@ -209,7 +207,7 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
       const possessions = u6CreaturePossessionsRuntime(type, deps.rand);
       const creature: ServerCreatureRuntime = {
         id: store.nextId++, type, frame: u6IsTwoPartAnimalRuntime(type) ? U6_TWO_PART_BORN_FRAME : 0,
-        x: egg.x, y: egg.y, z: egg.z, mode: 0, points: stats.dex, dex: stats.dex,
+        x: egg.x, y: egg.y, z: egg.z, mode: 0, comMode: 0, points: stats.dex, dex: stats.dex,
         alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: egg.key,
         direction: 0, walking: false, arrest_of: null, possessions
       };
@@ -230,6 +228,7 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
     lost: (creature) => { born.splice(born.indexOf(creature), 1); },
     settle: (creature, mode, alignment) => {
       creature.mode = mode;
+      creature.comMode = mode;
       creature.direction = u6BornDirectionRuntime(mode, creature.direction);
       if (alignment !== null) creature.alignment = alignment;
     }

@@ -2679,7 +2679,7 @@ function dismountHorse(character: ServerCharacterRuntime, at: CellRuntime = (cha
   progress.horse = null;
   const stats = u6CreatureStatsRuntime(U6_OBJ_HORSE, osiRand);
   const horse: ServerCreatureRuntime = {
-    id: creatures.nextId++, type: U6_OBJ_HORSE, frame: 6, x, y, z, mode: 0, points: stats.dex, dex: stats.dex,
+    id: creatures.nextId++, type: U6_OBJ_HORSE, frame: 6, x, y, z, mode: 0, comMode: 0, points: stats.dex, dex: stats.dex,
     alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: "",
     direction: 0, walking: false, arrest_of: null, possessions: u6CreaturePossessionsRuntime(U6_OBJ_HORSE, osiRand)
   };

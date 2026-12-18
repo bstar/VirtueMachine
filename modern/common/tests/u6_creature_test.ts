@@ -121,7 +121,7 @@ assert.equal(u6TwoPartStepRuntime({ frame: 2, rearFrame: 10, x: 9, y: 9, dir: 7,
   "with the cell it left to the east blocked, it faces north");
 
 function horse(over: Partial<U6CreatureActorRuntime> = {}): U6CreatureActorRuntime {
-  return { type: U6_OBJ_HORSE, frame: 6, x: 10, y: 10, z: 0, mode: U6_AI.GRAZE, points: 27, dex: 27, alignment: 0, direction: 0, walking: false, ...over };
+  return { type: U6_OBJ_HORSE, frame: 6, x: 10, y: 10, z: 0, mode: U6_AI.GRAZE, comMode: U6_AI.GRAZE, points: 27, dex: 27, hp: 60, level: 2, alignment: 0, direction: 0, walking: false, ...over };
 }
 function playerAt(x: number, y: number, over: Partial<U6SeenActorRuntime> = {}): U6SeenActorRuntime {
   return { key: "p1", x, y, mode: U6_AI.COMMAND, alignment: U6_ALIGNMENT.GOOD, fightable: true, ...over };
@@ -324,6 +324,27 @@ assert.equal(u6BornDirectionRuntime(U6_AI.GRAZE, 6), 6);
   }));
   assert.deepEqual(struck, ["p1"]);
   assert.equal(h.points, 17, "the failed flight is given back; the blow costs ten");
+}
+
+// Retreat: away from anyone within eight; one turn in four a point back, and its own mode once out of the critical quarter.
+{
+  const seen = { seen: () => [playerAt(15, 10)] };
+  // TryMoveTo (5, 10): v_dir rolled, then the far roll (1 of 5: across first), then the healing roll.
+  const h = horse({ mode: U6_AI.RETREAT, hp: 14 });
+  u6CreatureActRuntime(h, world(scripted([0, 1, 0]).rand, seen));
+  assert.deepEqual([h.x, h.points, h.hp, h.mode], [9, 22, 15, U6_AI.GRAZE], "15 of 60 is out of the critical quarter");
+  const weak = horse({ mode: U6_AI.RETREAT, hp: 13 });
+  u6CreatureActRuntime(weak, world(scripted([0, 1, 0]).rand, seen));
+  assert.deepEqual([weak.hp, weak.mode], [14, U6_AI.RETREAT]);
+  const unlucky = horse({ mode: U6_AI.RETREAT, hp: 14 });
+  u6CreatureActRuntime(unlucky, world(scripted([0, 1, 1]).rand, seen));
+  assert.deepEqual([unlucky.hp, unlucky.mode], [14, U6_AI.RETREAT]);
+  const shy = horse({ mode: U6_AI.SHY, alignment: U6_ALIGNMENT.CHAOTIC });
+  u6CreatureActRuntime(shy, world(scripted([5]).rand, seen));
+  assert.deepEqual([shy.x, shy.points], [10, 22], "a shy one five away only wanders");
+  const alone = horse({ mode: U6_AI.RETREAT, hp: 1 });
+  u6CreatureActRuntime(alone, world(scripted([5]).rand));
+  assert.deepEqual([alone.hp, alone.mode], [1, U6_AI.RETREAT], "with no one to flee it wanders and does not heal");
 }
 
 // Talk (TalkDriver): no response from one arresting or evil; "Funny" from one with no conversation.
