@@ -35,7 +35,8 @@ import {
   type U6RandRuntime
 } from "../common/u6_creature.ts";
 import { u6FormationRuntime, type U6FormationRuntime } from "../common/u6_creature_formation.ts";
-import { u6CreaturePossessionsRuntime, type U6PossessionRuntime } from "../common/u6_creature_possessions.ts";
+import { u6ClassSpellsRuntime, u6CreaturePossessionsRuntime, type U6PossessionRuntime } from "../common/u6_creature_possessions.ts";
+import { u6CreatureSpellPortedRuntime } from "./creature_combat_runtime.ts";
 import { u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
 
 /** Creature ids start past the objlist's 256 actors, and never repeat while the server runs. */
@@ -326,16 +327,24 @@ const PLAIN_BEASTS: ReadonlySet<number> = new Set([
   0x170, 0x172, 0x173, 0x174, 0x1aa, 0x1ab, 0x1ac, 0x1ad
 ]);
 
+/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes. */
+const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171]);
+
+function u6PlainBeastRuntime(type: number): boolean {
+  return PLAIN_BEASTS.has(type) || (CASTING_BEASTS.has(type) && u6ClassSpellsRuntime(type).every(u6CreatureSpellPortedRuntime));
+}
+
 /**
  * Whether the port makes an embryo's creatures yet: the reagents, nuggets
  * and other objects an egg puts on the map; horses; guards in a mode the
- * port has turns for; and the plain beasts in such a mode. A two-headed (mutant) embryo waits for its second head.
+ * port has turns for; and the plain beasts in such a mode. A two-headed
+ * (mutant) embryo waits for its second head.
  */
 export function u6CreatureEggPortedRuntime(embryo: U6EmbryoRuntime): boolean {
   if (u6EmbryoIsObjectRuntime(embryo.type)) return true;
   if (embryo.mutant) return false;
   if (embryo.type === U6_OBJ_HORSE) return true;
-  if (PLAIN_BEASTS.has(embryo.type)) return u6CreatureModePortedRuntime(embryo.qual);
+  if (u6PlainBeastRuntime(embryo.type)) return u6CreatureModePortedRuntime(embryo.qual);
   return embryo.type === U6_OBJ_GUARD && GUARD_PORTED_MODES.has(embryo.qual);
 }
 

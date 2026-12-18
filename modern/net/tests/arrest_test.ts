@@ -44,12 +44,13 @@ assert.equal(u6CreatureEggPortedRuntime({ type: U6_OBJ_GUARD, qual: U6_AI.ASSAUL
 assert.equal(u6CreatureEggPortedRuntime({ type: U6_OBJ_GUARD, qual: U6_AI.FRONT, quan: 1 }), true);
 assert.equal(u6CreatureEggPortedRuntime({ type: U6_OBJ_GUARD, qual: U6_AI.LIKE, quan: 1 }), false);
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x162, qual: U6_AI.SHY, quan: 1 }), true, "a mouse is a plain beast");
+assert.equal(u6CreatureEggPortedRuntime({ type: 0x171, qual: U6_AI.ASSAULT, quan: 1 }), true, "a drake casts only fireball and lightning");
+assert.equal(u6CreatureEggPortedRuntime({ type: 0x19b, qual: U6_AI.ASSAULT, quan: 1 }), false, "a dragon knows more");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x17a, qual: U6_AI.GRAZE, quan: 1 }), false);
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x15f, qual: U6_AI.ASSAULT, quan: 3 }), true, "wolves that assault");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x1ab, qual: U6_AI.UNFRIENDLY, quan: 2 }), true, "ants");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x1ab, qual: U6_AI.UNFRIENDLY, quan: 2, mutant: true }), false, "a two-headed ant waits");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x173, qual: U6_AI.FRONT, quan: 1 }), true, "trolls in the front line");
-assert.equal(u6CreatureEggPortedRuntime({ type: 0x171, qual: U6_AI.ASSAULT, quan: 1 }), false, "a drake breathes fire");
 
 function creature(over: Partial<ServerCreatureRuntime>): ServerCreatureRuntime {
   return {

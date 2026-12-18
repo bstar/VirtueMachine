@@ -98,6 +98,11 @@ const CLASS_POSSESSIONS: ReadonlyMap<number, ClassPossessions> = new Map<number,
   [0x3a, { spells: [0x014], weapons: [], armours: [], treasures: [] }]
 ]);
 
+/** The spells a creature of `type` is given as it hatches (D_3522_0342's first list), as OBJ_150 qualities. */
+export function u6ClassSpellsRuntime(type: number): readonly number[] {
+  return CLASS_POSSESSIONS.get(u6MonsterClassRuntime(type))?.spells ?? [];
+}
+
 const item = (type: number, quan: number, equipped: boolean, frame = 0, qual = 0): U6PossessionRuntime => ({ type, frame, qual, quan, equipped });
 
 /**
