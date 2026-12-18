@@ -2427,17 +2427,53 @@ function cellImpassable(x: number, y: number, z: number): boolean {
     || findLocObjects(x, y, z).some((obj: WorldObject) => (terrainOf(Number(obj.tile_id)) & 2) !== 0);
 }
 
+/** The objects eggs put on the map: temporary (LOCAL), keyed by their egg. */
+const EGG_OBJECT_KEY_PREFIX = "egg:";
+const OBJ_STATUS_OK = 0x01;
+const OBJ_STATUS_LOCAL = 0x20;
+let eggObjectSeq = 0;
+
+function isEggObjectOnMap(obj: WorldObject): boolean {
+  return String(obj.object_key || "").startsWith(EGG_OBJECT_KEY_PREFIX) && (Number(obj.status) & OBJ_STATUS_LOCAL) !== 0
+    && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && (obj.holder_kind || "none") === "none";
+}
+
+/** C_1184_19AA: the temporary objects eggs left on the map are deleted where `keep` is false. */
+function clearEggObjects(keep: (x: number, y: number, z: number) => boolean): void {
+  const gone = state.worldObjects.active.filter((obj: WorldObject) => isEggObjectOnMap(obj) && !keep(Number(obj.x), Number(obj.y), Number(obj.z)));
+  for (const obj of gone) deleteWorldObjectRuntime(state, obj);
+  if (gone.length) refreshWorldObjectIndexes(state);
+}
+
+// A restarted server has every egg unhatched, so what eggs left on the map is gone too.
+let eggObjectsPurged = false;
+
 /** Hatches the eggs coming into the players' areas and clears what is left outside them all. */
 function refreshCreatures(): boolean {
+  if (!eggObjectsPurged && state.worldObjects) {
+    eggObjectsPurged = true;
+    clearEggObjects(() => false);
+  }
   return refreshCreatureAreasRuntime(creatures, {
     players: creaturePlayers(),
     eggsIn: (x, y, z) => creatureEggs().filter((egg) => egg.z === z
       && ((egg.x - x) & (z ? 0xff : 0x3ff)) < U6_AREA_SIZE && ((egg.y - y) & (z ? 0xff : 0x3ff)) < U6_AREA_SIZE),
     hour: state.worldClock.time_h,
     rand: osiRand,
-    // Horses and guards so far: an egg with any other creature in it waits, unhatched.
+    // The creatures ported so far, and objects: an egg with any other creature in it waits, unhatched.
     ported: u6CreatureEggPortedRuntime,
-    canStand: (type, x, y, z) => creatureCanStand({ type, frame: u6IsTwoPartAnimalRuntime(type) ? U6_TWO_PART_BORN_FRAME : 0 }, x, y, z, null)
+    canStand: (type, x, y, z) => creatureCanStand({ type, frame: u6IsTwoPartAnimalRuntime(type) ? U6_TWO_PART_BORN_FRAME : 0 }, x, y, z, null),
+    place: (objects) => {
+      for (const obj of objects) {
+        eggObjectSeq += 1;
+        spawnMapObjectRuntime(state, {
+          type: obj.type, frame: 0, x: obj.x, y: obj.y, z: obj.z, amount: obj.amount, status: OBJ_STATUS_OK | OBJ_STATUS_LOCAL,
+          objectKey: `${EGG_OBJECT_KEY_PREFIX}${obj.egg_key}:${Date.now().toString(36)}:${eggObjectSeq}`, baseTiles: worldBaseTiles()
+        });
+      }
+      refreshWorldObjectIndexes(state);
+    },
+    clearOutside: clearEggObjects
   });
 }
 

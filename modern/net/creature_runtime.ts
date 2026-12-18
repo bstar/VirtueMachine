@@ -24,6 +24,7 @@ import {
   u6CreatureStatsRuntime,
   u6EggHatchRuntime,
   u6EggHatchesAtHourRuntime,
+  u6EmbryoIsObjectRuntime,
   u6IsTwoPartAnimalRuntime,
   u6BornDirectionRuntime,
   u6TryTeleportRuntime,
@@ -35,6 +36,7 @@ import {
 } from "../common/u6_creature.ts";
 import { u6FormationRuntime, type U6FormationRuntime } from "../common/u6_creature_formation.ts";
 import { u6CreaturePossessionsRuntime, type U6PossessionRuntime } from "../common/u6_creature_possessions.ts";
+import { u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
 
 /** Creature ids start past the objlist's 256 actors, and never repeat while the server runs. */
 export const CREATURE_ID_FIRST = 0x1000;
@@ -139,9 +141,16 @@ export type CreatureHatchDepsRuntime = {
   rand: U6RandRuntime;
   /** Whether the port makes creatures of this embryo's type, in the mode it gives them, yet. */
   ported: (embryo: U6EmbryoRuntime) => boolean;
-  /** C_1E0F_000F for a new creature of the type: whether it may stand on the cell. */
+  /** C_1E0F_000F for a new creature (or an object) of the type: whether it may stand on the cell. */
   canStand: (type: number, x: number, y: number, z: number) => boolean;
+  /** AddMapObj(type, OK, amount, ...): an egg's objects, put on the map as temporary (LOCAL) objects. */
+  place: (objects: readonly CreatureEggObjectRuntime[]) => void;
+  /** C_1184_19AA: deletes the temporary objects on the map that `inSomeArea` is false for. */
+  clearOutside: (inSomeArea: (x: number, y: number, z: number) => boolean) => void;
 };
+
+/** An object an egg puts on the map: its amount is 1 for a counted type (QuanType), else 0. */
+export type CreatureEggObjectRuntime = { type: number; amount: number; x: number; y: number; z: number; egg_key: string };
 
 /**
  * Keeps the creatures to the players' areas, as each area moves:
@@ -176,6 +185,7 @@ export function refreshCreatureAreasRuntime(store: CreatureStoreRuntime, deps: C
   store.creatures = store.creatures.filter((c) => inSomeArea(c.x, c.y, c.z));
   store.remains = store.remains.filter((r) => inSomeArea(r.x, r.y, r.z));
   let changed = store.creatures.length + store.remains.length !== before;
+  deps.clearOutside(inSomeArea);
   for (const [key, egg] of [...store.hatched]) {
     if (!inSomeArea(egg.x, egg.y, egg.z)) store.hatched.delete(key);
   }
@@ -199,11 +209,17 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
   store.hatched.set(egg.key, egg);
   const onScreenNotOk = egg.local ? false : !forced;
   const born: ServerCreatureRuntime[] = [];
-  u6EggHatchRuntime<ServerCreatureRuntime>({
+  const placed: CreatureEggObjectRuntime[] = [];
+  u6EggHatchRuntime<ServerCreatureRuntime | CreatureEggObjectRuntime>({
     egg: { qual: egg.qual, quan: egg.quan },
     embryos: egg.embryos,
     rand: deps.rand,
     born: (type) => {
+      if (u6EmbryoIsObjectRuntime(type)) {
+        const object: CreatureEggObjectRuntime = { type, amount: u6QuanTypeRuntime(type) ? 1 : 0, x: egg.x, y: egg.y, z: egg.z, egg_key: egg.key };
+        placed.push(object);
+        return object;
+      }
       const stats = u6CreatureStatsRuntime(type, deps.rand);
       // EGG_generate rolls the stats, then what the creature carries.
       const possessions = u6CreaturePossessionsRuntime(type, deps.rand);
@@ -227,8 +243,12 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
       creature.y = at.y;
       return true;
     },
-    lost: (creature) => { born.splice(born.indexOf(creature), 1); },
-    settle: (creature, mode, alignment) => {
+    lost: (hatchling) => {
+      if ("id" in hatchling) born.splice(born.indexOf(hatchling), 1);
+      else placed.splice(placed.indexOf(hatchling), 1);
+    },
+    settle: (hatchling, mode, alignment) => {
+      const creature = hatchling as ServerCreatureRuntime;
       creature.mode = mode;
       creature.comMode = mode;
       creature.direction = u6BornDirectionRuntime(mode, creature.direction);
@@ -236,7 +256,8 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
     }
   });
   store.creatures.push(...born);
-  return born.length > 0;
+  if (placed.length) deps.place(placed);
+  return born.length + placed.length > 0;
 }
 
 /**
@@ -311,6 +332,7 @@ const PLAIN_BEASTS: ReadonlySet<number> = new Set([
  * turns for. A two-headed (mutant) embryo waits for its second head.
  */
 export function u6CreatureEggPortedRuntime(embryo: U6EmbryoRuntime): boolean {
+  if (u6EmbryoIsObjectRuntime(embryo.type)) return true;
   if (embryo.mutant) return false;
   if (embryo.type === U6_OBJ_HORSE) return true;
   if (PLAIN_BEASTS.has(embryo.type)) return u6CreatureModePortedRuntime(embryo.qual);

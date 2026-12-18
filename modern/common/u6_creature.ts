@@ -192,6 +192,11 @@ export type U6EggRuntime = { qual: number; quan: number };
 /** An embryo: its type, how many (quan), the AI mode they take (qual), and whether it is two-headed (MUTANT). */
 export type U6EmbryoRuntime = { type: number; qual: number; quan: number; mutant?: boolean };
 
+/** EGG_hatches: an embryo below the monsters (OBJ_156), but for OBJ_062, is an object put on the map (AddMapObj), not a creature. */
+export function u6EmbryoIsObjectRuntime(type: number): boolean {
+  return type < 0x156 && type !== 0x062;
+}
+
 /** EGG_hatches' time check: a day egg (qual / 10 = 1) hatches from 6 to 18 o'clock, a night egg (2) from 19 to 5. */
 export function u6EggHatchesAtHourRuntime(qual: number, hour: number): boolean {
   const when = Math.trunc(qual / 10);
@@ -222,7 +227,9 @@ export function u6TryTeleportRuntime(args: {
  * first is born on the egg, the rest are teleported near it or lost. All
  * take the first embryo's quality as their mode, and the egg's alignment
  * when its quality gives one. `born` makes a creature (EGG_generate, which
- * rolls its stats) on the egg; `teleport` moves it, false when it is lost.
+ * rolls its stats) on the egg, or for an object embryo the object
+ * (AddMapObj), which takes no mode and is not settled; `teleport` moves it,
+ * false when it is lost.
  * Returns whether the hatch roll succeeded. The caller marks the egg hatched
  * either way.
  */
@@ -252,6 +259,8 @@ export function u6EggHatchRuntime<C>(args: {
       } else {
         firstBorn = false;
       }
+      // An object is no actor (si >= 0x100).
+      if (u6EmbryoIsObjectRuntime(embryo.type)) continue;
       // The mode is taken from the embryo even when the creature was lost.
       if (mode === U6_AI.MOTIONLESS) mode = embryo.qual;
       if (kept) args.settle(creature, mode, alignment);

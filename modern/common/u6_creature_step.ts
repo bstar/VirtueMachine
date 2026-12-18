@@ -36,11 +36,22 @@ const BIG_TYPES: ReadonlySet<number> = new Set([0x16a, 0x1a8, 0x19b, 0x1a9]);
 /** An object's tile over the cell, top first (FindLoc), and whether the object is anchored there (D_0658 of 0). */
 export type U6StepObjectRuntime = { type: number; frame: number; tile: number; anchored: boolean };
 
+/**
+ * D_3522_0242[GetMonsterClass(type)]. A type of no class (-1), as an object
+ * an egg teleports, reads the word before the table: the last two
+ * alignments of D_3522_0202, NEUTRAL and CHAOTIC, MONSTER_4000 | MONSTER_2000.
+ */
+const NO_CLASS_FLAGS = 0x6000;
+
+function classFlags(type: number): number {
+  return u6MonsterClassRuntime(type) < 0 ? NO_CLASS_FLAGS : u6MonsterFlagsRuntime(type);
+}
+
 /** How a type moves, by its class's flags (D_3522_0242). */
 export type U6CreatureMovesRuntime = { flies: boolean; swims: boolean; ethereal: boolean; walks: boolean };
 
 export function u6CreatureMovesRuntime(type: number): U6CreatureMovesRuntime {
-  const flags = u6MonsterFlagsRuntime(type);
+  const flags = classFlags(type);
   const flies = (flags & U6_MONSTER_FLAG.FLIES) !== 0;
   const swims = (flags & U6_MONSTER_FLAG.SWIMS) !== 0;
   const ethereal = (flags & U6_MONSTER_FLAG.ETHEREAL) !== 0;
@@ -80,7 +91,7 @@ export function u6CreatureCanStepRuntime(args: {
 }): boolean {
   const type = args.type & 0x3ff;
   const moves = u6CreatureMovesRuntime(type);
-  const person = (u6MonsterFlagsRuntime(type) & U6_MONSTER_FLAG.HUMAN) !== 0;
+  const person = (classFlags(type) & U6_MONSTER_FLAG.HUMAN) !== 0;
   let ok = false;
   if (type === OBJ_ROT_WORMS) {
     ok = (args.ground & TERRAIN_FLAG_08) !== 0;

@@ -68,6 +68,10 @@ assert.equal(canStep(GUARD, 1, [obj(0x12a, 7, { frame: 5 })]), true);
 assert.equal(canStep(GUARD, 1, [obj(0x12a, 7, { frame: 9 })]), false, "a locked door stops it");
 assert.equal(canStep(GUARD, 1, [obj(0x116, 7)]), true);
 assert.equal(canStep(HORSE, 1, [obj(0x12a, 7, { frame: 5 })]), false);
+// A type of no class, as an object an egg teleports, reads MONSTER_4000 | MONSTER_2000: a walking person.
+assert.deepEqual(u6CreatureMovesRuntime(0x59), { flies: false, swims: false, ethereal: false, walks: true });
+assert.equal(canStep(0x59, 1, [obj(0x12a, 7, { frame: 5 })]), true);
+assert.equal(canStep(0x59, 3), false);
 
 // A mouse runs under its holes.
 assert.equal(canStep(MOUSE, 2, [obj(0x0d5, 2)]), true);
