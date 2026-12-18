@@ -318,18 +318,18 @@ const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0
  * The beasts that are only their class, mode and blows: no spells, no blow
  * the port does not strike (acid, dragging under, stealing), no swarm at
  * death and no body of many parts. Rats, bats, sheep, dogs, deer, wolves,
- * birds, snakes, rabbits, rot worms, skeletons, headlesses, trolls,
+ * birds, snakes, rabbits, mice, rot worms, skeletons, headlesses, trolls,
  * mongbats, and the two-part scorpions, ants, cows and alligators.
  */
 const PLAIN_BEASTS: ReadonlySet<number> = new Set([
-  0x156, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x164, 0x166, 0x167, 0x168,
+  0x156, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x162, 0x164, 0x166, 0x167, 0x168,
   0x170, 0x172, 0x173, 0x174, 0x1aa, 0x1ab, 0x1ac, 0x1ad
 ]);
 
 /**
- * Whether the port makes an embryo's creatures yet: horses; guards that
- * graze, keep watch or assault; and the plain beasts in a mode it has
- * turns for. A two-headed (mutant) embryo waits for its second head.
+ * Whether the port makes an embryo's creatures yet: the reagents, nuggets
+ * and other objects an egg puts on the map; horses; guards in a mode the
+ * port has turns for; and the plain beasts in such a mode. A two-headed (mutant) embryo waits for its second head.
  */
 export function u6CreatureEggPortedRuntime(embryo: U6EmbryoRuntime): boolean {
   if (u6EmbryoIsObjectRuntime(embryo.type)) return true;
