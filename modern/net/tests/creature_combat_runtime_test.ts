@@ -172,6 +172,16 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.equal(u6CreatureBlowRuntime(proof.store, proof.blow)?.missile?.tile, 0x17e);
   assert.equal(dragon.hp, 100);
 
+  // A squid's magic arrow: shrugged off when (DEX/2 + 30 - the caster's INT)/2 beats 1d30, else 1 to 10 points.
+  const SQUID = 0x159;
+  const dodger = avatar(14, 10, { dex: 20 });
+  const shrugged = setup(creature(SQUID, { ...spell(0x11), int: 9 }), dodger, [14], { weapon: SPELL });
+  assert.equal(u6CreatureBlowRuntime(shrugged.store, shrugged.blow)?.missile?.tile, 0x236);
+  assert.equal(dodger.stats.hp, 30);
+  const arrow = setup(creature(SQUID, { ...spell(0x11), int: 9 }), dodger, [15, 7], { weapon: SPELL });
+  assert.deepEqual(u6CreatureBlowRuntime(arrow.store, arrow.blow)?.struckPlayers, ["p1"]);
+  assert.deepEqual([arrow.r.asked, dodger.stats.hp], [[[1, 30], [1, 10]], 23]);
+
   // A wall stops it short, and one standing next to the caster keeps it from casting at a distance.
   const walled = setup(creature(DRAKE, spell(0x44)), avatar(14, 10), [], { weapon: SPELL });
   walled.blow.missile.enters = (x) => x < 13;

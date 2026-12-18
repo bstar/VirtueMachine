@@ -7,8 +7,8 @@
  *
  * Ported: melee blows and the missiles of bows and crossbows (an arrow or
  * bolt used for each), at player characters and creatures; the graze, the
- * wound, death and poison; and the fireball and lightning a creature casts
- * (OBJ_150). Not ported (the blow is not struck, as the caller is told
+ * wound, death and poison; and the magic arrow, fireball and lightning a
+ * creature casts (OBJ_150). Not ported (the blow is not struck, as the caller is told
  * before anything is rolled): the other spells and OBJ_039, thrown
  * weapons, wands, the glass sword, the triple crossbow, the boomerang's
  * return and the other missiles `u6MissilePortedRuntime` leaves out; the
@@ -95,20 +95,58 @@ export type CreatureBlowResultRuntime = {
 const UNPORTED_CLASSES: ReadonlySet<number> = new Set([0x00, 0x08, 0x17]);
 /** Spells, wands, the glass sword, the triple crossbow, the boomerang, and the weapons C_2337_0B99 takes from the attacker. */
 const UNPORTED_WEAPONS: ReadonlySet<number> = new Set([0x039, 0x150, 0x04f, 0x050, U6_OBJ_GLASS_SWORD, 0x032, 0x031, 0x053, 0x05b]);
-/** SPELL_22 and SPELL_44: the spells cast as C_1944_12FC's missile that this port casts for a creature, by their missile's tile. */
+/** SPELL_11, SPELL_22, SPELL_44. */
+const SPELL_MAGIC_ARROW = 0x11;
 const SPELL_FIREBALL = 0x22;
 const SPELL_LIGHTNING = 0x44;
-const CREATURE_SPELL_TILES: ReadonlyMap<number, number> = new Map([[SPELL_FIREBALL, 0x17e], [SPELL_LIGHTNING, 0x188]]);
+/** MONSTER_IF: fire does it no harm. MONSTER_DF: fire does it double. */
+const MONSTER_IF = 0x0008;
+const MONSTER_DF = 0x0010;
+
+/** The opponent of a spell, as the spell weighs it: its type and GetDex. */
+type SpellTargetRuntime = { type: number; dex: number };
+
+/**
+ * A spell C_1944_12FC casts as a missile, that this port casts for a
+ * creature: its missile's tile; the points it strikes for, or null when it
+ * does nothing (rolled in the original's order); the hit points C_2337_1C1E
+ * is told; and whether COMBAT_displaySeverity weighs the wound before
+ * C_2337_1C1E rather than after.
+ */
+type CreatureSpellRuntime = {
+  tile: number;
+  damage: (caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime) => number | null;
+  told: (damage: number) => number;
+  weighFirst: boolean;
+};
+
+const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<number, CreatureSpellRuntime>([
+  // C_1944_0B85: C_1944_0278 lets the opponent shrug it off, else 1 to 10 points.
+  [SPELL_MAGIC_ARROW, {
+    tile: 0x236,
+    damage: (caster, target, rand) => Math.trunc((Math.trunc(target.dex / 2) + 30 - caster.int) / 2) > rand(1, 30) ? null : rand(1, 10),
+    told: (damage) => damage, weighFirst: false
+  }],
+  // C_1944_1232: 1 to 20, twice that to a class fire burns double, nothing to one it does not harm.
+  [SPELL_FIREBALL, {
+    tile: 0x17e,
+    damage: (_caster, target, rand) => {
+      const flags = u6MonsterFlagsRuntime(target.type);
+      if (flags & MONSTER_IF) return null;
+      return flags & MONSTER_DF ? rand(1, 20) << 1 : rand(1, 20);
+    },
+    told: () => 1, weighFirst: false
+  }],
+  [SPELL_LIGHTNING, { tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }]
+]);
+
 /** Whether this port casts the spell (an OBJ_150's quality) for a creature. */
 export function u6CreatureSpellPortedRuntime(spell: number): boolean {
-  return CREATURE_SPELL_TILES.has(spell);
+  return CREATURE_SPELLS.has(spell);
 }
 
 /** C_1944_12FC's range for these spells. */
 const SPELL_RANGE = 8;
-/** MONSTER_IF: fire does it no harm. MONSTER_DF: fire does it double. */
-const MONSTER_IF = 0x0008;
-const MONSTER_DF = 0x0010;
 /** OBJ_165, which shows it has struck (SetFrame 1). */
 const OBJ_165 = 0x165;
 
@@ -214,34 +252,26 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
  * with the console off (TextOn 0), so only LooseHP's own text is seen.
  * C_1944_12FC flies its missile at the opponent, up to eight cells; on
  * reaching it the spell strikes the opponent itself, whatever stands
- * between. Lightning does 1 to 30 points (LooseHP); a fireball 1 to 20,
- * twice that to a class fire burns double (MONSTER_DF), and nothing to one
- * fire does not harm (MONSTER_IF). Either angers a creature struck
+ * between, for the points `CREATURE_SPELLS` gives (LooseHP). A spell that
+ * does harm angers a creature struck
  * (C_2337_1C1E), and its wound is weighed (COMBAT_displaySeverity, which
  * may send it to retreat), in the spell's own order. The caster's
  * experience (AddXP) is not kept for creatures.
  */
-function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell: number, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime {
+function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spellNum: number, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime {
   const { attacker, rand } = blow;
-  const tile = CREATURE_SPELL_TILES.get(spell) as number;
+  const spell = CREATURE_SPELLS.get(spellNum) as CreatureSpellRuntime;
   const at = foeAt(blow.target);
   const from = { x: attacker.x, y: attacker.y };
   const flight = u6MissileFlightRuntime({
-    from, to: [{ x: at.x, y: at.y }], maxRange: SPELL_RANGE, tile, attr: 0,
+    from, to: [{ x: at.x, y: at.y }], maxRange: SPELL_RANGE, tile: spell.tile, attr: 0,
     enters: (tx, ty, adjacent) => blow.missile.enters(tx, ty, adjacent)
   });
-  out.missile = { from, to: flight.reached ? { x: at.x, y: at.y } : flight.ends[0], tile, range: SPELL_RANGE };
+  out.missile = { from, to: flight.reached ? { x: at.x, y: at.y } : flight.ends[0], tile: spell.tile, range: SPELL_RANGE };
   if (!flight.reached) return out;
   const target = blow.target;
-  const type = target.kind === "player" ? target.combatant.type : target.creature.type;
-  let damage: number;
-  if (spell === SPELL_FIREBALL) {
-    const flags = u6MonsterFlagsRuntime(type);
-    if (flags & MONSTER_IF) return out;
-    damage = flags & MONSTER_DF ? rand(1, 20) << 1 : rand(1, 20);
-  } else {
-    damage = rand(1, 30);
-  }
+  const damage = spell.damage(attacker, combatantOf(target), rand);
+  if (damage === null) return out;
   if (target.kind === "player") {
     // C_2337_1C1E does nothing to one under player control; the severity is not shown.
     u6LooseHpRuntime(target.stats, damage);
@@ -252,9 +282,9 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   const name = blow.nameOf(creature.type, creature.frame);
   out.text += u6LooseHpCreatureRuntime(store, creature, damage, rand, blow.canStand).text;
   const caster = { key: `creature:${attacker.id}`, x: attacker.x, y: attacker.y, alignment: attacker.alignment, player: false };
-  const react = () => { u6StruckReactionRuntime(caster, creature, name, 1, { karmaLoss: 0, hueAndCry: false }); };
+  const react = () => { u6StruckReactionRuntime(caster, creature, name, spell.told(damage), { karmaLoss: 0, hueAndCry: false }); };
   const weigh = () => { if (u6CreatureSeverityRuntime(name, creature).retreat) creature.mode = U6_AI.RETREAT; };
-  if (spell === SPELL_LIGHTNING) {
+  if (spell.weighFirst) {
     weigh();
     react();
   } else {
