@@ -186,8 +186,8 @@ export function u6TwoPartStepRuntime(args: {
 
 /** An egg's quality and quantity (its amount's high and low bytes). */
 export type U6EggRuntime = { qual: number; quan: number };
-/** An embryo: its type, how many (quan) and the AI mode they take (qual). */
-export type U6EmbryoRuntime = { type: number; qual: number; quan: number };
+/** An embryo: its type, how many (quan), the AI mode they take (qual), and whether it is two-headed (MUTANT). */
+export type U6EmbryoRuntime = { type: number; qual: number; quan: number; mutant?: boolean };
 
 /** EGG_hatches' time check: a day egg (qual / 10 = 1) hatches from 6 to 18 o'clock, a night egg (2) from 19 to 5. */
 export function u6EggHatchesAtHourRuntime(qual: number, hour: number): boolean {

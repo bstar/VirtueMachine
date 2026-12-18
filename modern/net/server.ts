@@ -2346,7 +2346,9 @@ function creatureEggs(): CreatureEggRuntime[] {
       embryos: objects.active
         .filter((obj: WorldObject) => String(obj.holder_key || "") === String(egg.object_key))
         .sort((a: WorldObject, b: WorldObject) => (Number(a.legacy_order) | 0) - (Number(b.legacy_order) | 0))
-        .map((obj: WorldObject) => ({ type: Number(obj.type) & 0x3ff, qual: qualityOf(obj), quan: Number(obj.amount) & 0xff }))
+        .map((obj: WorldObject) => ({
+          type: Number(obj.type) & 0x3ff, qual: qualityOf(obj), quan: Number(obj.amount) & 0xff, mutant: (Number(obj.status) & 0x40) !== 0
+        }))
     }));
   creatureEggsByState.set(objects, eggs);
   return eggs;

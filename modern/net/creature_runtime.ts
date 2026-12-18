@@ -19,6 +19,7 @@ import {
   U6_OBJ_GUARD,
   U6_OBJ_HORSE,
   U6_TWO_PART_BORN_FRAME,
+  u6CreatureModePortedRuntime,
   u6CreatureRoundRuntime,
   u6CreatureStatsRuntime,
   u6EggHatchRuntime,
@@ -276,11 +277,26 @@ export function remainsViewRuntime(r: CreatureRemainsRuntime): CreatureViewRunti
 const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0F, U6_AI.AI_10, U6_AI.ASSAULT]);
 
 /**
- * Whether the port makes an embryo's creatures yet: horses, and guards that
- * graze, keep watch or assault. Guards in the other combat modes wait on them.
+ * The beasts that are only their class, mode and blows: no spells, no blow
+ * the port does not strike (acid, dragging under, stealing), no swarm at
+ * death and no body of many parts. Rats, bats, sheep, dogs, deer, wolves,
+ * birds, snakes, rabbits, rot worms, skeletons, headlesses, trolls,
+ * mongbats, and the two-part scorpions, ants, cows and alligators.
+ */
+const PLAIN_BEASTS: ReadonlySet<number> = new Set([
+  0x156, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x164, 0x166, 0x167, 0x168,
+  0x170, 0x172, 0x173, 0x174, 0x1aa, 0x1ab, 0x1ac, 0x1ad
+]);
+
+/**
+ * Whether the port makes an embryo's creatures yet: horses; guards that
+ * graze, keep watch or assault; and the plain beasts in a mode it has
+ * turns for. A two-headed (mutant) embryo waits for its second head.
  */
 export function u6CreatureEggPortedRuntime(embryo: U6EmbryoRuntime): boolean {
+  if (embryo.mutant) return false;
   if (embryo.type === U6_OBJ_HORSE) return true;
+  if (PLAIN_BEASTS.has(embryo.type)) return u6CreatureModePortedRuntime(embryo.qual);
   return embryo.type === U6_OBJ_GUARD && GUARD_PORTED_MODES.has(embryo.qual);
 }
 
