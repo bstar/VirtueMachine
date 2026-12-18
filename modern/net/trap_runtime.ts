@@ -67,11 +67,12 @@ export type TrapHitRuntime = {
 
 /**
  * LooseHP (C_2337_12F5) on a player character: hit points drop, and an actor
- * with no more than the damage left dies. Monsters, boats and the party
+ * with no more than the damage left dies; COMBAT_showHit wakes a sleeper first. Monsters, boats and the party
  * reshuffle on death are not part of a trap on a player character.
  */
 export function u6LooseHpRuntime(stats: U6ActorStatsRuntime, damage: number): { killed: boolean } {
   if (damage < 0) return { killed: false };
+  stats.npc_status &= ~U6_NPC_STATUS.ASLEEP; // COMBAT_showHit wakes a sleeper.
   if (stats.hp <= damage) {
     const killed = stats.hp !== 0;
     stats.hp = 0;

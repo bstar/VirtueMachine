@@ -7,8 +7,8 @@
  *
  * Ported: melee blows and the missiles of bows and crossbows (an arrow or
  * bolt used for each), at player characters and creatures; the graze, the
- * wound, death and poison; and the magic arrow, fireball and lightning a
- * creature casts (OBJ_150). Not ported (the blow is not struck, as the caller is told
+ * wound, death and poison; and the magic arrow, fireball, lightning,
+ * sleep, poison and paralyze a creature casts (OBJ_150). Not ported (the blow is not struck, as the caller is told
  * before anything is rolled): the other spells and OBJ_039, thrown
  * weapons, wands, the glass sword, the triple crossbow, the boomerang's
  * return and the other missiles `u6MissilePortedRuntime` leaves out; the
@@ -32,10 +32,10 @@ import {
   type U6CombatRandRuntime,
   type U6CombatantRuntime
 } from "../common/u6_combat.ts";
-import { U6_NPC_STATUS, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
+import { U6_NPC_STATUS, u6GetIntRuntime, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import { u6MonsterClassRuntime, U6_AI, type U6CreatureWeaponRuntime } from "../common/u6_creature.ts";
 import { u6MissileFlightRuntime } from "../common/u6_missiles.ts";
-import { u6CreatureDexRuntime, u6CreatureIntRuntime, u6CreatureStrRuntime } from "./creature_ailments_runtime.ts";
+import { u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import { u6DoHitCreatureRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime, type BlowMissileRuntime } from "./combat_runtime.ts";
 import { U6_OBJ_CREATURE_SPELL } from "../common/u6_creature_possessions.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
@@ -96,41 +96,53 @@ export type CreatureBlowResultRuntime = {
 const UNPORTED_CLASSES: ReadonlySet<number> = new Set([0x00, 0x08, 0x17]);
 /** Spells, wands, the glass sword, the triple crossbow, the boomerang, and the weapons C_2337_0B99 takes from the attacker. */
 const UNPORTED_WEAPONS: ReadonlySet<number> = new Set([0x039, 0x150, 0x04f, 0x050, U6_OBJ_GLASS_SWORD, 0x032, 0x031, 0x053, 0x05b]);
-/** SPELL_11, SPELL_22, SPELL_44. */
+/** SPELL_11, SPELL_12, SPELL_14, SPELL_22, SPELL_44, SPELL_45. */
 const SPELL_MAGIC_ARROW = 0x11;
+const SPELL_POISON = 0x12;
+const SPELL_SLEEP = 0x14;
 const SPELL_FIREBALL = 0x22;
 const SPELL_LIGHTNING = 0x44;
-/** MONSTER_IF: fire does it no harm. MONSTER_DF: fire does it double. */
+const SPELL_PARALYZE = 0x45;
+/** MONSTER_IS: sleep does not take it. MONSTER_IP: nor poison. MONSTER_IF: fire does it no harm. MONSTER_DF: fire does it double. */
+const MONSTER_IS = 0x0001;
+const MONSTER_IP = 0x0004;
 const MONSTER_IF = 0x0008;
 const MONSTER_DF = 0x0010;
 
-/** The opponent of a spell, as the spell weighs it: its type and GetDex. */
-type SpellTargetRuntime = { type: number; dex: number };
+/** The opponent of a spell, as the spell weighs it: its type, and GetStr, GetDex and GetInt. */
+type SpellTargetRuntime = { type: number; str: number; dex: number; int: number };
 
 /**
  * A spell C_1944_12FC casts as a missile, that this port casts for a
- * creature: its missile's tile; the points it strikes for, or null when it
- * does nothing (rolled in the original's order); the hit points C_2337_1C1E
- * is told; and whether COMBAT_displaySeverity weighs the wound before
- * C_2337_1C1E rather than after.
+ * creature, and its missile's tile. One that does harm gives the points it
+ * strikes for, or null when it does nothing (rolled in the original's
+ * order); the hit points C_2337_1C1E is told; and whether
+ * COMBAT_displaySeverity weighs the wound before C_2337_1C1E rather than
+ * after. One that ails gives the ailment it lays on, or null.
  */
-type CreatureSpellRuntime = {
-  tile: number;
+type CreatureSpellRuntime = { tile: number } & ({
+  kind: "harm";
   damage: (caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime) => number | null;
   told: (damage: number) => number;
   weighFirst: boolean;
-};
+} | {
+  kind: "ail";
+  ailment: (caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime) => SpellAilmentRuntime | null;
+});
+
+/** What an ailing spell lays on: SetAsleep (and SetTypeUnconscious), SetPoisoned, SetParalyzed. */
+type SpellAilmentRuntime = "sleep" | "poison" | "paralyze";
 
 const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<number, CreatureSpellRuntime>([
   // C_1944_0B85: C_1944_0278 lets the opponent shrug it off, else 1 to 10 points.
   [SPELL_MAGIC_ARROW, {
-    tile: 0x236,
+    kind: "harm", tile: 0x236,
     damage: (caster, target, rand) => Math.trunc((Math.trunc(target.dex / 2) + 30 - u6CreatureIntRuntime(caster)) / 2) > rand(1, 30) ? null : rand(1, 10),
     told: (damage) => damage, weighFirst: false
   }],
   // C_1944_1232: 1 to 20, twice that to a class fire burns double, nothing to one it does not harm.
   [SPELL_FIREBALL, {
-    tile: 0x17e,
+    kind: "harm", tile: 0x17e,
     damage: (_caster, target, rand) => {
       const flags = u6MonsterFlagsRuntime(target.type);
       if (flags & MONSTER_IF) return null;
@@ -138,7 +150,21 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
     },
     told: () => 1, weighFirst: false
   }],
-  [SPELL_LIGHTNING, { tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }]
+  [SPELL_LIGHTNING, { kind: "harm", tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }],
+  // C_1944_0AD0: a class sleep takes, unless COMBAT_TestIntel lets it shrug it off.
+  [SPELL_SLEEP, {
+    kind: "ail", tile: 0x17d,
+    ailment: (caster, target, rand) => u6MonsterFlagsRuntime(target.type) & MONSTER_IS
+      || Math.trunc(target.int / 2) + 15 - u6CreatureIntRuntime(caster) > rand(1, 30) ? null : "sleep"
+  }],
+  // C_1944_0B32: a class poison takes, unless C_1944_0232 lets it shrug it off.
+  [SPELL_POISON, {
+    kind: "ail", tile: 0x17c,
+    ailment: (caster, target, rand) => u6MonsterFlagsRuntime(target.type) & MONSTER_IP
+      || Math.trunc((Math.trunc(target.str / 2) + 30 - u6CreatureIntRuntime(caster)) / 2) > rand(1, 30) ? null : "poison"
+  }],
+  // Paralyze always takes.
+  [SPELL_PARALYZE, { kind: "ail", tile: 0x17f, ailment: () => "paralyze" }]
 ]);
 
 /** Whether this port casts the spell (an OBJ_150's quality) for a creature. */
@@ -270,7 +296,13 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   out.missile = { from, to: flight.reached ? { x: at.x, y: at.y } : flight.ends[0], tile: spell.tile, range: SPELL_RANGE };
   if (!flight.reached) return out;
   const target = blow.target;
-  const damage = spell.damage(attacker, combatantOf(target), rand);
+  if (spell.kind === "ail") {
+    const ailment = spell.ailment(attacker, spellTargetOf(target), rand);
+    if (ailment) ail(target, ailment);
+    if (ailment && target.kind === "player") out.struckPlayers.push(target.key);
+    return out;
+  }
+  const damage = spell.damage(attacker, spellTargetOf(target), rand);
   if (damage === null) return out;
   if (target.kind === "player") {
     // C_2337_1C1E does nothing to one under player control; the severity is not shown.
@@ -294,6 +326,34 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   return out;
 }
 
+function spellTargetOf(foe: CreatureFoeRuntime): SpellTargetRuntime {
+  if (foe.kind === "player") return { ...foe.combatant, int: u6GetIntRuntime(foe.stats) };
+  return { ...combatantOf(foe), int: u6CreatureIntRuntime(foe.creature) };
+}
+
+/**
+ * The ailment laid on, with COMBAT_showHit (which wakes a sleeper) as the
+ * original calls it: before SetAsleep, after SetPoisoned and SetParalyzed.
+ * A character asleep is not laid down in this port's drawing.
+ */
+function ail(foe: CreatureFoeRuntime, ailment: SpellAilmentRuntime): void {
+  const bit = ailment === "poison" ? U6_NPC_STATUS.POISONED : ailment === "paralyze" ? U6_NPC_STATUS.PARALYZED : 0;
+  if (foe.kind === "player") {
+    foe.stats.npc_status |= bit;
+    if (ailment === "sleep") foe.stats.npc_status |= U6_NPC_STATUS.ASLEEP;
+    else foe.stats.npc_status &= ~U6_NPC_STATUS.ASLEEP;
+    return;
+  }
+  const c = foe.creature;
+  if (ailment === "sleep") {
+    u6CreatureWakeRuntime(c);
+    u6CreatureFallAsleepRuntime(c);
+    return;
+  }
+  c.status = (c.status ?? 0) | bit;
+  u6CreatureWakeRuntime(c);
+}
+
 /** C_2337_0B99: one arrow or bolt is used, from the first stack carried (SubQuan, or DeleteObj the last). */
 function useAmmunition(attacker: ServerCreatureRuntime, weaponType: number): void {
   const ammunition = u6AmmunitionForRuntime(weaponType);
@@ -315,7 +375,10 @@ function doHitPlayer(
   poison: (name: string, poisoned: () => void) => () => string
 ): string {
   const hitPts = u6HitPointsRollRuntime(damage, foe.armour, rand);
-  if (hitPts <= 0) return `\`${foe.name} grazed.\n`;
+  if (hitPts <= 0) {
+    foe.stats.npc_status &= ~U6_NPC_STATUS.ASLEEP; // COMBAT_showHit
+    return `\`${foe.name} grazed.\n`;
+  }
   u6LooseHpRuntime(foe.stats, hitPts);
   if (foe.stats.hp === 0) return `\`${foe.name} killed!\n`;
   let text = poison(foe.name, () => { foe.stats.npc_status |= U6_NPC_STATUS.POISONED; })();

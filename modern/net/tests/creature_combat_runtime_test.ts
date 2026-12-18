@@ -188,12 +188,46 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.deepEqual(u6CreatureBlowRuntime(walled.store, walled.blow)?.missile?.to, { x: 13, y: 10 }, "where it was refused");
   const crowded = setup(creature(DRAKE, spell(0x44)), avatar(14, 10), [], { weapon: SPELL, interfered: true });
   assert.deepEqual(u6CreatureBlowRuntime(crowded.store, crowded.blow), { text: "", missile: null, struckPlayers: [] });
+
+  // Sleep: shrugged off when INT/2 + 15 - the caster's INT beats 1d30 (20/2 + 15 - 9 = 16).
+  const thinker = avatar(14, 10, { int: 20 });
+  const dozing = setup(creature(SQUID, spell(0x14)), thinker, [15], { weapon: SPELL });
+  assert.equal(u6CreatureBlowRuntime(dozing.store, dozing.blow)?.missile?.tile, 0x17d);
+  assert.equal(thinker.stats.npc_status & U6_NPC_STATUS.ASLEEP, 0);
+  const slept = setup(creature(SQUID, spell(0x14)), thinker, [16], { weapon: SPELL });
+  assert.deepEqual(u6CreatureBlowRuntime(slept.store, slept.blow)?.struckPlayers, ["p1"]);
+  assert.equal(thinker.stats.npc_status & U6_NPC_STATUS.ASLEEP, U6_NPC_STATUS.ASLEEP);
+  // Struck, the sleeper wakes (COMBAT_showHit).
+  const woken = setup(creature(DRAKE, spell(0x44)), thinker, [3], { weapon: SPELL });
+  u6CreatureBlowRuntime(woken.store, woken.blow);
+  assert.equal(thinker.stats.npc_status & U6_NPC_STATUS.ASLEEP, 0);
+
+  // A creature put to sleep lies in its body's shape.
+  const troll = creature(0x173, { id: 0x1003, x: 13, frame: 3 });
+  const lulled = setup(creature(SQUID, spell(0x14)), { kind: "creature", creature: troll }, [10], { weapon: SPELL });
+  u6CreatureBlowRuntime(lulled.store, lulled.blow);
+  assert.deepEqual([troll.type, troll.frame, troll.status, troll.awake], [0x153, 0, U6_NPC_STATUS.ASLEEP, { type: 0x173, frame: 0 }]);
+
+  // Poison: shrugged off when (STR/2 + 30 - the caster's INT)/2 beats 1d30 ((10 + 30 - 9)/2 = 15).
+  const strong = avatar(14, 10, { str: 20 });
+  const venom = setup(creature(SQUID, spell(0x12)), strong, [14], { weapon: SPELL });
+  assert.equal(u6CreatureBlowRuntime(venom.store, venom.blow)?.missile?.tile, 0x17c);
+  assert.equal(strong.stats.npc_status & U6_NPC_STATUS.POISONED, 0);
+  const poisoned = setup(creature(SQUID, spell(0x12)), strong, [15], { weapon: SPELL });
+  u6CreatureBlowRuntime(poisoned.store, poisoned.blow);
+  assert.equal(strong.stats.npc_status & U6_NPC_STATUS.POISONED, U6_NPC_STATUS.POISONED);
+
+  // Paralyze always takes, with no roll.
+  const held = creature(SLUG, { id: 0x1004, x: 13 });
+  const frozen = setup(creature(SQUID, spell(0x45)), { kind: "creature", creature: held }, [], { weapon: SPELL });
+  assert.equal(u6CreatureBlowRuntime(frozen.store, frozen.blow)?.missile?.tile, 0x17f);
+  assert.equal(held.status, U6_NPC_STATUS.PARALYZED);
 }
 
 // Not ported: another spell, and a thrown spear at a distance; nothing is rolled.
 {
-  const sleeper = creature(U6_OBJ_GUARD, { possessions: [{ type: 0x150, frame: 0, qual: 0x14, quan: 1, equipped: true }] });
-  const caster = setup(sleeper, avatar(12, 10), [], { weapon: { index: 0, type: 0x150, range: 7, loaded: true } });
+  const charmer = creature(U6_OBJ_GUARD, { possessions: [{ type: 0x150, frame: 0, qual: 0x50, quan: 1, equipped: true }] });
+  const caster = setup(charmer, avatar(12, 10), [], { weapon: { index: 0, type: 0x150, range: 7, loaded: true } });
   assert.equal(u6CreatureBlowRuntime(caster.store, caster.blow), null);
   const thrower = setup(creature(U6_OBJ_GUARD, { x: 10 }), avatar(13, 10), [], { weapon: { index: 0, type: 0x026, range: 4, loaded: true } });
   assert.equal(u6CreatureBlowRuntime(thrower.store, thrower.blow), null);

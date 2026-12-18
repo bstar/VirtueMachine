@@ -24,7 +24,7 @@ function scripted(values: number[]) {
   return { rand, left: () => values.length };
 }
 
-/** A class with a body shape (OBJ_155 frame 3). */
+/** A class with a body shape (OBJ_155 frame 3); sleep does not take it, but SetTypeUnconscious does not ask. */
 const WITH_BODY = 0x16a;
 /** A class with none: it sleeps in its own shape. */
 const NO_BODY = 0x162;
