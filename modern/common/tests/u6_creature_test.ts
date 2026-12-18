@@ -14,6 +14,7 @@ import {
   u6MkRandomRuntime,
   u6MonsterClassRuntime,
   u6MonsterClassStatsRuntime,
+  u6PickOpponentRuntime,
   u6RefillPointsRuntime,
   u6TryMoveToRuntime,
   u6TryTeleportRuntime,
@@ -22,7 +23,9 @@ import {
   u6WalkerStepFrameRuntime,
   type U6CreatureActorRuntime,
   u6CreatureTalkRefusalRuntime,
-  type U6CreatureWorldRuntime
+  type U6CreatureWeaponRuntime,
+  type U6CreatureWorldRuntime,
+  type U6SeenActorRuntime
 } from "../u6_creature.ts";
 
 /** A roll source that replays `values` and records each (lo, hi) asked. */
@@ -120,6 +123,9 @@ assert.equal(u6TwoPartStepRuntime({ frame: 2, rearFrame: 10, x: 9, y: 9, dir: 7,
 function horse(over: Partial<U6CreatureActorRuntime> = {}): U6CreatureActorRuntime {
   return { type: U6_OBJ_HORSE, frame: 6, x: 10, y: 10, z: 0, mode: U6_AI.GRAZE, points: 27, dex: 27, alignment: 0, direction: 0, walking: false, ...over };
 }
+function playerAt(x: number, y: number, over: Partial<U6SeenActorRuntime> = {}): U6SeenActorRuntime {
+  return { key: "p1", x, y, mode: U6_AI.COMMAND, alignment: U6_ALIGNMENT.GOOD, fightable: true, ...over };
+}
 function world(rand: (lo: number, hi: number) => number, over: Partial<U6CreatureWorldRuntime> = {}): U6CreatureWorldRuntime {
   return {
     rand,
@@ -128,6 +134,9 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
     sideBlocked: () => false,
     player: () => ({ x: 12, y: 10 }),
     seen: () => [],
+    pickWeapon: () => ({ index: -1, type: U6_OBJ_HORSE, range: 1, loaded: true }),
+    missileReaches: () => true,
+    strike: () => assert.fail("no blow"),
     seatFacing: () => null,
     arrestee: () => null,
     caught: () => undefined,
@@ -155,10 +164,10 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
   assert.equal(far.points, 0);
   const h = horse({ mode: U6_AI.SHY });
   // The player two east: TryMoveTo (8, 10): v_dir rolled (0 → south), the horizontal way first.
-  u6CreatureActRuntime(h, world(scripted([0]).rand, { seen: () => [{ x: 12, y: 10, mode: 2 }] }));
+  u6CreatureActRuntime(h, world(scripted([0]).rand, { seen: () => [playerAt(12, 10)] }));
   assert.deepEqual([h.x, h.y, h.points], [9, 10, 22]);
   const stuck = horse({ mode: U6_AI.SHY });
-  u6CreatureActRuntime(stuck, world(scripted([0, 1]).rand, { canStep: () => false, seen: () => [{ x: 12, y: 10, mode: 2 }] }));
+  u6CreatureActRuntime(stuck, world(scripted([0, 1]).rand, { canStep: () => false, seen: () => [playerAt(12, 10)] }));
   assert.equal(stuck.points, 17, "a failed flight gives back its points, then the action costs ten");
 }
 
@@ -241,8 +250,80 @@ assert.equal(u6BornDirectionRuntime(U6_AI.GRAZE, 6), 6);
 // Fear: away from anyone near; a good one goes to the player.
 {
   const good = horse({ mode: U6_AI.FEAR, alignment: U6_ALIGNMENT.GOOD });
-  u6CreatureActRuntime(good, world(scripted([0, 1]).rand, { player: () => ({ x: 14, y: 10 }), seen: () => [{ x: 14, y: 10, mode: 2 }] }));
+  u6CreatureActRuntime(good, world(scripted([0, 1]).rand, { player: () => ({ x: 14, y: 10 }), seen: () => [playerAt(14, 10)] }));
   assert.deepEqual([good.x, good.y], [11, 10]);
+}
+
+// COMBAT_pickOpponent: alignment decides who counts, outside the modes that flee.
+{
+  const npc = playerAt(11, 10, { key: "npc", alignment: U6_ALIGNMENT.EVIL, fightable: false });
+  const chaotic = playerAt(11, 11, { key: "c", alignment: U6_ALIGNMENT.CHAOTIC });
+  const good = playerAt(13, 10);
+  const evil = playerAt(14, 10, { key: "e", alignment: U6_ALIGNMENT.EVIL });
+  const pick = (mode: number, alignment: number, seen: U6SeenActorRuntime[]) =>
+    u6PickOpponentRuntime(horse({ mode, alignment }), world(() => assert.fail("no tie"), { seen: () => seen }))?.key ?? null;
+  assert.equal(pick(U6_AI.ASSAULT, U6_ALIGNMENT.CHAOTIC, [npc, chaotic, good]), "p1", "the chaotic spare the chaotic");
+  assert.equal(pick(U6_AI.ASSAULT, U6_ALIGNMENT.NEUTRAL, [good]), null, "the neutral fight no one");
+  assert.equal(pick(U6_AI.VIGILANTE, U6_ALIGNMENT.NEUTRAL, [evil, good]), "p1", "a vigilante fights the good");
+  assert.equal(pick(U6_AI.ASSAULT, U6_ALIGNMENT.EVIL, [evil, good]), "p1");
+  assert.equal(pick(U6_AI.ASSAULT, U6_ALIGNMENT.GOOD, [good, evil]), "e");
+  assert.equal(pick(U6_AI.FEAR, U6_ALIGNMENT.NEUTRAL, [npc, good]), "npc", "one fleeing flees anyone");
+  assert.equal(pick(U6_AI.ASSAULT, U6_ALIGNMENT.EVIL, [playerAt(19, 10)]), null, "beyond eight no one counts");
+  const { rand, asked } = scripted([1]);
+  const tied = u6PickOpponentRuntime(horse({ mode: U6_AI.ASSAULT, alignment: U6_ALIGNMENT.EVIL }),
+    world(rand, { seen: () => [good, playerAt(7, 10, { key: "p2" })] }));
+  assert.deepEqual([tied?.key, asked], ["p2", [[0, 1]]], "a tie is rolled for");
+}
+
+// COMBAT_AI_Assault: a blow when the way is clear, for ten; the creature turns to face its foe.
+{
+  const guard = (over: Partial<U6CreatureActorRuntime> = {}) =>
+    horse({ type: U6_OBJ_GUARD, frame: 0, mode: U6_AI.ASSAULT, alignment: U6_ALIGNMENT.EVIL, points: 20, dex: 20, ...over });
+  const crossbow: U6CreatureWeaponRuntime = { index: 0, type: 0x02a, range: 7, loaded: true };
+  const struck: Array<[string, number]> = [];
+  const g = guard({ leader: "p1" });
+  u6CreatureActRuntime(g, world(() => assert.fail("no roll"), {
+    seen: () => [playerAt(15, 12)],
+    pickWeapon: () => crossbow,
+    strike: (actor, opponent, weapon) => { struck.push([opponent.key, weapon.index]); assert.equal(actor.direction, 2); }
+  }));
+  assert.deepEqual(struck, [["p1", 0]]);
+  assert.deepEqual([g.points, g.direction, g.frame, g.leader], [10, 2, u6WalkerStepFrameRuntime({ frame: 0, walking: false, dir: 2, seat: null }).frame, null],
+    "facing east; Leader is itself again after the action");
+
+  const empty = guard();
+  u6CreatureActRuntime(empty, world(() => assert.fail("no roll"), { seen: () => [playerAt(15, 12)], pickWeapon: () => ({ ...crossbow, loaded: false }) }));
+  assert.deepEqual([empty.points, empty.frame], [10, 0], "with no bolts it does nothing, for ten");
+
+  // In reach, but no clear way: a step to one side of the line between them.
+  const blocked = guard();
+  u6CreatureActRuntime(blocked, world(scripted([1, 0]).rand, {
+    seen: () => [playerAt(13, 10)], pickWeapon: () => crossbow, missileReaches: () => false
+  }));
+  assert.deepEqual([blocked.x, blocked.y], [10, 11], "rand 1: towards (x - dy, dx + y) = (10, 13)");
+
+  // Out of reach: after them.
+  const fist = guard();
+  u6CreatureActRuntime(fist, world(scripted([0]).rand, {
+    seen: () => [playerAt(13, 10)], pickWeapon: () => ({ index: -1, type: U6_OBJ_GUARD, range: 1, loaded: true })
+  }));
+  assert.deepEqual([fist.x, fist.y, fist.points], [11, 10, 15]);
+
+  // No opponent: it wanders.
+  const idle = guard({ alignment: U6_ALIGNMENT.NEUTRAL });
+  u6CreatureActRuntime(idle, world(scripted([3]).rand, { seen: () => [playerAt(11, 10)] }));
+  assert.deepEqual([idle.x, idle.points], [10, 15]);
+}
+
+// Fear: one that cannot get away turns on its foe.
+{
+  const struck: string[] = [];
+  const h = horse({ mode: U6_AI.FEAR, alignment: U6_ALIGNMENT.CHAOTIC });
+  u6CreatureActRuntime(h, world(scripted([0, 1]).rand, {
+    canStep: () => false, seen: () => [playerAt(11, 10)], strike: (_a, o) => { struck.push(o.key); }
+  }));
+  assert.deepEqual(struck, ["p1"]);
+  assert.equal(h.points, 17, "the failed flight is given back; the blow costs ten");
 }
 
 // Talk (TalkDriver): no response from one arresting or evil; "Funny" from one with no conversation.

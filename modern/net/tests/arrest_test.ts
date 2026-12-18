@@ -80,6 +80,7 @@ function creature(over: Partial<ServerCreatureRuntime>): ServerCreatureRuntime {
   assert.equal(u6ResistArrestRuntime(store, asker, "thief"), 2);
   assert.deepEqual([asker.mode, asker.alignment, near.mode, near.alignment], [U6_AI.ASSAULT, U6_ALIGNMENT.EVIL, U6_AI.ASSAULT, U6_ALIGNMENT.EVIL]);
   assert.equal(other.mode, U6_AI.ARREST);
+  assert.deepEqual([asker.foe_of, near.foe_of, other.foe_of ?? null], ["thief", "thief", null], "multiplayer: they turn on the thief alone");
 }
 
 console.log("arrest_test: ok");

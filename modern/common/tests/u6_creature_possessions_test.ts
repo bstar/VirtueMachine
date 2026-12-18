@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { U6_OBJ_GUARD, U6_OBJ_HORSE } from "../u6_creature.ts";
-import { u6CreaturePossessionsRuntime } from "../u6_creature_possessions.ts";
+import { u6CreaturePossessionsRuntime, u6PickWeaponRuntime, type U6PossessionRuntime } from "../u6_creature_possessions.ts";
 
 /** A roll source that replays `values` and records each (lo, hi) asked. */
 function scripted(values: number[]) {
@@ -89,6 +89,25 @@ assert.deepEqual(u6CreaturePossessionsRuntime(0x100, scripted([]).rand), []);
   assert.deepEqual(got[0], { type: 0x113, frame: 5, qual: 0, quan: 1, equipped: false });
   assert.equal(got.length, 4);
   assert.equal(s.left(), 0);
+}
+
+// __PickWeapon: the readied weapon doing the most damage that reaches; a ready spell one time in four.
+{
+  const item = (type: number, equipped = true, qual = 0): U6PossessionRuntime => ({ type, frame: 0, qual, quan: 0, equipped });
+  const guard = [item(0x038, false), item(0x02a), item(0x02f), item(0x016)];
+  assert.equal(u6PickWeaponRuntime(guard, 1, false, scripted([]).rand), 2, "beside it, the halberd (30) over the crossbow (12)");
+  assert.equal(u6PickWeaponRuntime(guard, 5, false, scripted([]).rand), 1, "at five, only the crossbow reaches");
+  assert.equal(u6PickWeaponRuntime(guard, 9, false, scripted([]).rand), -1, "beyond reach, itself");
+  assert.equal(u6PickWeaponRuntime([item(0x02a, false)], 1, false, scripted([]).rand), -1, "a weapon carried, not readied, is not used");
+  const spell = [item(0x150, true, 0x20), item(0x02f)];
+  const cast = scripted([0, 15]);
+  assert.equal(u6PickWeaponRuntime(spell, 1, false, cast.rand), 0);
+  assert.deepEqual(cast.asked, [[0, 3], [0, 0x20]]);
+  assert.equal(u6PickWeaponRuntime(spell, 1, false, scripted([0, 16]).rand), 1, "16 or more: no spell");
+  assert.equal(u6PickWeaponRuntime(spell, 1, false, scripted([1]).rand), 1, "three times in four, no spell");
+  const forbidden = scripted([0]);
+  assert.equal(u6PickWeaponRuntime(spell, 1, true, forbidden.rand), 1, "SpellFx[13]: no magic, and no second roll");
+  assert.equal(forbidden.left(), 0);
 }
 
 console.log("u6_creature_possessions_test: ok");

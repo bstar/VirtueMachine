@@ -85,20 +85,25 @@ const {
   U6_AI, U6_ALIGNMENT, U6_OBJ_CHAIR, U6_OBJ_GUARD, u6CreatureTalkRefusalRuntime, U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, U6_OBJ_SEAT_147,
   u6CreatureStatsRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
 }: typeof import("../common/u6_creature.ts") = require("../common/u6_creature.ts");
-const { u6CreaturePossessionsRuntime }: typeof import("../common/u6_creature_possessions.ts") = require("../common/u6_creature_possessions.ts");
+const { u6CreaturePossessionsRuntime, u6PickWeaponRuntime }: typeof import("../common/u6_creature_possessions.ts") = require("../common/u6_creature_possessions.ts");
 const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
   refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
 const { u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
-const { U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6MissileTileRuntime, u6ReadiedWeaponsRuntime }: typeof import("../common/u6_combat.ts") = require("../common/u6_combat.ts");
+const { u6ConsoleLinesRuntime, u6CreatureBlowRuntime }: typeof import("./creature_combat_runtime.ts") = require("./creature_combat_runtime.ts");
+const {
+  U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6CombatRangeRuntime, u6MissileTileRuntime, u6ProtectionRuntime,
+  u6ReadiedWeaponsRuntime, u6WeaponRangeRuntime
+}: typeof import("../common/u6_combat.ts") = require("../common/u6_combat.ts");
 const { decompressU6LzwRuntime }: typeof import("../client-web/conversation/archive_runtime.ts") = require("../client-web/conversation/archive_runtime.ts");
 const { decodeLookLzdEntriesRuntime }: typeof import("../client-web/assets/legacy_pixmap_runtime.ts") = require("../client-web/assets/legacy_pixmap_runtime.ts");
 const { legacyLookupTileStringRuntime }: typeof import("../client-web/ui/legacy_text_runtime.ts") = require("../client-web/ui/legacy_text_runtime.ts");
 import type { LegacyLookStringEntryRuntime } from "../client-web/assets/legacy_pixmap_runtime.ts";
 import type { CreatureEggRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import type { MissileCellRuntime } from "./combat_runtime.ts";
-import type { U6CreatureWorldRuntime } from "../common/u6_creature.ts";
+import type { U6CreatureWeaponRuntime, U6CreatureWorldRuntime, U6SeenActorRuntime } from "../common/u6_creature.ts";
+import type { CreatureFoePlayerRuntime, CreatureFoeRuntime, CreatureMissileCellRuntime } from "./creature_combat_runtime.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
 const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
@@ -116,7 +121,7 @@ const {
   U6_CANNON_DAMAGE, U6_CANNON_FIRE_TEXT, U6_OBJ_CANNON, u6CannonShotRuntime, u6LooseObjectHpRuntime
 }: typeof import("./use_cannon_runtime.ts") = require("./use_cannon_runtime.ts");
 const {
-  U6_TILE_BOMB_EXPLOSION, U6_TILE_EXPLOSION, U6_TILE_GAS_EXPLOSION
+  U6_TILE_BOMB_EXPLOSION, U6_TILE_EXPLOSION, U6_TILE_GAS_EXPLOSION, u6MissileFlightRuntime
 }: typeof import("../common/u6_missiles.ts") = require("../common/u6_missiles.ts");
 const {
   WORLD_EFFECTS_KEPT, WORLD_EFFECT_SIGHT, worldEffectPlaceRuntime
@@ -2421,12 +2426,21 @@ function runCreatureRound(): void {
       (tile) => state.worldObjects.terrainType?.[tile & 0x7ff] ?? 0),
     sideBlocked: cellImpassable,
     player: (actor) => nearestPlayerRuntime(players, actor) ?? actor,
-    // COMBAT_pickOpponent goes through the party, then the other actors.
-    seen: (actor) => [
-      ...players.filter((p) => p.z === actor.z).map((p) => ({ x: p.x, y: p.y, mode: 2 })),
-      ...(state.npcStates || []).filter((npc) => npc.z === actor.z).map((npc) => ({ x: npc.x, y: npc.y, mode: 0 })),
-      ...creatures.creatures.filter((c) => c !== actor && c.z === actor.z).map((c) => ({ x: c.x, y: c.y, mode: c.mode }))
-    ],
+    // COMBAT_pickOpponent goes through the party, then the other actors, those alive it can see (COMBAT_canSee).
+    seen: (actor) => creatureSeen(actor as ServerCreatureRuntime, players),
+    pickWeapon: (actor, opponent) => {
+      const creature = actor as ServerCreatureRuntime;
+      const range = opponent ? u6CombatRangeRuntime(opponent.x, opponent.y, actor.x, actor.y) : 9;
+      const index = u6PickWeaponRuntime(creature.possessions, range, false, clockOsiRand);
+      const type = index < 0 ? actor.type & 0x3ff : creature.possessions[index].type;
+      const ammunition = u6AmmunitionForRuntime(type);
+      return { index, type, range: u6WeaponRangeRuntime(type), loaded: ammunition === null || creature.possessions.some((item) => item.type === ammunition) };
+    },
+    missileReaches: (actor, x, y, range) => u6MissileFlightRuntime({
+      from: { x: actor.x, y: actor.y }, to: [{ x, y }], maxRange: range, tile: 0, attr: 0,
+      enters: (tx, ty, adjacent) => missileEnters(tx, ty, actor.z, adjacent)
+    }).reached,
+    strike: (actor, opponent, weapon) => creatureStrike(actor as ServerCreatureRuntime, opponent, weapon, players),
     seatFacing: (x, y, z) => {
       for (const obj of findLocObjects(x, y, z)) {
         const type = Number(obj.type) & 0x3ff;
@@ -2444,6 +2458,104 @@ function runCreatureRound(): void {
     caught: (actor) => guardCaught(actor as ServerCreatureRuntime)
   };
   runCreatureRoundRuntime(creatures, players, world);
+}
+
+type CreatureRoundPlayer = ReturnType<typeof creaturePlayers>[number];
+
+/** Whether a player character is alive and seen (COMBAT_canSee: not invisible). */
+function playerSeen(p: CreatureRoundPlayer): boolean {
+  const stats = (p.character.progress as AvatarProgressRuntime).stats;
+  return !u6IsDeadRuntime(stats) && !stats.invisible;
+}
+
+/**
+ * The actors a creature sees, for COMBAT_pickOpponent. Multiplayer: one that
+ * holds a grudge (`foe_of`) fights only that player among the players. People
+ * (NPCs) are seen, but not fought until their combat is ported.
+ */
+function creatureSeen(actor: ServerCreatureRuntime, players: readonly CreatureRoundPlayer[]): U6SeenActorRuntime[] {
+  return [
+    ...players.filter((p) => p.z === actor.z && playerSeen(p)).map((p) => ({
+      key: p.key, x: p.x, y: p.y, mode: U6_AI.COMMAND, alignment: U6_ALIGNMENT.GOOD, fightable: !actor.foe_of || actor.foe_of === p.key
+    })),
+    ...(state.npcStates || []).filter((npc) => npc.z === actor.z).map((npc, i) => ({
+      key: `npc:${i}`, x: npc.x, y: npc.y, mode: U6_AI.MOTIONLESS, alignment: U6_ALIGNMENT.NEUTRAL, fightable: false
+    })),
+    ...creatures.creatures.filter((c) => c !== actor && c.z === actor.z && !(c.type === 0x165 && c.frame === 0)).map((c) => ({
+      key: `creature:${c.id}`, x: c.x, y: c.y, mode: c.mode, alignment: c.alignment, fightable: true
+    }))
+  ];
+}
+
+/** A player character as a creature's blow strikes it. */
+function playerFoe(p: CreatureRoundPlayer): CreatureFoePlayerRuntime {
+  const progress = p.character.progress as AvatarProgressRuntime;
+  const { stats } = progress;
+  return {
+    kind: "player", key: p.key, name: String(p.character.name || ""), x: p.x, y: p.y, stats,
+    combatant: { type: progress.horse ? U6_OBJ_HORSE_WITH_RIDER : U6_OBJ_AVATAR, str: u6GetStrRuntime(stats), dex: u6GetDexRuntime(stats) },
+    armour: u6ProtectionRuntime(readiedObjectsOf(p.key).map((obj) => Number(obj.type) & 0x3ff), stats.cursed, (stats.npc_status & U6_NPC_STATUS.PROTECTED) !== 0)
+  };
+}
+
+/** C_2337_0A4E: the one that struck the creature from close by since its last action still stands within one, awake and able. */
+function creatureInterfered(actor: ServerCreatureRuntime, players: readonly CreatureRoundPlayer[]): boolean {
+  if (!actor.leader || !(actor.mode > U6_AI.FOLLOW && actor.mode < U6_AI.AI_10)) return false;
+  const near = (at: { x: number; y: number; z: number }) => at.z === actor.z && Math.abs(at.x - actor.x) < 2 && Math.abs(at.y - actor.y) < 2;
+  const player = players.find((p) => p.key === actor.leader);
+  if (player) {
+    const stats = (player.character.progress as AvatarProgressRuntime).stats;
+    return u6ActorTakesTurnRuntime(stats) && near(player);
+  }
+  const creature = creatures.creatures.find((c) => `creature:${c.id}` === actor.leader);
+  return !!creature && near(creature);
+}
+
+/**
+ * The rest of a creature's __TryHit (`creature_combat_runtime.ts`): what it
+ * prints goes to the characters who see the attacker, and its missile is
+ * drawn for them.
+ */
+function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRuntime, weapon: U6CreatureWeaponRuntime, players: readonly CreatureRoundPlayer[]): void {
+  const player = players.find((p) => p.key === opponent.key);
+  const creature = player ? null : creatures.creatures.find((c) => `creature:${c.id}` === opponent.key);
+  if (!player && !creature) return;
+  const target: CreatureFoeRuntime = player ? playerFoe(player) : { kind: "creature", creature: creature as ServerCreatureRuntime };
+  const z = actor.z;
+  const item = weapon.index < 0 ? null : actor.possessions[weapon.index];
+  const blow = u6CreatureBlowRuntime(creatures, {
+    attacker: actor, weapon, target, interfered: creatureInterfered(actor, players), rand: clockOsiRand,
+    nameOf: objectLookName,
+    canStand: (c, x, y) => creatureCanStand(x, y, c.z, null),
+    missile: {
+      tile: item ? u6MissileTileRuntime(item.type, ((worldBaseTiles()[item.type] ?? 0) + item.frame) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0) : 0,
+      enters: (x, y, adjacent) => missileEnters(x, y, z, adjacent),
+      at: (x, y) => creatureMissileCellAt(actor, x, y, players)
+    }
+  });
+  if (!blow) return;
+  if (blow.missile) {
+    noteWorldEffect({ kind: "missile", missile: { ...blow.missile, from: { ...blow.missile.from, z }, to: { ...blow.missile.to, z } } }, null);
+  }
+  const lines = u6ConsoleLinesRuntime(blow.text);
+  if (!lines.length) return;
+  for (const c of charactersSeeing({ x: actor.x, y: actor.y, z })) {
+    for (const line of lines) pushAvatarConsoleLineRuntime(c.progress as AvatarProgressRuntime, line);
+  }
+}
+
+/** C_2337_08F1 for a creature's missile: what it strikes on the cell. */
+function creatureMissileCellAt(actor: ServerCreatureRuntime, x: number, y: number, players: readonly CreatureRoundPlayer[]): CreatureMissileCellRuntime {
+  if (creatureCellsRuntime(actor).some((cell) => cell.x === x && cell.y === y)) return { kind: "self" };
+  const creature = creatureAt(x, y, actor.z);
+  if (creature) return { kind: "creature", creature };
+  const player = players.find((p) => p.z === actor.z && characterCells(p.character.progress as AvatarProgressRuntime).some((cell) => cell.x === x && cell.y === y));
+  if (player) return playerSeen(player) ? playerFoe(player) : { kind: "none" };
+  const here = (p: { x?: unknown; y?: unknown; z?: unknown } | null | undefined) => !!p && Number(p.x) === x && Number(p.y) === y && Number(p.z) === actor.z;
+  if ((state.npcStates || []).some(here) || creatures.remains.some(here)) return { kind: "unported" };
+  const flags2 = state.worldObjects.tileFlags2;
+  const seen = findLocObjects(x, y, actor.z).some((obj: WorldObject) => ((flags2?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x10) === 0);
+  return seen ? { kind: "unported" } : { kind: "none" };
 }
 
 /** Offenders a guard has caught, waiting on their answer (C_1E0F_3B60's CON_getch): the guard's id, by character id. */
@@ -3773,7 +3885,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const ammunition = weapon ? u6AmmunitionForRuntime(weapon.type) : null;
     const blow = u6PlayerBlowRuntime(creatures, {
       attacker: {
-        type: progress.horse ? U6_OBJ_HORSE_WITH_RIDER : U6_OBJ_AVATAR, x: at.x, y: at.y,
+        key: id, type: progress.horse ? U6_OBJ_HORSE_WITH_RIDER : U6_OBJ_AVATAR, x: at.x, y: at.y,
         str: u6GetStrRuntime(progress.stats), dex: u6GetDexRuntime(progress.stats), alignment: U6_ALIGNMENT.GOOD
       },
       weapon: weapon ? { type: weapon.type, name: objectLookName(weapon.type, Number(weapon.obj.frame)) } : null,

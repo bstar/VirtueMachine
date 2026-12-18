@@ -46,6 +46,8 @@ import { U6_STOP_THIEF_KARMA } from "./theft_runtime.ts";
 export const U6_KILL_NEUTRAL_KARMA = 5;
 
 export type CombatPlayerRuntime = {
+  /** The character's id. */
+  key: string;
   /** The player's type: the Avatar, or the horse with rider when mounted. */
   type: number;
   x: number;
@@ -191,8 +193,16 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   out.changed = true;
   if (hit && struck.kind === "creature") {
     const target = struck.creature;
-    text += doHit(store, blow, target, target === selected ? name : blow.nameOf(target.type, target.frame),
-      u6UndeadDamageRuntime(damage, target.type, weaponType), target === selected, out);
+    const hitOut = u6DoHitCreatureRuntime(store, {
+      attacker: { key: attacker.key, x: attacker.x, y: attacker.y, alignment: attacker.alignment, player: true },
+      creature: target, name: target === selected ? name : blow.nameOf(target.type, target.frame),
+      damage: u6UndeadDamageRuntime(damage, target.type, weaponType), selected: target === selected,
+      rand, canStand: blow.canStand
+    });
+    text += hitOut.text;
+    out.exp += hitOut.exp;
+    out.karmaLoss += hitOut.karmaLoss;
+    out.hueAndCry ||= hitOut.hueAndCry;
     if (weaponType === U6_OBJ_GLASS_SWORD) {
       text += "Thy sword hath shattered!\n";
       out.weaponBroke = true;
@@ -207,55 +217,88 @@ export function creatureProtectionRuntime(creature: ServerCreatureRuntime): numb
   return u6ProtectionRuntime(creature.possessions.filter((item) => item.equipped).map((item) => item.type), false, false);
 }
 
-/** __DoHit (C_2337_1D20) on a creature. Returns its text. */
-function doHit(store: CreatureStoreRuntime, blow: PlayerBlowRuntime, creature: ServerCreatureRuntime, name: string, damage: number, selected: boolean, out: PlayerBlowResultRuntime): string {
-  let text = "";
-  const hitPts = u6HitPointsRollRuntime(damage, creatureProtectionRuntime(creature), blow.rand);
-  if (hitPts <= 0) text += `\`${name} grazed.\n`;
+/** Who strikes a creature: a player character (in AI_COMMAND) or another creature. */
+export type CreatureHitAttackerRuntime = { key: string; x: number; y: number; alignment: number; player: boolean };
+
+export type CreatureHitRuntime = {
+  attacker: CreatureHitAttackerRuntime;
+  creature: ServerCreatureRuntime;
+  /** GetObjectString, taken before the blow. */
+  name: string;
+  damage: number;
+  /** Whether it is the one the blow was aimed at (Selection.obj). */
+  selected: boolean;
+  rand: U6CombatRandRuntime;
+  canStand: (creature: ServerCreatureRuntime, x: number, y: number) => boolean;
+  /** The attacker's class's part, for one that lives (dragging under, acid, theft, poison): its text. */
+  effects?: () => string;
+};
+
+/** What __DoHit did: its text, the attacker's experience (AddXP), and the karma lost and the yell for help (a player's doing). */
+export type CreatureHitResultRuntime = { text: string; exp: number; karmaLoss: number; hueAndCry: boolean };
+
+/**
+ * __DoHit (C_2337_1D20) on a creature. A blow from within two, on one in a
+ * combat mode, makes the attacker its Leader, which keeps it from shooting
+ * (C_2337_0A4E) until its next action.
+ */
+export function u6DoHitCreatureRuntime(store: CreatureStoreRuntime, hit: CreatureHitRuntime): CreatureHitResultRuntime {
+  const { creature, name, attacker } = hit;
+  const out: CreatureHitResultRuntime = { text: "", exp: 0, karmaLoss: 0, hueAndCry: false };
+  const hitPts = u6HitPointsRollRuntime(hit.damage, creatureProtectionRuntime(creature), hit.rand);
+  if (hitPts <= 0) out.text += `\`${name} grazed.\n`;
   else {
-    const loss = looseHp(store, blow, creature, hitPts, out);
-    text += loss.text;
+    if (creature.mode > U6_AI.FOLLOW && creature.mode < U6_AI.AI_10
+      && Math.abs(creature.x - attacker.x) < 2 && Math.abs(creature.y - attacker.y) < 2) creature.leader = attacker.key;
+    const loss = looseHp(store, hit, hitPts);
+    out.text += loss.text;
     out.exp += loss.exp;
+    out.karmaLoss += loss.karmaLoss;
   }
   // C_2337_1C1E, only on the one selected: a missile gone astray angers no one it strikes.
-  if (selected) text += alignmentReaction(blow.attacker, creature, name, hitPts, out);
-  if (creature.hp === 0) return `${text}\`${name} killed!\n`;
+  if (hit.selected) out.text += alignmentReaction(attacker, creature, name, hitPts, out);
+  if (creature.hp === 0) {
+    out.text += `\`${name} killed!\n`;
+    return out;
+  }
+  if (hit.effects) out.text += hit.effects();
   if (hitPts > 0) {
     const severity = u6CreatureSeverityRuntime(name, creature);
-    if (severity.line) text += `${severity.line}\n`;
+    if (severity.line) out.text += `${severity.line}\n`;
     if (severity.retreat) creature.mode = U6_AI.RETREAT;
   }
-  return text;
+  return out;
 }
 
-/** LooseHP (C_2337_12F5) for a creature: its text (a slime dividing) and the experience it gives. */
-function looseHp(store: CreatureStoreRuntime, blow: PlayerBlowRuntime, creature: ServerCreatureRuntime, hitPts: number, out: PlayerBlowResultRuntime): { text: string; exp: number } {
+/** LooseHP (C_2337_12F5) for a creature: its text (a slime dividing), the experience it gives, and SubKarma for a NEUTRAL one killed. */
+function looseHp(store: CreatureStoreRuntime, hit: CreatureHitRuntime, hitPts: number): { text: string; exp: number; karmaLoss: number } {
+  const { creature, rand } = hit;
   if (u6IsImmortalRuntime(creature.type)) {
     creature.hp = 255;
-    return { text: "", exp: 0 };
+    return { text: "", exp: 0, karmaLoss: 0 };
   }
   if (creature.hp <= hitPts) {
-    if (creature.alignment === U6_ALIGNMENT.NEUTRAL) out.karmaLoss += U6_KILL_NEUTRAL_KARMA;
+    const karmaLoss = creature.alignment === U6_ALIGNMENT.NEUTRAL ? U6_KILL_NEUTRAL_KARMA : 0;
     creature.hp = 0;
     const exp = u6KillExperienceRuntime(creature.type, creature.alignment);
-    die(store, creature, blow.rand);
+    die(store, creature, rand);
     creature.mode = U6_AI.MOTIONLESS;
-    return { text: "", exp };
+    return { text: "", exp, karmaLoss };
   }
   creature.hp -= hitPts;
   if (creature.mode === U6_AI.SHY) creature.mode = U6_AI.ASSAULT;
-  if (u6MonsterClassRuntime(creature.type) !== U6_CLASS_SLIME) return { text: "", exp: 0 };
+  if (u6MonsterClassRuntime(creature.type) !== U6_CLASS_SLIME) return { text: "", exp: 0, karmaLoss: 0 };
   // The slime divides onto the first of eight tries that it may stand on.
   for (let i = 0; i < 8; i += 1) {
-    const x = creature.x + blow.rand(0, 2) - 1;
-    const y = creature.y + blow.rand(0, 2) - 1;
-    if (!blow.canStand(creature, x, y)) continue;
+    const x = creature.x + rand(0, 2) - 1;
+    const y = creature.y + rand(0, 2) - 1;
+    if (!hit.canStand(creature, x, y)) continue;
     // CloneObject; AddMonster leaves the slot's old level, the parent's here.
     // CloneObject copies the actor, not what it carries.
     store.creatures.push({ ...creature, id: store.nextId++, x, y, points: 0, arrest_of: null, possessions: [] });
-    return { text: "Slime divides!\n", exp: 0 };
+    return { text: "Slime divides!\n", exp: 0, karmaLoss: 0 };
   }
-  return { text: "", exp: 0 };
+  return { text: "", exp: 0, karmaLoss: 0 };
 }
 
 /** SetTypeUnconscious for a creature that died: it leaves the creatures for its remains and blood. */
@@ -269,25 +312,29 @@ function die(store: CreatureStoreRuntime, creature: ServerCreatureRuntime, rand:
 }
 
 /**
- * C_2337_1C1E on a NEUTRAL creature struck by a player (in AI_COMMAND): a
- * person hurt yells for help, and C_2337_1B0E calls the world on the
- * attacker; one on a schedule turns vigilante; any other turns against the
- * attacker's side (CHAOTIC if the attacker is GOOD, else GOOD) and, being a
- * temporary actor, attacks (AI_ASSAULT). Returns its text.
+ * C_2337_1C1E on a NEUTRAL creature struck: a person hurt by a player (in
+ * AI_COMMAND) yells for help, and C_2337_1B0E calls the world on the
+ * attacker; one on a schedule turns vigilante, when a player struck it; any
+ * other turns against the attacker's side (CHAOTIC if the attacker is GOOD,
+ * else GOOD) and, being a temporary actor, attacks (AI_ASSAULT).
+ *
+ * Multiplayer: one turned on a player holds the grudge against that player
+ * alone (`foe_of`); among the players, it fights only them.
  */
-function alignmentReaction(attacker: CombatPlayerRuntime, creature: ServerCreatureRuntime, name: string, hitPts: number, out: PlayerBlowResultRuntime): string {
+function alignmentReaction(attacker: CreatureHitAttackerRuntime, creature: ServerCreatureRuntime, name: string, hitPts: number, out: CreatureHitResultRuntime): string {
   if (creature.alignment !== U6_ALIGNMENT.NEUTRAL) return "";
   let text = "";
-  if ((u6MonsterFlagsRuntime(creature.type) & U6_MONSTER_FLAG.HUMAN) && hitPts > 0) {
+  if (attacker.player && (u6MonsterFlagsRuntime(creature.type) & U6_MONSTER_FLAG.HUMAN) && hitPts > 0) {
     text = `\`${name} yells for help!\n`;
     out.karmaLoss += U6_STOP_THIEF_KARMA;
     out.hueAndCry = true;
   }
   if (creature.mode >= U6_AI.SCHEDULE) {
-    creature.mode = U6_AI.VIGILANTE;
+    if (attacker.player) creature.mode = U6_AI.VIGILANTE;
     return text;
   }
   creature.alignment = attacker.alignment === U6_ALIGNMENT.GOOD ? U6_ALIGNMENT.CHAOTIC : U6_ALIGNMENT.GOOD;
   creature.mode = U6_AI.ASSAULT;
+  if (attacker.player) creature.foe_of = attacker.key;
   return text;
 }

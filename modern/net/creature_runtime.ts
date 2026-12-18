@@ -51,6 +51,12 @@ export type ServerCreatureRuntime = U6CreatureActorRuntime & {
   arrest_of: string | null;
   /** What it carries (C_2E2D_00BE), rolled as it hatched. */
   possessions: U6PossessionRuntime[];
+  /**
+   * Multiplayer: the character it turned on, for wrong that character did
+   * (struck, or resisted arrest). Among the players it fights only them; one
+   * hostile by nature fights any.
+   */
+  foe_of?: string | null;
 };
 
 /** An egg on the map and what is in it. `local` is its LOCAL status bit. */
@@ -322,6 +328,7 @@ export function u6ResistArrestRuntime(store: CreatureStoreRuntime, guard: Server
     c.mode = U6_AI.ASSAULT;
     c.alignment = U6_ALIGNMENT.EVIL;
     c.arrest_of = null;
+    c.foe_of = offenderKey;
     turned += 1;
   }
   return turned;

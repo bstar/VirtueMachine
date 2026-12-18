@@ -33,7 +33,7 @@ function setup(target: ServerCreatureRuntime, rolls: number[], fields: Partial<P
   store.nextId = 0x2000;
   const r = scripted(rolls);
   const blow: PlayerBlowRuntime = {
-    attacker: { type: U6_OBJ_AVATAR, x: 10, y: 10, str: 20, dex: 20, alignment: U6_ALIGNMENT.GOOD },
+    attacker: { key: "p1", type: U6_OBJ_AVATAR, x: 10, y: 10, str: 20, dex: 20, alignment: U6_ALIGNMENT.GOOD },
     weapon: null, hasAmmunition: false, at: { x: target.x, y: target.y },
     target: { kind: "creature", creature: target }, rand: r.rand,
     nameOf: (type) => NAMES[type] ?? "thing", canStand: () => true, ...fields
@@ -53,6 +53,16 @@ function setup(target: ServerCreatureRuntime, rolls: number[], fields: Partial<P
   assert.equal(guard.alignment, U6_ALIGNMENT.CHAOTIC);
   assert.equal(guard.mode, U6_AI.ASSAULT);
   assert.deepEqual([out.karmaLoss, out.hueAndCry, out.exp], [5, true, 0]);
+  assert.equal(guard.foe_of, "p1", "multiplayer: it holds the grudge against the one who struck it");
+  assert.equal(guard.leader ?? null, null, "on watch (AI_10) it takes no Leader");
+}
+
+// A blow from beside one in a combat mode makes the attacker its Leader (C_2337_0A4E keeps it from shooting).
+{
+  const guard = creature(U6_OBJ_GUARD, { mode: U6_AI.ASSAULT, alignment: U6_ALIGNMENT.EVIL });
+  const { store, blow } = setup(guard, [17, 3]);
+  u6PlayerBlowRuntime(store, blow);
+  assert.equal(guard.leader, "p1");
 }
 
 // A guard in plate (0x016, 7 points) and a helm (0x003, 3): rand(1, 10) of armour comes off the blow's 4.

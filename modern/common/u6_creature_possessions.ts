@@ -5,6 +5,7 @@
  * order. Pure: every roll goes through `rand` (OSI_rand).
  */
 
+import { u6DamagePointsRuntime, u6WeaponRangeRuntime } from "./u6_combat.ts";
 import { u6MonsterClassRuntime, type U6RandRuntime } from "./u6_creature.ts";
 
 /** OBJ_150: a spell a creature knows, its number in the quality. Equipped and invisible. */
@@ -172,4 +173,32 @@ export function u6CreaturePossessionsRuntime(type: number, rand: U6RandRuntime):
     i <<= 1;
   }
   return out.reverse();
+}
+
+/** OBJ_039: a spell held ready like a weapon, as OBJ_150 is. */
+const OBJ_SPELL_039 = 0x039;
+
+/**
+ * __PickWeapon (C_2337_2C43): what a creature strikes with at `range`
+ * (COMBAT_range to its opponent). Going through what it carries, newest
+ * first, a spell it has ready is cast one time in four (unless SpellFx[13]
+ * forbids magic) when OSI_rand(0, its quality) is under 16; otherwise the
+ * readied weapon that does the most damage and reaches is used. Returns its
+ * index in `possessions`, or -1 for the creature itself.
+ */
+export function u6PickWeaponRuntime(possessions: readonly U6PossessionRuntime[], range: number, noMagic: boolean, rand: U6RandRuntime): number {
+  let chosen = -1;
+  let most = 0;
+  for (let i = 0; i < possessions.length; i += 1) {
+    const item = possessions[i];
+    if (!item.equipped) continue;
+    if ((item.type === OBJ_SPELL_039 || item.type === U6_OBJ_CREATURE_SPELL)
+      && rand(0, 3) === 0 && !noMagic && rand(0, item.qual) < 16) return i;
+    const damage = u6DamagePointsRuntime({ type: item.type, actor: false });
+    if (damage > most && u6WeaponRangeRuntime(item.type) >= range) {
+      most = damage;
+      chosen = i;
+    }
+  }
+  return chosen;
 }

@@ -7,6 +7,7 @@
  * original's order.
  */
 
+import { u6MissileRangeRuntime } from "./u6_missiles.ts";
 import { U6_DIR_INCR_X, U6_DIR_INCR_Y, u6TurnFacingRuntime } from "./u6_vehicle.ts";
 
 export type U6RandRuntime = (lo: number, hi: number) => number;
@@ -49,6 +50,7 @@ export const U6_AI = Object.freeze({
   FINDPATH: 0x81,
   AI_86: 0x86,
   WANDER: 0x8f,
+  BRAWL: 0x99,
   VIGILANTE: 0x9b,
   AI_9A: 0x9a
 });
@@ -272,7 +274,34 @@ export type U6CreatureActorRuntime = {
   direction: number;
   /** IsWalking: which leg a walker's next step swings. */
   walking: boolean;
+  /**
+   * Leader: in a combat mode, the key of the one who struck it from close by
+   * (__DoHit) since its last action; it is itself again after each action.
+   */
+  leader?: string | null;
 };
+
+/** An actor a creature sees, as COMBAT_pickOpponent weighs it. */
+export type U6SeenActorRuntime = {
+  key: string;
+  x: number;
+  y: number;
+  mode: number;
+  /** GetAlignment. */
+  alignment: number;
+  /**
+   * Whether this port lets a creature fight it. One that is not still counts
+   * for the modes that only flee.
+   */
+  fightable: boolean;
+};
+
+/**
+ * What __PickWeapon chose: the item's index in what the creature carries, or
+ * -1 for itself; its type, its __GetWeaponRange, and whether its arrows or
+ * bolts are carried (__TryHit's FindInvType).
+ */
+export type U6CreatureWeaponRuntime = { index: number; type: number; range: number; loaded: boolean };
 
 /** The world a creature acts in. */
 export type U6CreatureWorldRuntime = {
@@ -286,10 +315,19 @@ export type U6CreatureWorldRuntime = {
   /** MapX, MapY: the player the creature acts towards (the nearest one). */
   player: (actor: U6CreatureActorRuntime) => { x: number; y: number };
   /**
-   * The other actors the creature can see (COMBAT_canSee), in the order
-   * COMBAT_pickOpponent goes through them; `mode` is theirs.
+   * The other actors the creature can see (COMBAT_canSee), alive, in the
+   * order COMBAT_pickOpponent goes through them.
    */
-  seen: (actor: U6CreatureActorRuntime) => ReadonlyArray<{ x: number; y: number; mode: number }>;
+  seen: (actor: U6CreatureActorRuntime) => readonly U6SeenActorRuntime[];
+  /** __PickWeapon: its rolls, and the weapon chosen against the opponent (null when there is none). */
+  pickWeapon: (actor: U6CreatureActorRuntime, opponent: U6SeenActorRuntime | null) => U6CreatureWeaponRuntime;
+  /** COMBAT_Missile with no tile: whether a missile from the creature would reach (x, y) within `range`. */
+  missileReaches: (actor: U6CreatureActorRuntime, x: number, y: number, range: number) => boolean;
+  /**
+   * The rest of __TryHit, once the creature has turned to face the opponent:
+   * the blow, its missile and what it does to whoever it strikes.
+   */
+  strike: (actor: U6CreatureActorRuntime, opponent: U6SeenActorRuntime, weapon: U6CreatureWeaponRuntime) => void;
   /**
    * C_1E0F_0664's chair test for a cell: the frame of a chair (OBJ_0FC) on
    * it, 2 for OBJ_147 frame 2, or null when there is no seat.
@@ -348,6 +386,12 @@ export function u6WalkerStepFrameRuntime(args: { frame: number; walking: boolean
 function moveCreature(actor: U6CreatureActorRuntime, x: number, y: number, dir: number, world: U6CreatureWorldRuntime): void {
   actor.x = x;
   actor.y = y;
+  turnCreature(actor, dir, world);
+}
+
+/** SetDirection, then C_1E0F_0664 where the creature stands. */
+function turnCreature(actor: U6CreatureActorRuntime, dir: number, world: U6CreatureWorldRuntime): void {
+  const { x, y } = actor;
   actor.direction = dir & 7;
   if (u6IsFourFrameWalkerRuntime(actor.type)) {
     const step = u6WalkerStepFrameRuntime({ frame: actor.frame, walking: actor.walking, dir, seat: world.seatFacing(x, y, actor.z) });
@@ -425,17 +469,33 @@ export function u6WanderRuntime(actor: U6CreatureActorRuntime, world: U6Creature
   subMov(actor, 5);
 }
 
+/** The modes in which COMBAT_pickOpponent takes anyone, whatever their alignment. */
+const ANY_OPPONENT_MODES: ReadonlySet<number> = new Set([U6_AI.SHY, U6_AI.AI_9A, U6_AI.FEAR, U6_AI.RETREAT, U6_AI.BRAWL]);
+
 /**
- * COMBAT_pickOpponent for the modes that flee (shy, fear, retreat): the
- * nearest actor it sees within eight, whatever its alignment, by straight
- * distance, ties broken by chance; one that is retreating counts only near
- * the player.
+ * COMBAT_pickOpponent (C_2337_2D6E): the nearest actor seen within eight, by
+ * straight distance, ties broken by chance; one that is retreating counts only
+ * within five of the player. In a mode that does not flee, alignment decides
+ * who counts: a NEUTRAL creature fights no one (a vigilante fights the GOOD),
+ * no one fights the NEUTRAL, CHAOTIC spares CHAOTIC, GOOD fights those who
+ * attack players (EVIL, CHAOTIC) and EVIL those who attack monsters (GOOD,
+ * CHAOTIC).
  */
-function pickOpponentToFlee(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): { x: number; y: number } | null {
+export function u6PickOpponentRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): U6SeenActorRuntime | null {
   const player = world.player(actor);
-  let best: { x: number; y: number } | null = null;
+  const anyone = ANY_OPPONENT_MODES.has(actor.mode);
+  const own = actor.alignment;
+  let best: U6SeenActorRuntime | null = null;
   let bestDist2 = 0x7fff;
   for (const other of world.seen(actor)) {
+    if (!anyone) {
+      if (!other.fightable) continue;
+      if (own === U6_ALIGNMENT.NEUTRAL && (actor.mode !== U6_AI.VIGILANTE || other.alignment !== U6_ALIGNMENT.GOOD)) continue;
+      if (own === U6_ALIGNMENT.CHAOTIC && other.alignment === U6_ALIGNMENT.CHAOTIC) continue;
+      if (other.alignment === U6_ALIGNMENT.NEUTRAL) continue;
+      if (own === U6_ALIGNMENT.GOOD && !(other.alignment & 0x20)) continue;
+      if (own === U6_ALIGNMENT.EVIL && !(other.alignment & 0x40)) continue;
+    }
     if (u6CathesusRuntime(actor, other.x, other.y) > 8) continue;
     if (other.mode === U6_AI.RETREAT && u6CathesusRuntime(player, other.x, other.y) > 5) continue;
     const dist2 = (other.x - actor.x) ** 2 + (other.y - actor.y) ** 2;
@@ -448,11 +508,59 @@ function pickOpponentToFlee(actor: U6CreatureActorRuntime, world: U6CreatureWorl
 }
 
 /**
+ * The first part of __TryHit (C_2337_214D) for a creature: with no arrows or
+ * bolts for its bow or crossbow it does nothing; otherwise it turns to face
+ * the target, the longer way (a centaur, OBJ_170..OBJ_174, raises its arms),
+ * and strikes (`world.strike`). The range is already known to be enough.
+ */
+export function u6CreatureTryHitRuntime(actor: U6CreatureActorRuntime, opponent: U6SeenActorRuntime, weapon: U6CreatureWeaponRuntime, world: U6CreatureWorldRuntime): void {
+  if (!weapon.loaded) return;
+  const dx = opponent.x - actor.x;
+  const dy = opponent.y - actor.y;
+  let dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 6 : 2) : (dy < 0 ? 0 : 4);
+  const type = actor.type & 0x3ff;
+  if (type === 0x19c) dir = ((actor.direction & 6) ^ dir) & 2 ? actor.direction : dir ^ 2;
+  turnCreature(actor, dir, world);
+  if (type >= 0x170 && type <= 0x174) actor.frame = (actor.frame & 0xc) + 2;
+  world.strike(actor, opponent, weapon);
+}
+
+/**
+ * COMBAT_AI_Assault (C_2337_2F3E): the creature picks its opponent and its
+ * weapon. With the opponent in the weapon's reach and a missile's way clear
+ * it strikes, for ten; in reach but with no way clear, it steps aside, to a
+ * side of the line between them chosen by chance; out of reach it goes after
+ * them (one in AI_FRONT stands). With no opponent it wanders (or stands).
+ */
+export function u6AssaultRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  const opponent = u6PickOpponentRuntime(actor, world);
+  const weapon = world.pickWeapon(actor, opponent);
+  if (!opponent) {
+    if (actor.mode === U6_AI.FRONT) subMov(actor, 5);
+    else u6WanderRuntime(actor, world);
+    return;
+  }
+  const dx = opponent.x - actor.x;
+  const dy = opponent.y - actor.y;
+  if (Math.abs(dx) < 8 && Math.abs(dy) < 8 && u6MissileRangeRuntime(dx, dy) <= weapon.range) {
+    if (world.missileReaches(actor, opponent.x, opponent.y, weapon.range)) {
+      u6CreatureTryHitRuntime(actor, opponent, weapon, world);
+      subMov(actor, 10);
+      return;
+    }
+    if (world.rand(0, 1)) u6TryMoveToRuntime(actor, actor.x - dy, dx + actor.y, world);
+    else u6TryMoveToRuntime(actor, dy + actor.x, actor.y - dx, world);
+    return;
+  }
+  if (actor.mode === U6_AI.FRONT) subMov(actor, 5);
+  else u6TryMoveToRuntime(actor, opponent.x, opponent.y, world);
+}
+
+/**
  * COMBAT_AI_Retreat for a shy or frightened creature: it does nothing far
  * from the player; it steps away from anyone within three; a good one that
  * is only frightened goes to the player; otherwise it wanders. A frightened
- * one that cannot get away turns on its foe (COMBAT_AI_Assault), which waits
- * on combat: it stands.
+ * one that cannot get away turns on its foe (COMBAT_AI_Assault).
  */
 export function u6RetreatRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
   const player = world.player(actor);
@@ -460,7 +568,7 @@ export function u6RetreatRuntime(actor: U6CreatureActorRuntime, world: U6Creatur
     actor.points = 0;
     return;
   }
-  const opponent = pickOpponentToFlee(actor, world);
+  const opponent = u6PickOpponentRuntime(actor, world);
   if (!opponent) {
     u6WanderRuntime(actor, world);
     return;
@@ -469,7 +577,10 @@ export function u6RetreatRuntime(actor: U6CreatureActorRuntime, world: U6Creatur
   const dy = opponent.y - actor.y;
   if (Math.abs(dx) < 3 && Math.abs(dy) < 3) {
     const before = actor.points;
-    if (!u6TryMoveToRuntime(actor, actor.x - dx, actor.y - dy, world)) actor.points = before;
+    if (!u6TryMoveToRuntime(actor, actor.x - dx, actor.y - dy, world)) {
+      actor.points = before;
+      if (actor.mode !== U6_AI.SHY && actor.mode !== U6_AI.AI_9A) u6AssaultRuntime(actor, world);
+    }
     return;
   }
   if (actor.alignment === U6_ALIGNMENT.GOOD && actor.mode !== U6_AI.SHY) {
@@ -528,7 +639,8 @@ export function u6ArrestStepRuntime(actor: U6CreatureActorRuntime, world: U6Crea
 /** The modes this port has turns for; any other only rests (the dispatch's default). */
 export function u6CreatureModePortedRuntime(mode: number): boolean {
   return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.FEAR || mode === U6_AI.MOTIONLESS
-    || mode === U6_AI.AI_0F || mode === U6_AI.AI_10 || mode === U6_AI.ARREST || mode === U6_AI.FINDPATH;
+    || mode === U6_AI.AI_0F || mode === U6_AI.AI_10 || mode === U6_AI.ARREST || mode === U6_AI.FINDPATH
+    || mode === U6_AI.ASSAULT || mode === U6_AI.VIGILANTE;
 }
 
 /**
@@ -548,6 +660,10 @@ export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6Cre
     case U6_AI.FEAR:
       u6RetreatRuntime(actor, world);
       break;
+    case U6_AI.ASSAULT:
+    case U6_AI.VIGILANTE:
+      u6AssaultRuntime(actor, world);
+      break;
     case U6_AI.AI_0F:
     case U6_AI.AI_10:
       u6PatrolRuntime(actor, world);
@@ -562,6 +678,8 @@ export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6Cre
       subMov(actor, 5);
   }
   if (actor.points === before) subMov(actor, 10);
+  // C_1E0F_3E6A's Leader[objNum] = objNum, for the modes C_2337_0A4E heeds.
+  if (actor.mode > U6_AI.FOLLOW && actor.mode < U6_AI.AI_10) actor.leader = null;
 }
 
 /** C_1E0F_4E0A's refill as a round ends: DEXTE, less what was overspent. */
