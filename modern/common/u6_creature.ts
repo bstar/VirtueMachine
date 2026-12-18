@@ -301,6 +301,8 @@ export type U6SeenActorRuntime = {
    * for the modes that only flee.
    */
   fightable: boolean;
+  /** STREN + DEXTE + INTEL, as COMBAT_AI_Bersek weighs it. */
+  might: number;
 };
 
 /**
@@ -780,11 +782,88 @@ export function u6ArrestStepRuntime(actor: U6CreatureActorRuntime, world: U6Crea
   return chosen && Math.abs(target.x - actor.x) <= 1 && Math.abs(target.y - actor.y) <= 1;
 }
 
+/** COMBAT_AI_Bersek's alignment test: GOOD takes on EVIL, EVIL takes on GOOD, CHAOTIC spares CHAOTIC and NEUTRAL; NEUTRAL anyone. */
+function bersekFoe(own: number, other: number): boolean {
+  if (own === U6_ALIGNMENT.GOOD && other !== U6_ALIGNMENT.EVIL) return false;
+  if (own === U6_ALIGNMENT.EVIL && other !== U6_ALIGNMENT.GOOD) return false;
+  if (own === U6_ALIGNMENT.CHAOTIC && (other === U6_ALIGNMENT.CHAOTIC || other === U6_ALIGNMENT.NEUTRAL)) return false;
+  return true;
+}
+
+/**
+ * COMBAT_AI_Bersek (C_2337_3C3A): the creature goes for the mightiest
+ * (STREN + DEXTE + INTEL, the first of equals) it sees within eight that its
+ * alignment takes on. In its weapon's reach with a missile's way clear it
+ * strikes, for ten; in reach with no way clear it steps aside; out of reach
+ * it goes after them. When it cannot step, or sees no one, it assaults
+ * (COMBAT_AI_Assault). Whatever it did, it spends five more.
+ */
+export function u6BersekRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  let foe: U6SeenActorRuntime | null = null;
+  let most = 0;
+  for (const other of world.seen(actor)) {
+    if (!other.fightable || u6CathesusRuntime(actor, other.x, other.y) > 8 || !bersekFoe(actor.alignment, other.alignment)) continue;
+    if (other.might > most) {
+      most = other.might;
+      foe = other;
+    }
+  }
+  if (!foe) {
+    u6AssaultRuntime(actor, world);
+    subMov(actor, 5);
+    return;
+  }
+  const weapon = world.pickWeapon(actor, foe);
+  const dx = foe.x - actor.x;
+  const dy = foe.y - actor.y;
+  let to = { x: foe.x, y: foe.y };
+  if (Math.abs(dx) < 8 && Math.abs(dy) < 8 && u6MissileRangeRuntime(dx, dy) <= weapon.range) {
+    if (world.missileReaches(actor, foe.x, foe.y, weapon.range)) {
+      u6CreatureTryHitRuntime(actor, foe, weapon, world);
+      subMov(actor, 10);
+      subMov(actor, 5);
+      return;
+    }
+    to = world.rand(0, 1) ? { x: actor.x - dy, y: actor.y + dx } : { x: actor.x + dy, y: actor.y - dx };
+  }
+  const points = actor.points;
+  if (!u6TryMoveToRuntime(actor, to.x, to.y, world)) {
+    actor.points = points;
+    u6AssaultRuntime(actor, world);
+  }
+  subMov(actor, 5);
+}
+
+/**
+ * COMBAT_AI_Immobile (C_2337_42EE): a creature rooted to the spot (a reaper)
+ * tries sixteen cells within four at random for one it sees that is neither
+ * of its alignment nor NEUTRAL, and strikes the first if its weapon reaches,
+ * for ten; a NEUTRAL one never strikes. Otherwise it spends five.
+ */
+export function u6ImmobileRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  if (actor.alignment !== U6_ALIGNMENT.NEUTRAL) {
+    for (let i = 0; i < 16; i += 1) {
+      const x = actor.x + world.rand(0, 8) - 4;
+      const y = actor.y + world.rand(0, 8) - 4;
+      const at = world.seen(actor).find((other) => other.x === x && other.y === y);
+      if (at && at.fightable && at.alignment !== actor.alignment && at.alignment !== U6_ALIGNMENT.NEUTRAL) {
+        const weapon = world.pickWeapon(actor, at);
+        // __TryHit's own range test: out of reach, the blow is not struck, but the turn is spent.
+        if (u6MissileRangeRuntime(x - actor.x, y - actor.y) <= weapon.range) u6CreatureTryHitRuntime(actor, at, weapon, world);
+        subMov(actor, 10);
+        return;
+      }
+    }
+  }
+  subMov(actor, 5);
+}
+
 /** The modes this port has turns for; any other only rests (the dispatch's default). */
 export function u6CreatureModePortedRuntime(mode: number): boolean {
   return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.FEAR || mode === U6_AI.RETREAT || mode === U6_AI.MOTIONLESS
     || mode === U6_AI.AI_0F || mode === U6_AI.AI_10 || mode === U6_AI.ARREST || mode === U6_AI.FINDPATH
-    || mode === U6_AI.ASSAULT || mode === U6_AI.VIGILANTE || mode === U6_AI.LIKE || mode === U6_AI.UNFRIENDLY;
+    || mode === U6_AI.ASSAULT || mode === U6_AI.VIGILANTE || mode === U6_AI.LIKE || mode === U6_AI.UNFRIENDLY
+    || mode === U6_AI.BERSEK || mode === U6_AI.IMMOBILE;
 }
 
 /**
@@ -808,6 +887,12 @@ export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6Cre
     case U6_AI.ASSAULT:
     case U6_AI.VIGILANTE:
       u6AssaultRuntime(actor, world);
+      break;
+    case U6_AI.BERSEK:
+      u6BersekRuntime(actor, world);
+      break;
+    case U6_AI.IMMOBILE:
+      u6ImmobileRuntime(actor, world);
       break;
     case U6_AI.LIKE:
       u6LikeRuntime(actor, world);

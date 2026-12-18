@@ -22,6 +22,8 @@ import {
   u6TwoPartStepRuntime,
   u6WalkerStepFrameRuntime,
   u6CreatureTurnFrameRuntime,
+  u6BersekRuntime,
+  u6ImmobileRuntime,
   type U6CreatureActorRuntime,
   u6CreatureTalkRefusalRuntime,
   type U6CreatureWeaponRuntime,
@@ -125,7 +127,7 @@ function horse(over: Partial<U6CreatureActorRuntime> = {}): U6CreatureActorRunti
   return { type: U6_OBJ_HORSE, frame: 6, x: 10, y: 10, z: 0, mode: U6_AI.GRAZE, comMode: U6_AI.GRAZE, points: 27, dex: 27, hp: 60, level: 2, alignment: 0, direction: 0, walking: false, ...over };
 }
 function playerAt(x: number, y: number, over: Partial<U6SeenActorRuntime> = {}): U6SeenActorRuntime {
-  return { key: "p1", x, y, mode: U6_AI.COMMAND, alignment: U6_ALIGNMENT.GOOD, fightable: true, ...over };
+  return { key: "p1", x, y, mode: U6_AI.COMMAND, alignment: U6_ALIGNMENT.GOOD, fightable: true, might: 30, ...over };
 }
 function world(rand: (lo: number, hi: number) => number, over: Partial<U6CreatureWorldRuntime> = {}): U6CreatureWorldRuntime {
   return {
@@ -417,6 +419,46 @@ assert.equal(u6BornDirectionRuntime(U6_AI.GRAZE, 6), 6);
   assert.deepEqual(talkTo(U6_OBJ_GUARD, U6_AI.AI_10, U6_ALIGNMENT.EVIL), ["", "No response"]);
   assert.deepEqual(talkTo(0x1ae, U6_AI.GRAZE, U6_ALIGNMENT.GOOD), ["Funny, no response."]);
   assert.deepEqual(talkTo(0x16a, 0, U6_ALIGNMENT.NEUTRAL), ["Funny, no response."]);
+}
+
+
+// A berserker goes for the mightiest it takes on within eight, and always spends five more.
+{
+  const struck: string[] = [];
+  const weak = playerAt(11, 10, { key: "weak", might: 20 });
+  const strong = playerAt(10, 11, { key: "strong", might: 50 });
+  const far = playerAt(19, 10, { key: "far", might: 90 });
+  const friend = playerAt(9, 10, { key: "friend", might: 99, alignment: U6_ALIGNMENT.EVIL });
+  const b = horse({ mode: U6_AI.BERSEK, alignment: U6_ALIGNMENT.EVIL });
+  u6BersekRuntime(b, world(scripted([]).rand, { seen: () => [weak, friend, far, strong], strike: (_a, o) => { struck.push(o.key); } }));
+  assert.deepEqual(struck, ["strong"]);
+  assert.equal(b.points, 27 - 10 - 5);
+  // Out of reach it goes after them, paying for the cell it leaves, then five.
+  const c = horse({ mode: U6_AI.BERSEK, alignment: U6_ALIGNMENT.EVIL });
+  u6BersekRuntime(c, world(scripted([0, 1]).rand, { seen: () => [playerAt(14, 10)] }));
+  assert.deepEqual([c.x, c.points], [11, 27 - 5 - 5]);
+  // A NEUTRAL berserker takes on anyone it may fight.
+  const n = horse({ mode: U6_AI.BERSEK, alignment: U6_ALIGNMENT.NEUTRAL });
+  const hits: string[] = [];
+  u6BersekRuntime(n, world(scripted([]).rand, { seen: () => [friend, weak], strike: (_a, o) => { hits.push(o.key); } }));
+  assert.deepEqual(hits, ["friend"]);
+}
+
+// One immobile tries sixteen cells within four for a foe it sees; a NEUTRAL one never strikes.
+{
+  const struck: string[] = [];
+  const r = horse({ type: 0x15b, mode: U6_AI.IMMOBILE, alignment: U6_ALIGNMENT.EVIL });
+  // Two misses, then (11, 10): x 10 + 5 - 4, y 10 + 4 - 4.
+  u6ImmobileRuntime(r, world(scripted([0, 0, 8, 8, 5, 4]).rand, {
+    seen: () => [playerAt(11, 10)], strike: (_a, o) => { struck.push(o.key); }
+  }));
+  assert.deepEqual([struck, r.points, r.x], [["p1"], 17, 10]);
+  const out = horse({ type: 0x15b, mode: U6_AI.IMMOBILE, alignment: U6_ALIGNMENT.EVIL });
+  u6ImmobileRuntime(out, world(scripted([8, 4]).rand, { seen: () => [playerAt(14, 10)] }));
+  assert.equal(out.points, 17, "out of its weapon's reach it does not strike, but spends ten");
+  const neutral = horse({ type: 0x15b, mode: U6_AI.IMMOBILE, alignment: U6_ALIGNMENT.NEUTRAL });
+  u6ImmobileRuntime(neutral, world(scripted([]).rand, { seen: () => [playerAt(11, 10)] }));
+  assert.equal(neutral.points, 22);
 }
 
 console.log("u6_creature_test: ok");

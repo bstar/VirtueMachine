@@ -2506,15 +2506,22 @@ function playerSeen(p: CreatureRoundPlayer): boolean {
 function creatureSeen(actor: ServerCreatureRuntime, players: readonly CreatureRoundPlayer[]): U6SeenActorRuntime[] {
   return [
     ...players.filter((p) => p.z === actor.z && playerSeen(p)).map((p) => ({
-      key: p.key, x: p.x, y: p.y, mode: U6_AI.COMMAND, alignment: U6_ALIGNMENT.GOOD, fightable: !actor.foe_of || actor.foe_of === p.key
+      key: p.key, x: p.x, y: p.y, mode: U6_AI.COMMAND, alignment: U6_ALIGNMENT.GOOD, fightable: !actor.foe_of || actor.foe_of === p.key,
+      might: playerMight(p)
     })),
     ...(state.npcStates || []).filter((npc) => npc.z === actor.z).map((npc, i) => ({
-      key: `npc:${i}`, x: npc.x, y: npc.y, mode: U6_AI.MOTIONLESS, alignment: U6_ALIGNMENT.NEUTRAL, fightable: false
+      key: `npc:${i}`, x: npc.x, y: npc.y, mode: U6_AI.MOTIONLESS, alignment: U6_ALIGNMENT.NEUTRAL, fightable: false, might: 0
     })),
     ...creatures.creatures.filter((c) => c !== actor && c.z === actor.z && !(c.type === 0x165 && c.frame === 0)).map((c) => ({
-      key: `creature:${c.id}`, x: c.x, y: c.y, mode: c.mode, alignment: c.alignment, fightable: true
+      key: `creature:${c.id}`, x: c.x, y: c.y, mode: c.mode, alignment: c.alignment, fightable: true, might: c.str + c.dex + c.int
     }))
   ];
+}
+
+/** STREN + DEXTE + INTEL of a player character, as COMBAT_AI_Bersek weighs it. */
+function playerMight(p: CreatureRoundPlayer): number {
+  const { stats } = p.character.progress as AvatarProgressRuntime;
+  return stats.str + stats.dex + stats.int;
 }
 
 /** A player character as a creature's blow strikes it. */
