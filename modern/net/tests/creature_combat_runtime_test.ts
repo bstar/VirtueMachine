@@ -270,6 +270,16 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   // Each step, each path in turn enters a cell (Missiles collects every actor on it once).
   assert.equal(swept.join(" "), "12,10 12,10 12,10 12,10 12,10 12,11 12,9 12,11 13,10 13,10 13,11 13,9 13,11 13,9 13,12 13,8 14,10 14,9 14,11 14,8 14,12");
 
+  // A fire field (C_1944_27AF) is laid where its missile comes down: on the Avatar, or short of it at a wall.
+  const fire = (qual: number) => creature(SERPENT, { possessions: [{ type: 0x150, frame: 0, qual, quan: 1, equipped: true, invisible: true as const }] });
+  const field = setup(fire(0x33), avatar(14, 10), [], { weapon: WIND });
+  assert.deepEqual(u6CreatureBlowRuntime(field.store, field.blow), {
+    text: "", missile: { from: { x: 11, y: 10 }, to: { x: 14, y: 10 }, tile: 0x17e, range: 8 }, struckPlayers: [], field: { type: 0x13d, x: 14, y: 10 }
+  });
+  const walled = setup(fire(0x33), avatar(14, 10), [], { weapon: WIND });
+  walled.blow.missile.enters = (x) => x < 13;
+  assert.deepEqual(u6CreatureBlowRuntime(walled.store, walled.blow)?.field, { type: 0x13d, x: 13, y: 10 });
+
   // Someone this port does not strike yet in its path: nothing is cast or rolled.
   const held = setup(serpent(), avatar(14, 10), [], { weapon: WIND });
   held.blow.missile.sweep = (x, y) => ({ actors: x === 13 && y === 10 ? [{ order: -1, foe: null }] : [], enters: true });

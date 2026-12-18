@@ -2639,6 +2639,7 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
   if (blow.wind) {
     noteWorldEffect({ kind: "wind", from: { ...blow.wind.from, z }, to: { ...blow.wind.to, z }, tile: blow.wind.tile }, null);
   }
+  if (blow.field) layField(blow.field.type, blow.field.x, blow.field.y, z);
   const lines = u6ConsoleLinesRuntime(blow.text);
   if (!lines.length) return;
   for (const c of charactersSeeing({ x: actor.x, y: actor.y, z })) {
@@ -2680,6 +2681,23 @@ function creatureSweepCell(x: number, y: number, z: number, adjacent: boolean, p
     ...(state.npcStates || []).filter((npc) => npc.z === z && npc.x === x && npc.y === y).map(() => ({ order: -1, foe: null }))
   ];
   return { actors, enters: missileEnters(x, y, z, adjacent) };
+}
+
+let fieldObjectSeq = 0;
+
+/**
+ * C_1944_27AF's field: AddObj (status 0, so it stays) where the missile came
+ * down, deleted again unless C_1E0F_000F lets it stand there. An actor on
+ * the cell, but for the small ones, refuses it.
+ */
+function layField(type: number, x: number, y: number, z: number): void {
+  if (!state.worldObjects || !creatureCanStand({ type, frame: 0 }, x, y, z, null)) return;
+  fieldObjectSeq += 1;
+  spawnMapObjectRuntime(state, {
+    type, frame: 0, x, y, z, amount: 1, status: 0,
+    objectKey: `field:${Date.now().toString(36)}:${fieldObjectSeq}`, baseTiles: worldBaseTiles()
+  });
+  refreshWorldObjectIndexes(state);
 }
 
 /** Offenders a guard has caught, waiting on their answer (C_1E0F_3B60's CON_getch): the guard's id, by character id. */

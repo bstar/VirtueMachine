@@ -48,6 +48,7 @@ assert.equal(u6CreatureEggPortedRuntime({ type: 0x171, qual: U6_AI.ASSAULT, quan
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x159, qual: U6_AI.ASSAULT, quan: 1 }), true, "a squid casts magic arrow and lightning");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x157, qual: U6_AI.ASSAULT, quan: 1 }), true, "insects");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x163, qual: U6_AI.ASSAULT, quan: 1 }), true, "a gazer casts sleep, paralyze and charm");
+assert.equal(u6CreatureEggPortedRuntime({ type: 0x15a, qual: U6_AI.ASSAULT, quan: 1 }), true, "a sea serpent casts fireball, flame wind and fire field");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x19b, qual: U6_AI.ASSAULT, quan: 1 }), false, "a dragon knows more");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x17a, qual: U6_AI.GRAZE, quan: 1 }), false);
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x15f, qual: U6_AI.ASSAULT, quan: 3 }), true, "wolves that assault");

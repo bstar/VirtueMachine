@@ -98,6 +98,11 @@ export type CreatureBlowResultRuntime = {
   text: string;
   /** The missile flown, for drawing. */
   missile: BlowMissileRuntime | null;
+  /**
+   * A field (C_1944_27AF) laid where the missile came down: AddObj, kept
+   * only if C_1E0F_000F lets it stand on the cell, else deleted.
+   */
+  field?: { type: number; x: number; y: number };
   /** A magic wind blown at `to`, for drawing. */
   wind?: { from: { x: number; y: number }; to: { x: number; y: number }; tile: number };
   /** The player characters struck: their stats may have changed. */
@@ -108,11 +113,12 @@ export type CreatureBlowResultRuntime = {
 const UNPORTED_CLASSES: ReadonlySet<number> = new Set([0x00, 0x08, 0x17]);
 /** Spells, wands, the glass sword, the triple crossbow, the boomerang, and the weapons C_2337_0B99 takes from the attacker. */
 const UNPORTED_WEAPONS: ReadonlySet<number> = new Set([0x039, 0x150, 0x04f, 0x050, U6_OBJ_GLASS_SWORD, 0x032, 0x031, 0x053, 0x05b]);
-/** SPELL_11, SPELL_12, SPELL_14, SPELL_22, SPELL_44, SPELL_45, SPELL_50, SPELL_53. */
+/** SPELL_11, SPELL_12, SPELL_14, SPELL_22, SPELL_33, SPELL_44, SPELL_45, SPELL_50, SPELL_53. */
 const SPELL_MAGIC_ARROW = 0x11;
 const SPELL_POISON = 0x12;
 const SPELL_SLEEP = 0x14;
 const SPELL_FIREBALL = 0x22;
+const SPELL_FIRE_FIELD = 0x33;
 const SPELL_LIGHTNING = 0x44;
 const SPELL_PARALYZE = 0x45;
 const SPELL_CHARM = 0x50;
@@ -135,6 +141,10 @@ type SpellTargetRuntime = { type: number; str: number; dex: number; int: number 
  * after. One that ails gives the ailment it lays on, or null.
  */
 type CreatureSpellRuntime = { tile: number } & ({
+  /** A field laid where the missile comes down (C_1944_27AF): the field's type. */
+  kind: "field";
+  field: number;
+} | {
   /** A missile at the opponent, or a magic wind (C_1944_3DB8) that strikes every actor it sweeps over. */
   kind: "harm" | "wind";
   damage: (caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime) => number | null;
@@ -171,6 +181,8 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   }],
   // C_1944_1232: 1 to 20, twice that to a class fire burns double, nothing to one it does not harm.
   [SPELL_FIREBALL, { kind: "harm", tile: 0x17e, damage: fireDamage, told: () => 1, weighFirst: false }],
+  // C_1944_27AF: a fire field (OBJ_13D).
+  [SPELL_FIRE_FIELD, { kind: "field", tile: 0x17e, field: 0x13d }],
   // C_1944_3DB8: C_1944_1232 on each actor the wind sweeps over.
   [SPELL_FLAME_WIND, { kind: "wind", tile: 0x18d, damage: fireDamage, told: () => 1, weighFirst: false }],
   [SPELL_LIGHTNING, { kind: "harm", tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }],
@@ -300,7 +312,8 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
 /**
  * __TryHit's spell (OBJ_150, which costs no magic): C_1944_43D5 casts it
  * with the console off (TextOn 0), so only LooseHP's own text is seen.
- * C_1944_12FC flies its missile at the opponent, up to eight cells; on
+ * C_1944_12FC flies its missile at the opponent, up to eight cells (a
+ * field spell, C_1944_27AF, lays its field where it comes down); on
  * reaching it the spell strikes the opponent itself, whatever stands
  * between, for the points `CREATURE_SPELLS` gives (LooseHP). A spell that
  * does harm angers a creature struck
@@ -319,6 +332,10 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
     enters: (tx, ty, adjacent) => blow.missile.enters(tx, ty, adjacent)
   });
   out.missile = { from, to: flight.reached ? { x: at.x, y: at.y } : flight.ends[0], tile: spell.tile, range: SPELL_RANGE };
+  if (spell.kind === "field") {
+    out.field = { type: spell.field, ...out.missile.to };
+    return out;
+  }
   if (!flight.reached) return out;
   const target = blow.target;
   if (spell.kind === "ail") {
