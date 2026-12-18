@@ -32,6 +32,7 @@ import {
   type U6EmbryoRuntime,
   type U6RandRuntime
 } from "../common/u6_creature.ts";
+import { u6CreaturePossessionsRuntime, type U6PossessionRuntime } from "../common/u6_creature_possessions.ts";
 
 /** Creature ids start past the objlist's 256 actors, and never repeat while the server runs. */
 export const CREATURE_ID_FIRST = 0x1000;
@@ -48,6 +49,8 @@ export type ServerCreatureRuntime = U6CreatureActorRuntime & {
   egg_key: string;
   /** For a guard making an arrest (AI_ARREST): the character it is after. */
   arrest_of: string | null;
+  /** What it carries (C_2E2D_00BE), rolled as it hatched. */
+  possessions: U6PossessionRuntime[];
 };
 
 /** An egg on the map and what is in it. `local` is its LOCAL status bit. */
@@ -196,11 +199,13 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
     rand: deps.rand,
     born: (type) => {
       const stats = u6CreatureStatsRuntime(type, deps.rand);
+      // EGG_generate rolls the stats, then what the creature carries.
+      const possessions = u6CreaturePossessionsRuntime(type, deps.rand);
       const creature: ServerCreatureRuntime = {
         id: store.nextId++, type, frame: u6IsTwoPartAnimalRuntime(type) ? U6_TWO_PART_BORN_FRAME : 0,
         x: egg.x, y: egg.y, z: egg.z, mode: 0, points: stats.dex, dex: stats.dex,
         alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: egg.key,
-        direction: 0, walking: false, arrest_of: null
+        direction: 0, walking: false, arrest_of: null, possessions
       };
       born.push(creature);
       return creature;

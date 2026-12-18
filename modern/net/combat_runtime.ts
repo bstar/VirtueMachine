@@ -245,7 +245,8 @@ function looseHp(store: CreatureStoreRuntime, blow: PlayerBlowRuntime, creature:
     const y = creature.y + blow.rand(0, 2) - 1;
     if (!blow.canStand(creature, x, y)) continue;
     // CloneObject; AddMonster leaves the slot's old level, the parent's here.
-    store.creatures.push({ ...creature, id: store.nextId++, x, y, points: 0, arrest_of: null });
+    // CloneObject copies the actor, not what it carries.
+    store.creatures.push({ ...creature, id: store.nextId++, x, y, points: 0, arrest_of: null, possessions: [] });
     return { text: "Slime divides!\n", exp: 0 };
   }
   return { text: "", exp: 0 };

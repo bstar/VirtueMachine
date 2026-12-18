@@ -23,7 +23,7 @@ const NAMES: Record<number, string> = { [U6_OBJ_GUARD]: "guard", [SLIME]: "slime
 function creature(type: number, fields: Partial<ServerCreatureRuntime> = {}): ServerCreatureRuntime {
   return {
     id: 0x1000, type, frame: 0, x: 11, y: 10, z: 0, mode: U6_AI.AI_10, points: 0, dex: 20, alignment: U6_ALIGNMENT.NEUTRAL,
-    direction: 0, walking: false, str: 30, int: 9, hp: 100, level: 4, egg_key: "e", arrest_of: null, ...fields
+    direction: 0, walking: false, str: 30, int: 9, hp: 100, level: 4, egg_key: "e", arrest_of: null, possessions: [], ...fields
   };
 }
 

@@ -85,6 +85,7 @@ const {
   U6_AI, U6_ALIGNMENT, U6_OBJ_CHAIR, U6_OBJ_GUARD, u6CreatureTalkRefusalRuntime, U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, U6_OBJ_SEAT_147,
   u6CreatureStatsRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
 }: typeof import("../common/u6_creature.ts") = require("../common/u6_creature.ts");
+const { u6CreaturePossessionsRuntime }: typeof import("../common/u6_creature_possessions.ts") = require("../common/u6_creature_possessions.ts");
 const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
   refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime
@@ -2568,7 +2569,7 @@ function dismountHorse(character: ServerCharacterRuntime, at: CellRuntime = (cha
   const horse: ServerCreatureRuntime = {
     id: creatures.nextId++, type: U6_OBJ_HORSE, frame: 6, x, y, z, mode: 0, points: stats.dex, dex: stats.dex,
     alignment: stats.alignment, str: stats.str, int: stats.int, hp: stats.hp, level: stats.level, egg_key: "",
-    direction: 0, walking: false, arrest_of: null
+    direction: 0, walking: false, arrest_of: null, possessions: u6CreaturePossessionsRuntime(U6_OBJ_HORSE, osiRand)
   };
   for (let i = 0; i < 3; i += 1) {
     for (let j = 0; j < 3; j += 1) {
