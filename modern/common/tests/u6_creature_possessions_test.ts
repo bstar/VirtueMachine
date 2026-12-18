@@ -25,13 +25,14 @@ assert.deepEqual(u6CreaturePossessionsRuntime(0x100, scripted([]).rand), []);
   const s = scripted([1, 20, 1, 1, 2, 1, 1, 10, 11]);
   const got = u6CreaturePossessionsRuntime(U6_OBJ_GUARD, s.rand);
   assert.deepEqual(s.asked, [[1, 2], [12, 24], [1, 4], [1, 2], [1, 4], [1, 8], [1, 2], [1, 30], [1, 30]]);
+  // In FindInv's order: the last added first.
   assert.deepEqual(got, [
-    { type: 0x02a, frame: 0, qual: 0, quan: 0, equipped: true },
-    { type: 0x038, frame: 0, qual: 0, quan: 20, equipped: false },
-    { type: 0x02f, frame: 0, qual: 0, quan: 0, equipped: true },
-    { type: 0x016, frame: 0, qual: 0, quan: 1, equipped: true },
+    { type: 0x058, frame: 0, qual: 0, quan: 21, equipped: false },
     { type: 0x003, frame: 0, qual: 0, quan: 1, equipped: true },
-    { type: 0x058, frame: 0, qual: 0, quan: 21, equipped: false }
+    { type: 0x016, frame: 0, qual: 0, quan: 1, equipped: true },
+    { type: 0x02f, frame: 0, qual: 0, quan: 0, equipped: true },
+    { type: 0x038, frame: 0, qual: 0, quan: 20, equipped: false },
+    { type: 0x02a, frame: 0, qual: 0, quan: 0, equipped: true }
   ]);
 }
 
@@ -64,16 +65,16 @@ assert.deepEqual(u6CreaturePossessionsRuntime(0x100, scripted([]).rand), []);
 // gold, food (the number rolled before the kind), a torch and a peer gem.
 {
   const s = scripted([2, 2, 2, 2, 2, 2, 1, 55, 1, 1, 40, 1, 7, 2, 0, 3, 0, 4]);
-  const [chest] = u6CreaturePossessionsRuntime(0x1a8, s.rand);
+  const [chest] = u6CreaturePossessionsRuntime(0x1a8, s.rand).filter((i) => i.type === 0x062);
   assert.deepEqual(s.asked.slice(6), [[1, 2], [1, 100], [0, 1], [0, 3], [1, 100], [0, 3], [1, 10], [0, 2], [0, 3], [1, 6], [0, 10], [1, 4]]);
   assert.deepEqual(chest, {
     type: 0x062, frame: 1, qual: 0, quan: 55, equipped: false,
     contents: [
-      { type: 0x151, frame: 0, qual: 0x16, quan: 0, equipped: false },
-      { type: 0x058, frame: 0, qual: 0, quan: 40, equipped: false },
-      { type: 0x080, frame: 0, qual: 0, quan: 7, equipped: false },
+      { type: 0x04d, frame: 0, qual: 0, quan: 4, equipped: false },
       { type: 0x05a, frame: 0, qual: 0, quan: 3, equipped: false },
-      { type: 0x04d, frame: 0, qual: 0, quan: 4, equipped: false }
+      { type: 0x080, frame: 0, qual: 0, quan: 7, equipped: false },
+      { type: 0x058, frame: 0, qual: 0, quan: 40, equipped: false },
+      { type: 0x151, frame: 0, qual: 0x16, quan: 0, equipped: false }
     ]
   });
 }
@@ -85,7 +86,8 @@ assert.deepEqual(u6CreaturePossessionsRuntime(0x100, scripted([]).rand), []);
   // Three spells, then weapons (4 chances), armour (2), and the purse: gold
   // is rolled but not given, no food, a potion of a rolled kind.
   assert.deepEqual(s.asked.slice(6), [[1, 2], [0, 3], [0, 3], [0, 3], [0, 7]]);
-  assert.deepEqual(got.slice(3), [{ type: 0x113, frame: 5, qual: 0, quan: 1, equipped: false }]);
+  assert.deepEqual(got[0], { type: 0x113, frame: 5, qual: 0, quan: 1, equipped: false });
+  assert.equal(got.length, 4);
   assert.equal(s.left(), 0);
 }
 

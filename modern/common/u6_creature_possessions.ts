@@ -119,13 +119,16 @@ function chestRuntime(cls: number, rand: U6RandRuntime): U6PossessionRuntime {
   if (rand(0, 3) !== 0) into.push(foodRuntime(rand));
   if (rand(0, 3) === 0) into.push(item(OBJ_TORCH, rand(1, 6), false));
   if (rand(0, 10) === 0) into.push(item(OBJ_PEER_GEM, rand(1, 4), false));
+  into.reverse();
   return chest;
 }
 
 /**
- * C_2E2D_00BE for a creature of `type`: its possessions in the order they
- * are added. A type with no class has none (the original would read the
- * entry before the index table).
+ * C_2E2D_00BE for a creature of `type`: its possessions, rolled in the
+ * order they are added, and kept in FindInv's order: AddInvObj links each
+ * new one at the head of its holder's chain, so the last added comes first.
+ * A type with no class has none (the original would read the entry before
+ * the index table).
  */
 export function u6CreaturePossessionsRuntime(type: number, rand: U6RandRuntime): U6PossessionRuntime[] {
   const cls = u6MonsterClassRuntime(type);
@@ -168,5 +171,5 @@ export function u6CreaturePossessionsRuntime(type: number, rand: U6RandRuntime):
     }
     i <<= 1;
   }
-  return out;
+  return out.reverse();
 }
