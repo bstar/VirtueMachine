@@ -51,11 +51,11 @@ function creature(type: number, fields: Partial<ServerCreatureRuntime> = {}): Se
   assert.equal(creatureProtectionRuntime(c), 3);
 }
 
-// Asleep, it lies in its body's shape at frame 0, and wakes to its type at frame 0.
+// Asleep, it lies in its body's shape, and wakes to its type at frame 0.
 {
   const c = creature(WITH_BODY);
   u6CreatureFallAsleepRuntime(c);
-  assert.deepEqual({ type: c.type, frame: c.frame }, { type: 0x155, frame: 0 });
+  assert.deepEqual({ type: c.type, frame: c.frame }, { type: 0x155, frame: 3 });
   assert.ok(u6CreatureIdleRuntime(c));
   assert.ok(u6CreatureWakeRuntime(c));
   assert.deepEqual({ type: c.type, frame: c.frame }, { type: WITH_BODY, frame: 0 });

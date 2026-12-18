@@ -51,7 +51,7 @@ function keepsItsShape(type: number): boolean {
 
 /**
  * SetAsleep and SetTypeUnconscious for a creature that lives: it lies in
- * its body's shape (DeadShape, frame 0) unless its class vanishes
+ * its body's shape (DeadShape, type and frame) unless its class vanishes
  * (MONSTER_1000) or it has none. OrigShapeType, which it wakes to, is its
  * type at frame 0 (AddMonster), or its shape now for those that keep it.
  */
@@ -63,7 +63,7 @@ export function u6CreatureFallAsleepRuntime(c: ServerCreatureRuntime): void {
   const body = c.type !== 0x1ae && remains && remains.type !== c.type && !(u6MonsterFlagsRuntime(c.type) & U6_MONSTER_FLAG.VANISHES) ? remains : null;
   if (body) {
     c.type = body.type;
-    c.frame = 0;
+    c.frame = body.frame;
   }
 }
 
