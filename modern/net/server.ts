@@ -2426,6 +2426,7 @@ function runCreatureRound(): void {
       (tile) => state.worldObjects.terrainType?.[tile & 0x7ff] ?? 0),
     sideBlocked: cellImpassable,
     player: (actor) => nearestPlayerRuntime(players, actor) ?? actor,
+    party: (actor) => players.filter((p) => p.z === actor.z),
     // COMBAT_pickOpponent goes through the party, then the other actors, those alive it can see (COMBAT_canSee).
     seen: (actor) => creatureSeen(actor as ServerCreatureRuntime, players),
     pickWeapon: (actor, opponent) => {

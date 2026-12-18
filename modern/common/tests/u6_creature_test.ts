@@ -133,6 +133,7 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
     terrainPoints: () => 5,
     sideBlocked: () => false,
     player: () => ({ x: 12, y: 10 }),
+    party: () => [],
     seen: () => [],
     pickWeapon: () => ({ index: -1, type: U6_OBJ_HORSE, range: 1, loaded: true }),
     missileReaches: () => true,
@@ -324,6 +325,31 @@ assert.equal(u6BornDirectionRuntime(U6_AI.GRAZE, 6), 6);
   }));
   assert.deepEqual(struck, ["p1"]);
   assert.equal(h.points, 17, "the failed flight is given back; the blow costs ten");
+}
+
+// Like and Unfriendly: by the party, to the player or into assault; otherwise ten away or a rest.
+{
+  const near = { party: () => [{ x: 12, y: 10 }], player: () => ({ x: 12, y: 10 }) };
+  const liking = horse({ mode: U6_AI.LIKE });
+  u6CreatureActRuntime(liking, world(scripted([0, 0]).rand, near));
+  assert.deepEqual([liking.x, liking.points], [11, 22], "rand(0, 1) 0: a step to the player");
+  const roaming = horse({ mode: U6_AI.LIKE });
+  // Not by the party: rand(0, 1) 1 roams; 0 picks y; 1 makes it +10; TryMoveTo (10, 20): h_dir rolled, then 10 of 10 goes down.
+  u6CreatureActRuntime(roaming, world(scripted([1, 0, 1, 0, 10]).rand));
+  assert.deepEqual([roaming.x, roaming.y], [10, 11]);
+  const resting = horse({ mode: U6_AI.LIKE });
+  u6CreatureActRuntime(resting, world(scripted([1, 0]).rand, near));
+  assert.deepEqual([resting.x, resting.points], [10, 22], "by the party, rand 1, then 0 rests");
+
+  const struck: string[] = [];
+  const hostile = horse({ mode: U6_AI.UNFRIENDLY, alignment: U6_ALIGNMENT.EVIL });
+  u6CreatureActRuntime(hostile, world(scripted([0]).rand, {
+    ...near, seen: () => [playerAt(11, 10)], strike: (_a, o) => { struck.push(o.key); }
+  }));
+  assert.deepEqual([hostile.mode, struck, hostile.points], [U6_AI.ASSAULT, ["p1"], 17]);
+  const calm = horse({ mode: U6_AI.UNFRIENDLY, alignment: U6_ALIGNMENT.EVIL });
+  u6CreatureActRuntime(calm, world(scripted([1, 0]).rand, near));
+  assert.deepEqual([calm.mode, calm.x, calm.points], [U6_AI.UNFRIENDLY, 10, 22], "seven in eight it is left alone");
 }
 
 // Retreat: away from anyone within eight; one turn in four a point back, and its own mode once out of the critical quarter.

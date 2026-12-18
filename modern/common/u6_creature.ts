@@ -39,6 +39,8 @@ export const U6_AI = Object.freeze({
   RETREAT: 0x07,
   ASSAULT: 0x08,
   SHY: 0x09,
+  LIKE: 0x0a,
+  UNFRIENDLY: 0x0b,
   GRAZE: 0x0c,
   IMMOBILE: 0x0e,
   /** A guard pacing east and west. */
@@ -319,6 +321,8 @@ export type U6CreatureWorldRuntime = {
   sideBlocked: (x: number, y: number, z: number) => boolean;
   /** MapX, MapY: the player the creature acts towards (the nearest one). */
   player: (actor: U6CreatureActorRuntime) => { x: number; y: number };
+  /** Party: the player characters on the creature's level, for COMBAT_AI_Like and COMBAT_AI_Unfriendly. */
+  party: (actor: U6CreatureActorRuntime) => readonly { x: number; y: number }[];
   /**
    * The other actors the creature can see (COMBAT_canSee), alive, in the
    * order COMBAT_pickOpponent goes through them.
@@ -603,6 +607,47 @@ export function u6RetreatRuntime(actor: U6CreatureActorRuntime, world: U6Creatur
   }
 }
 
+/** Whether any of the party is within three of the creature each way (CLOSE_ENOUGH_S). */
+function partyClose(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): boolean {
+  return world.party(actor).some((p) => Math.abs(p.x - actor.x) < 3 && Math.abs(p.y - actor.y) < 3);
+}
+
+/**
+ * The idle half of COMBAT_AI_Like and COMBAT_AI_Unfriendly: half the time
+ * it heads ten away along a way rolled for, otherwise it rests.
+ */
+function roam(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  const { rand } = world;
+  if (rand(0, 1)) {
+    let { x, y } = actor;
+    if (rand(0, 1)) x += rand(0, 1) ? 10 : -10;
+    else y += rand(0, 1) ? 10 : -10;
+    u6TryMoveToRuntime(actor, x, y, world);
+    return;
+  }
+  subMov(actor, 5);
+}
+
+/** COMBAT_AI_Like (C_2337_407F): beside the party, half the time it goes to the player; otherwise it roams. */
+export function u6LikeRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  if (partyClose(actor, world) && world.rand(0, 1) === 0) {
+    const player = world.player(actor);
+    u6TryMoveToRuntime(actor, player.x, player.y, world);
+    return;
+  }
+  roam(actor, world);
+}
+
+/** COMBAT_AI_Unfriendly (C_2337_41B7): beside the party, one turn in eight it turns to AI_ASSAULT and assaults; otherwise it roams. */
+export function u6UnfriendlyRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  if (partyClose(actor, world) && world.rand(0, 7) === 0) {
+    actor.mode = U6_AI.ASSAULT;
+    u6AssaultRuntime(actor, world);
+    return;
+  }
+  roam(actor, world);
+}
+
 /**
  * A guard on watch (AI_0F, AI_10): half the time it stands; otherwise it
  * steps the way it last went, or back the other way when it cannot (giving
@@ -653,7 +698,7 @@ export function u6ArrestStepRuntime(actor: U6CreatureActorRuntime, world: U6Crea
 export function u6CreatureModePortedRuntime(mode: number): boolean {
   return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.FEAR || mode === U6_AI.RETREAT || mode === U6_AI.MOTIONLESS
     || mode === U6_AI.AI_0F || mode === U6_AI.AI_10 || mode === U6_AI.ARREST || mode === U6_AI.FINDPATH
-    || mode === U6_AI.ASSAULT || mode === U6_AI.VIGILANTE;
+    || mode === U6_AI.ASSAULT || mode === U6_AI.VIGILANTE || mode === U6_AI.LIKE || mode === U6_AI.UNFRIENDLY;
 }
 
 /**
@@ -677,6 +722,12 @@ export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6Cre
     case U6_AI.ASSAULT:
     case U6_AI.VIGILANTE:
       u6AssaultRuntime(actor, world);
+      break;
+    case U6_AI.LIKE:
+      u6LikeRuntime(actor, world);
+      break;
+    case U6_AI.UNFRIENDLY:
+      u6UnfriendlyRuntime(actor, world);
       break;
     case U6_AI.AI_0F:
     case U6_AI.AI_10:
