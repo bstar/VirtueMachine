@@ -268,7 +268,7 @@ The server keeps when each character's steps are paid for, in memory only. A ste
 
 - Every connected player has an area: 40 tiles from `(x − 16) & ~7`, as `AreaX` and `AreaY` are. When a player's area moves, the creatures and hatched eggs outside every player's area are cleared (`C_1184_19AA`). Then the eggs in the moved area hatch if they are not within eight tiles of a player, or are `LOCAL` (`EGG_hatchArea`). A player new to the world hatches its whole area, as the original does on loading (`ForceHatching`).
 - An egg hatches by its hour (`qual / 10`: 1 by day, 2 by night) and its chance (`quan` percent). Its alignment is from `qual % 10`, and each embryo gives a mode (its quality) and a count. The first creature is born on the egg; the rest are teleported nearby, off-screen unless the egg is `LOCAL` or forced, or are lost.
-- Only eggs whose embryos are all horses, or guards that graze or keep watch, hatch so far. The others stay unhatched until their creatures are ported.
+- Only eggs whose embryos are all horses, or guards that graze, keep watch or assault, hatch so far. The others stay unhatched until their creatures are ported.
 - Creatures act as each game minute passes, a round of the original's turns, with rolls from the clock's stream. A creature acts towards the nearest player. Out of every player's area, its points are taken.
 - Creatures are kept in memory only, as the original's temporary actors are gone once the party moves on. A restarted server starts with none, and every egg unhatched.
 - The clock sends the creatures within 24 tiles. Creature ids start at `0x1000`, past the objlist's actors.
@@ -291,7 +291,7 @@ Guards:
 - Y: the thief is put in the Britain jail at 0xe7,0xba; lock picks are taken, a key (quality 9) is put in the desk at 0xeb,0xb7, and the cell door is locked. N: "Then defend thyself, rogue!", 5 karma and the hue and cry again, and the guards turn EVIL in `AI_ASSAULT` and fight (below).
 - Talk to a creature (`TalkDriver`): "No response" when it is fleeing, arresting or hostile (EVIL or CHAOTIC); "Funny, no response." unless it is a guard, wisp or gargoyle, whose shared conversations load by type (`LoadConversation`, converse.b 0x66 to 0x68).
 - Deviations: the clock does not skip to 8:00 after the jailing. The thief takes no steps while the question is pending, as the original waits on it. Only the guards arresting that thief turn on a "No".
-- Not ported yet: townsfolk's `AI_VIGILANTE` (NPCs are not creatures here), and guard eggs in the combat modes.
+- Not ported yet: townsfolk's `AI_VIGILANTE` (NPCs are not creatures here), and guard eggs in the combat modes other than `AI_ASSAULT` (`AI_FRONT`, `AI_FLANK`).
 
 Combat (melee against creatures):
 

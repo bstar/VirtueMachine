@@ -272,12 +272,12 @@ export function remainsViewRuntime(r: CreatureRemainsRuntime): CreatureViewRunti
   return { id: r.id, type: r.type, frame: r.frame, x: r.x, y: r.y, z: r.z, mode: U6_AI.MOTIONLESS, alignment: U6_ALIGNMENT.NEUTRAL, dead: true };
 }
 
-/** The modes a hatched guard may have that this port has turns for: grazing, and pacing on watch. */
-const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0F, U6_AI.AI_10]);
+/** The modes a hatched guard may have that this port has turns for: grazing, pacing on watch, and assault. */
+const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0F, U6_AI.AI_10, U6_AI.ASSAULT]);
 
 /**
  * Whether the port makes an embryo's creatures yet: horses, and guards that
- * graze or keep watch. Guards in the combat modes wait on combat.
+ * graze, keep watch or assault. Guards in the other combat modes wait on them.
  */
 export function u6CreatureEggPortedRuntime(embryo: U6EmbryoRuntime): boolean {
   if (embryo.type === U6_OBJ_HORSE) return true;

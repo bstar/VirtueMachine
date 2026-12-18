@@ -40,7 +40,8 @@ assert.equal(u6ArrestAnswerRuntime(undefined), null);
 // Hatching: horses, and guards that graze or keep watch.
 assert.equal(u6CreatureEggPortedRuntime({ type: U6_OBJ_HORSE, qual: U6_AI.SHY, quan: 1 }), true);
 assert.equal(u6CreatureEggPortedRuntime({ type: U6_OBJ_GUARD, qual: U6_AI.AI_10, quan: 1 }), true);
-assert.equal(u6CreatureEggPortedRuntime({ type: U6_OBJ_GUARD, qual: U6_AI.ASSAULT, quan: 1 }), false);
+assert.equal(u6CreatureEggPortedRuntime({ type: U6_OBJ_GUARD, qual: U6_AI.ASSAULT, quan: 1 }), true);
+assert.equal(u6CreatureEggPortedRuntime({ type: U6_OBJ_GUARD, qual: U6_AI.FRONT, quan: 1 }), false);
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x17a, qual: U6_AI.GRAZE, quan: 1 }), false);
 
 function creature(over: Partial<ServerCreatureRuntime>): ServerCreatureRuntime {
