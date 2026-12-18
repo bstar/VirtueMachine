@@ -222,11 +222,29 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   const frozen = setup(creature(SQUID, spell(0x45)), { kind: "creature", creature: held }, [], { weapon: SPELL });
   assert.equal(u6CreatureBlowRuntime(frozen.store, frozen.blow)?.missile?.tile, 0x17f);
   assert.equal(held.status, U6_NPC_STATUS.PARALYZED);
+
+  // Charm: shrugged off as sleep is (10/2 + 15 - 9 = 11); else it takes the charmer's side and assaults; charmed again, it is freed.
+  const GAZER = 0x163;
+  const grazer = creature(SLUG, { id: 0x1005, x: 13, int: 10, alignment: U6_ALIGNMENT.NEUTRAL, mode: U6_AI.GRAZE, comMode: U6_AI.WANDER });
+  const shrug = setup(creature(GAZER, spell(0x50)), { kind: "creature", creature: grazer }, [10], { weapon: SPELL });
+  u6CreatureBlowRuntime(shrug.store, shrug.blow);
+  assert.equal(grazer.charmed, undefined);
+  const charm = setup(creature(GAZER, spell(0x50)), { kind: "creature", creature: grazer }, [11], { weapon: SPELL });
+  u6CreatureBlowRuntime(charm.store, charm.blow);
+  assert.deepEqual([grazer.charmed, grazer.alignment, grazer.bk_alignment, grazer.mode], [true, U6_ALIGNMENT.EVIL, U6_ALIGNMENT.NEUTRAL, U6_AI.ASSAULT]);
+  const free = setup(creature(GAZER, spell(0x50)), { kind: "creature", creature: grazer }, [20], { weapon: SPELL });
+  u6CreatureBlowRuntime(free.store, free.blow);
+  assert.deepEqual([grazer.charmed, grazer.alignment, grazer.mode], [false, U6_ALIGNMENT.NEUTRAL, U6_AI.WANDER]);
+  // A character charmed stands out of its player's hands.
+  const fool = avatar(14, 10, { int: 10 });
+  const fooled = setup(creature(GAZER, spell(0x50)), fool, [11], { weapon: SPELL });
+  assert.deepEqual(u6CreatureBlowRuntime(fooled.store, fooled.blow)?.struckPlayers, ["p1"]);
+  assert.equal(fool.stats.charmed, true);
 }
 
 // Not ported: another spell, and a thrown spear at a distance; nothing is rolled.
 {
-  const charmer = creature(U6_OBJ_GUARD, { possessions: [{ type: 0x150, frame: 0, qual: 0x50, quan: 1, equipped: true }] });
+  const charmer = creature(U6_OBJ_GUARD, { possessions: [{ type: 0x150, frame: 0, qual: 0x81, quan: 1, equipped: true }] });
   const caster = setup(charmer, avatar(12, 10), [], { weapon: { index: 0, type: 0x150, range: 7, loaded: true } });
   assert.equal(u6CreatureBlowRuntime(caster.store, caster.blow), null);
   const thrower = setup(creature(U6_OBJ_GUARD, { x: 10 }), avatar(13, 10), [], { weapon: { index: 0, type: 0x026, range: 4, loaded: true } });

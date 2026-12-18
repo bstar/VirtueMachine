@@ -7,11 +7,12 @@ import {
   u6GetIntRuntime,
   u6GetStrRuntime,
   u6MaxHpRuntime,
+  u6ActorRespondsRuntime,
   u6ActorTakesTurnRuntime
 } from "../u6_actor_stats.ts";
 
 const avatar = normalizeU6ActorStatsRuntime({ str: 25, dex: 21, int: 22, hp: 139, level: 6, exp: 1826, magic: 44, npc_status: 0xc0, cursed: false });
-assert.deepEqual(avatar, { str: 25, dex: 21, int: 22, hp: 139, level: 6, exp: 1826, magic: 44, npc_status: 0xc0, cursed: false, invisible: false });
+assert.deepEqual(avatar, { str: 25, dex: 21, int: 22, hp: 139, level: 6, exp: 1826, magic: 44, npc_status: 0xc0, cursed: false, invisible: false, charmed: false });
 assert.deepEqual(normalizeU6ActorStatsRuntime(null), { ...U6_DEFAULT_ACTOR_STATS });
 assert.equal(normalizeU6ActorStatsRuntime({ dex: "x" }, avatar).dex, 21, "bad values fall back");
 assert.equal(normalizeU6ActorStatsRuntime({ str: 0x123 }).str, 0x23, "attributes are bytes");
@@ -29,5 +30,8 @@ assert.equal(u6MaxHpRuntime(9), 255);
 // The scheduler skips the paralyzed, the sleeping and the dead.
 assert.equal(u6ActorTakesTurnRuntime({ npc_status: 0x80 | 0x01 | 0x08 }), true, "protected and poisoned still act");
 for (const bit of [0x02, 0x04, 0x10]) assert.equal(u6ActorTakesTurnRuntime({ npc_status: 0x80 | bit }), false);
+assert.equal(u6ActorRespondsRuntime({ npc_status: 0x80 }), true);
+assert.equal(u6ActorRespondsRuntime({ npc_status: 0x80, charmed: true }), false, "a charmed character fails to respond");
+assert.equal(u6ActorTakesTurnRuntime({ npc_status: 0x80 }), true, "but still stands in the way");
 
 console.log("u6_actor_stats_test: ok");

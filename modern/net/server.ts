@@ -57,7 +57,7 @@ const {
 } = require("./world_interaction_bridge.ts");
 const { u6EncumbranceRuntime, u6LookCanReadRuntime, u6ObjectWeightRuntime }: typeof import("../common/u6_object_stats.ts") = require("../common/u6_object_stats.ts");
 const { WORLD_USE_MESSAGE, isWorldUseKeyTypeRuntime, isWorldUsePortedTypeRuntime, worldUseMessageTextRuntime }: typeof import("../common/world_use_contract.ts") = require("../common/world_use_contract.ts");
-const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6ActorTakesTurnRuntime, u6GetDexRuntime, u6GetIntRuntime, u6GetStrRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
+const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6ActorRespondsRuntime, u6ActorTakesTurnRuntime, u6GetDexRuntime, u6GetIntRuntime, u6GetStrRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
 const {
   U6_OBJ_STATUS_OWNED, U6_STOP_THIEF_KARMA, u6IsOkToGetRuntime, u6OnThiefScreenRuntime, u6TheftRuntime, u6TheftWitnessRuntime
 }: typeof import("./theft_runtime.ts") = require("./theft_runtime.ts");
@@ -873,7 +873,7 @@ function beginInteractionReceipt(res: ServerResponse, progress: AvatarProgressRu
 function beginTurnReceipt(res: ServerResponse, character: ServerCharacterRuntime, rawRequestId: unknown, fingerprintInput: unknown) {
   const progress = character.progress as AvatarProgressRuntime;
   const receipt = beginInteractionReceipt(res, progress, rawRequestId, fingerprintInput);
-  if (receipt && !u6ActorTakesTurnRuntime(progress.stats)) {
+  if (receipt && !u6ActorRespondsRuntime(progress.stats)) {
     sendError(res, 409, "no_turn", `${String(character.name || "")} fails to respond.`);
     return null;
   }
@@ -3791,9 +3791,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     // A dead character's turn is its return to Lord British's castle; the step is used up.
     const fresh = Number(result.body.seq) === progress.movement_seq + 1;
     const revived = fresh && reviveIfDead(character);
-    // A character with no turn (paralyzed, asleep, dead) stays put; the step is used up.
+    // A character with no turn (paralyzed, asleep, dead) or charmed stays put; the step is used up.
     // Nor does one a guard is waiting on (C_1E0F_3B60's question).
-    const takesTurn = fresh && !revived && u6ActorTakesTurnRuntime(progress.stats) && !pendingArrests.has(paceKey);
+    const takesTurn = fresh && !revived && u6ActorRespondsRuntime(progress.stats) && !pendingArrests.has(paceKey);
     const before = { ...progress.position };
     const vehicle = progress.vehicle;
     let asked = { dx: Number(result.body.dx), dy: Number(result.body.dy) };
@@ -3980,7 +3980,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       if (wait > 0) { setTimeout(() => enqueueRequest(req, res), wait); return; }
     }
     const progress = character.progress as AvatarProgressRuntime;
-    if (!u6ActorTakesTurnRuntime(progress.stats) || pendingArrests.has(id)) {
+    if (!u6ActorRespondsRuntime(progress.stats) || pendingArrests.has(id)) {
       sendError(res, 409, "no_turn", `${String(character.name || "")} fails to respond.`); return;
     }
     if (u6VerbRefusedAboardRuntime("attack", progress.vehicle)) {

@@ -49,6 +49,8 @@ assert.equal(run(stats({ invisible: true }), [], [[0, 63, 0], [1, 30, 20]]).stat
 assert.equal(run(stats({ invisible: true }), [], [[0, 63, 0], [1, 30, 19]]).stats.invisible, true);
 assert.equal(run(stats({ npc_status: PLR | U6_NPC_STATUS.PROTECTED }), [], [[0, 63, 0], [1, 30, 25]]).stats.npc_status, PLR);
 assert.equal(run(stats({ cursed: true }), [], [[0, 15, 0], [1, 30, 17]]).stats.cursed, false, "cursed INT is 17, >= 17");
+assert.equal(run(stats({ charmed: true }), [], [[0, 7, 0], [1, 30, 20]]).stats.charmed, false, "charm lifts when INT 20 >= 20");
+assert.equal(run(stats({ charmed: true }), [], [[0, 7, 0], [1, 30, 21]]).stats.charmed, true);
 assert.equal(run(stats({ npc_status: PLR | U6_NPC_STATUS.PARALYZED }), [], [[0, 3, 0], [1, 30, 20]]).stats.npc_status, PLR);
 assert.equal(run(stats({ npc_status: PLR | U6_NPC_STATUS.ASLEEP }), [], [[0, 15, 0]]).stats.npc_status, PLR);
 const bitten = run(stats({ npc_status: PLR | U6_NPC_STATUS.POISONED }), [], [[0, 7, 0], [0, 7, 3]], 2);

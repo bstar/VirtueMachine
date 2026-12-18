@@ -8,8 +8,9 @@
  * Ported: melee blows and the missiles of bows and crossbows (an arrow or
  * bolt used for each), at player characters and creatures; the graze, the
  * wound, death and poison; and the magic arrow, fireball, lightning,
- * sleep, poison and paralyze a creature casts (OBJ_150). Not ported (the blow is not struck, as the caller is told
- * before anything is rolled): the other spells and OBJ_039, thrown
+ * sleep, poison, paralyze and charm a creature casts (OBJ_150). Not
+ * ported (the blow is not struck, as the caller is told before anything
+ * is rolled): the other spells and OBJ_039, thrown
  * weapons, wands, the glass sword, the triple crossbow, the boomerang's
  * return and the other missiles `u6MissilePortedRuntime` leaves out; the
  * classes that drag under, dissolve or rob; and a missile that comes down on
@@ -35,7 +36,7 @@ import {
 import { U6_NPC_STATUS, u6GetIntRuntime, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import { u6MonsterClassRuntime, U6_AI, type U6CreatureWeaponRuntime } from "../common/u6_creature.ts";
 import { u6MissileFlightRuntime } from "../common/u6_missiles.ts";
-import { u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
+import { u6CreatureCharmRuntime, u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureStopCharmRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import { u6DoHitCreatureRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime, type BlowMissileRuntime } from "./combat_runtime.ts";
 import { U6_OBJ_CREATURE_SPELL } from "../common/u6_creature_possessions.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
@@ -96,13 +97,14 @@ export type CreatureBlowResultRuntime = {
 const UNPORTED_CLASSES: ReadonlySet<number> = new Set([0x00, 0x08, 0x17]);
 /** Spells, wands, the glass sword, the triple crossbow, the boomerang, and the weapons C_2337_0B99 takes from the attacker. */
 const UNPORTED_WEAPONS: ReadonlySet<number> = new Set([0x039, 0x150, 0x04f, 0x050, U6_OBJ_GLASS_SWORD, 0x032, 0x031, 0x053, 0x05b]);
-/** SPELL_11, SPELL_12, SPELL_14, SPELL_22, SPELL_44, SPELL_45. */
+/** SPELL_11, SPELL_12, SPELL_14, SPELL_22, SPELL_44, SPELL_45, SPELL_50. */
 const SPELL_MAGIC_ARROW = 0x11;
 const SPELL_POISON = 0x12;
 const SPELL_SLEEP = 0x14;
 const SPELL_FIREBALL = 0x22;
 const SPELL_LIGHTNING = 0x44;
 const SPELL_PARALYZE = 0x45;
+const SPELL_CHARM = 0x50;
 /** MONSTER_IS: sleep does not take it. MONSTER_IP: nor poison. MONSTER_IF: fire does it no harm. MONSTER_DF: fire does it double. */
 const MONSTER_IS = 0x0001;
 const MONSTER_IP = 0x0004;
@@ -130,8 +132,13 @@ type CreatureSpellRuntime = { tile: number } & ({
   ailment: (caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime) => SpellAilmentRuntime | null;
 });
 
-/** What an ailing spell lays on: SetAsleep (and SetTypeUnconscious), SetPoisoned, SetParalyzed. */
-type SpellAilmentRuntime = "sleep" | "poison" | "paralyze";
+/** What an ailing spell lays on: SetAsleep (and SetTypeUnconscious), SetPoisoned, SetParalyzed, or charm (C_1944_0CA3). */
+type SpellAilmentRuntime = "sleep" | "poison" | "paralyze" | "charm";
+
+/** COMBAT_TestIntel (C_2337_0482): the opponent shrugs the spell off when INT/2 + 15 - the caster's INT beats 1d30. */
+function testIntel(caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime): boolean {
+  return Math.trunc(target.int / 2) + 15 - u6CreatureIntRuntime(caster) > rand(1, 30);
+}
 
 const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<number, CreatureSpellRuntime>([
   // C_1944_0B85: C_1944_0278 lets the opponent shrug it off, else 1 to 10 points.
@@ -154,8 +161,7 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   // C_1944_0AD0: a class sleep takes, unless COMBAT_TestIntel lets it shrug it off.
   [SPELL_SLEEP, {
     kind: "ail", tile: 0x17d,
-    ailment: (caster, target, rand) => u6MonsterFlagsRuntime(target.type) & MONSTER_IS
-      || Math.trunc(target.int / 2) + 15 - u6CreatureIntRuntime(caster) > rand(1, 30) ? null : "sleep"
+    ailment: (caster, target, rand) => u6MonsterFlagsRuntime(target.type) & MONSTER_IS || testIntel(caster, target, rand) ? null : "sleep"
   }],
   // C_1944_0B32: a class poison takes, unless C_1944_0232 lets it shrug it off.
   [SPELL_POISON, {
@@ -164,7 +170,9 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
       || Math.trunc((Math.trunc(target.str / 2) + 30 - u6CreatureIntRuntime(caster)) / 2) > rand(1, 30) ? null : "poison"
   }],
   // Paralyze always takes.
-  [SPELL_PARALYZE, { kind: "ail", tile: 0x17f, ailment: () => "paralyze" }]
+  [SPELL_PARALYZE, { kind: "ail", tile: 0x17f, ailment: () => "paralyze" }],
+  // C_1944_0CA3: COMBAT_TestIntel lets the opponent shrug it off; one charmed already is freed.
+  [SPELL_CHARM, { kind: "ail", tile: 0x17f, ailment: (caster, target, rand) => testIntel(caster, target, rand) ? null : "charm" }]
 ]);
 
 /** Whether this port casts the spell (an OBJ_150's quality) for a creature. */
@@ -298,7 +306,7 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   const target = blow.target;
   if (spell.kind === "ail") {
     const ailment = spell.ailment(attacker, spellTargetOf(target), rand);
-    if (ailment) ail(target, ailment);
+    if (ailment) ail(target, ailment, attacker.alignment);
     if (ailment && target.kind === "player") out.struckPlayers.push(target.key);
     return out;
   }
@@ -336,8 +344,17 @@ function spellTargetOf(foe: CreatureFoeRuntime): SpellTargetRuntime {
  * original calls it: before SetAsleep, after SetPoisoned and SetParalyzed.
  * A character asleep is not laid down in this port's drawing.
  */
-function ail(foe: CreatureFoeRuntime, ailment: SpellAilmentRuntime): void {
+function ail(foe: CreatureFoeRuntime, ailment: SpellAilmentRuntime, alignment: number): void {
   const bit = ailment === "poison" ? U6_NPC_STATUS.POISONED : ailment === "paralyze" ? U6_NPC_STATUS.PARALYZED : 0;
+  if (ailment === "charm") {
+    if (foe.kind === "player") {
+      // COMBAT_stopCharm leaves one under player control GOOD; COMBAT_showHit wakes it if newly charmed.
+      if (!foe.stats.charmed) foe.stats.npc_status &= ~U6_NPC_STATUS.ASLEEP;
+      foe.stats.charmed = !foe.stats.charmed;
+    } else if (foe.creature.charmed) u6CreatureStopCharmRuntime(foe.creature);
+    else u6CreatureCharmRuntime(foe.creature, alignment);
+    return;
+  }
   if (foe.kind === "player") {
     foe.stats.npc_status |= bit;
     if (ailment === "sleep") foe.stats.npc_status |= U6_NPC_STATUS.ASLEEP;

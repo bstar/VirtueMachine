@@ -98,4 +98,8 @@ function creature(type: number, fields: Partial<ServerCreatureRuntime> = {}): Se
   c.status = U6_NPC_STATUS.POISONED;
   u6CreatureMinuteRuntime(c, scripted([0]).rand, (_c, p) => lost.push(p));
   assert.deepEqual(lost, [1]);
+  // Charm wears off after the curse's roll: its own side again, and its fighting mode.
+  const charmed = creature(NO_BODY, { int: 9, charmed: true, alignment: U6_ALIGNMENT.EVIL, bk_alignment: U6_ALIGNMENT.NEUTRAL, comMode: U6_AI.WANDER });
+  u6CreatureMinuteRuntime(charmed, scripted([0, 9]).rand, () => undefined);
+  assert.deepEqual([charmed.charmed, charmed.alignment, charmed.mode], [false, U6_ALIGNMENT.NEUTRAL, U6_AI.WANDER]);
 }

@@ -304,7 +304,8 @@ export function parseObjlistNpcRuntime(bytes: Uint8Array, baseTiles: Uint16Array
       magic: bytes[MAGIC_OFF + id],
       npc_status: bytes[NPC_STATUS_OFF + id],
       cursed: (bytes[OBJ_STATUS_OFF + id] & 0x40) !== 0,
-      invisible: (bytes[OBJ_STATUS_OFF + id] & 0x02) !== 0
+      invisible: (bytes[OBJ_STATUS_OFF + id] & 0x02) !== 0,
+      charmed: (bytes[OBJ_STATUS_OFF + id] & 0x04) !== 0
     })),
     level: Array.from(bytes.slice(LEVEL_OFF, LEVEL_OFF + 0x100)),
     party: Array.from(bytes.slice(PARTY_OFF, PARTY_OFF + 0x10)),

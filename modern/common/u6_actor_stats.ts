@@ -1,7 +1,7 @@
 /**
  * Actor attributes as the original keeps them in savegame\objlist (seg_0C9C
  * load): STREN, DEXTE, INTEL, HitPoints, Level, ExpPoints, MAGIC and the
- * NPCStatus bits, plus the CURSED and INVISIBLE bits of ObjStatus. Accessors follow seg_2337.
+ * NPCStatus bits, plus the CURSED, CHARMED and INVISIBLE bits of ObjStatus. Accessors follow seg_2337.
  */
 export const U6_NPC_STATUS = {
   PROTECTED: 0x01,
@@ -26,11 +26,13 @@ export type U6ActorStatsRuntime = {
   cursed: boolean;
   /** ObjStatus INVISIBLE (0x02). */
   invisible: boolean;
+  /** ObjStatus CHARMED (0x04): under another's spell, out of the player's hands. */
+  charmed?: boolean;
 };
 
 /** A new character before objlist values are known. */
 export const U6_DEFAULT_ACTOR_STATS: Readonly<U6ActorStatsRuntime> = Object.freeze({
-  str: 10, dex: 10, int: 10, hp: 30, level: 1, exp: 0, magic: 0, npc_status: U6_NPC_STATUS.PLRCONTROL, cursed: false, invisible: false
+  str: 10, dex: 10, int: 10, hp: 30, level: 1, exp: 0, magic: 0, npc_status: U6_NPC_STATUS.PLRCONTROL, cursed: false, invisible: false, charmed: false
 });
 
 const byte = (value: unknown, fallback: number): number => {
@@ -51,7 +53,8 @@ export function normalizeU6ActorStatsRuntime(raw: unknown, fallback: Readonly<U6
     magic: byte(src.magic, fallback.magic),
     npc_status: byte(src.npc_status, fallback.npc_status),
     cursed: typeof src.cursed === "boolean" ? src.cursed : fallback.cursed,
-    invisible: typeof src.invisible === "boolean" ? src.invisible : fallback.invisible
+    invisible: typeof src.invisible === "boolean" ? src.invisible : fallback.invisible,
+    charmed: typeof src.charmed === "boolean" ? src.charmed : (fallback.charmed ?? false)
   };
 }
 
@@ -92,4 +95,14 @@ export function u6MaxHpRuntime(level: number): number {
  */
 export function u6ActorTakesTurnRuntime(stats: Pick<U6ActorStatsRuntime, "npc_status">): boolean {
   return (stats.npc_status & (U6_NPC_STATUS.PARALYZED | U6_NPC_STATUS.ASLEEP | U6_NPC_STATUS.DEAD)) === 0;
+}
+
+/**
+ * Whether the player may command the character: one with a turn, and not
+ * charmed. The original refuses a charmed party member in solo mode as it
+ * refuses a sleeping one ("`%s fails to respond.", D_356A_00DF). Multiplayer:
+ * a charmed character does not fight for its charmer; it only stands idle.
+ */
+export function u6ActorRespondsRuntime(stats: Pick<U6ActorStatsRuntime, "npc_status" | "charmed">): boolean {
+  return u6ActorTakesTurnRuntime(stats) && !stats.charmed;
 }

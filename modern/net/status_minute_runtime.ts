@@ -2,11 +2,10 @@
  * C_0A33_1355's pass over an actor under player control as time passes:
  * readied lit torches burn down, magic rings and the storm cloak may vanish,
  * a regeneration ring heals, and the actor's spells and ailments wear off
- * (invisibility, protection, curse, paralysis, sleep) or bite (poison).
+ * (invisibility, protection, curse, charm, paralysis, sleep) or bite (poison).
  * Pure: it mutates nothing it is given, and draws `rand` in the original order.
  *
- * Left out: charm (player characters are never charmed on the server),
- * the light radius (bp_0c), the storm cloak's
+ * Left out: the light radius (bp_0c), the storm cloak's
  * SpellFx[13], and the eruption and other world-wide rolls. Terrain damage
  * (C_0A33_0FEB) follows it in `terrain_damage_runtime.ts`.
  */
@@ -90,6 +89,8 @@ export function u6StatusMinuteRuntime(input: {
     if (stats.invisible && !ringKeepsInvisible && rand(0, 63) === 0 && u6GetIntRuntime(stats) <= rand(1, 30)) stats.invisible = false;
     if (has(U6_NPC_STATUS.PROTECTED) && rand(0, 63) === 0 && u6GetIntRuntime(stats) <= rand(1, 30)) stats.npc_status &= ~U6_NPC_STATUS.PROTECTED;
     if (stats.cursed && rand(0, 15) === 0 && u6GetIntRuntime(stats) >= rand(1, 30)) stats.cursed = false;
+    // COMBAT_stopCharm: one under player control is GOOD again.
+    if (stats.charmed && rand(0, 7) === 0 && u6GetIntRuntime(stats) >= rand(1, 30)) stats.charmed = false;
     if (has(U6_NPC_STATUS.PARALYZED) && rand(0, 3) === 0 && u6GetStrRuntime(stats) >= rand(1, 30)) stats.npc_status &= ~U6_NPC_STATUS.PARALYZED;
     // A player character is never in AI_SLEEP mode, so sleep always may end.
     if (has(U6_NPC_STATUS.ASLEEP) && rand(0, 15) === 0) stats.npc_status &= ~U6_NPC_STATUS.ASLEEP;

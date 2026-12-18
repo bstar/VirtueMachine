@@ -60,9 +60,12 @@ export type ServerCreatureRuntime = U6CreatureActorRuntime & {
    * hostile by nature fights any.
    */
   foe_of?: string | null;
-  /** ObjStatus CURSED and INVISIBLE (`creature_ailments_runtime.ts`). */
+  /** ObjStatus CURSED, INVISIBLE and CHARMED (`creature_ailments_runtime.ts`). */
   cursed?: boolean;
   invisible?: boolean;
+  charmed?: boolean;
+  /** The alignment it had before it was charmed (GetBKAlignment), which it returns to. */
+  bk_alignment?: number;
   /** OrigShapeType while it lies asleep in its body's shape: what it wakes to. */
   awake?: { type: number; frame: number } | null;
 };
