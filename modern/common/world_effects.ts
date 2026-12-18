@@ -1,6 +1,6 @@
 /**
  * What other players see happen in the world: an explosion (C_2FC1_10D2),
- * a cannon's shot (C_27A1_3A35) or a missile struck in combat (C_2337_0B99). In the original only the one player saw
+ * a cannon's shot (C_27A1_3A35), a missile struck in combat (C_2337_0B99) or a magic wind (C_2FC1_11EB). In the original only the one player saw
  * them, as they happened; here the server keeps the latest few, and each
  * client draws those near it that it has not seen, except its own, which its
  * Use result already drew.
@@ -14,7 +14,9 @@ export type WorldMissileRuntime = { from: { x: number; y: number; z: number }; t
 export type WorldEffectBodyRuntime =
   | { kind: "explosion"; at: { x: number; y: number; z: number }; tile: number }
   | { kind: "shot"; shot: WorldCannonShotRuntime }
-  | { kind: "missile"; missile: WorldMissileRuntime };
+  | { kind: "missile"; missile: WorldMissileRuntime }
+  /** MagicWind's five missiles, from the caster fanned out about `to`. */
+  | { kind: "wind"; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; tile: number };
 
 export type WorldEffectRuntime = WorldEffectBodyRuntime & {
   seq: number;
@@ -31,6 +33,7 @@ export const WORLD_EFFECT_SIGHT = 12;
 /** The cell an effect happens at, for who is near enough to see it. */
 export function worldEffectPlaceRuntime(effect: WorldEffectBodyRuntime): { x: number; y: number; z: number } {
   if (effect.kind === "explosion") return effect.at;
+  if (effect.kind === "wind") return effect.from;
   return effect.kind === "shot" ? effect.shot.from : effect.missile.from;
 }
 
@@ -62,6 +65,12 @@ function parseEffect(value: unknown): WorldEffectRuntime | null {
   if (row.kind === "missile") {
     const missile = parseWorldMissileRuntime(row.missile);
     return missile ? { ...head, kind: "missile", missile } : null;
+  }
+  if (row.kind === "wind") {
+    const { from, to, tile } = value as { from?: unknown; to?: unknown; tile?: unknown };
+    const a = parseCell(from);
+    const b = parseCell(to);
+    return a && b && Number.isInteger(tile) ? { ...head, kind: "wind", from: a, to: b, tile: Number(tile) } : null;
   }
   if (row.kind === "explosion" && row.at && typeof row.at === "object" && Number.isInteger(row.tile)) {
     const { x, y, z } = row.at as { x?: unknown; y?: unknown; z?: unknown };

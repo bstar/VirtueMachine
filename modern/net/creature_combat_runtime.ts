@@ -35,7 +35,7 @@ import {
 } from "../common/u6_combat.ts";
 import { U6_NPC_STATUS, u6GetIntRuntime, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import { u6MonsterClassRuntime, U6_AI, type U6CreatureWeaponRuntime } from "../common/u6_creature.ts";
-import { u6MissileFlightRuntime } from "../common/u6_missiles.ts";
+import { U6_MAGIC_WIND_ATTR, U6_MAGIC_WIND_RANGE, u6MagicWindTargetsRuntime, u6MissileFlightRuntime } from "../common/u6_missiles.ts";
 import { u6CreatureCharmRuntime, u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureStopCharmRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import { u6DoHitCreatureRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime, type BlowMissileRuntime } from "./combat_runtime.ts";
 import { U6_OBJ_CREATURE_SPELL } from "../common/u6_creature_possessions.ts";
@@ -63,6 +63,9 @@ export type CreatureFoeRuntime = CreatureFoePlayerRuntime | { kind: "creature"; 
 /** C_2337_08F1 for a creature's missile: who is struck on the cell, the attacker itself, nothing, or what this port does not strike yet. */
 export type CreatureMissileCellRuntime = CreatureFoeRuntime | { kind: "self" } | { kind: "none" } | { kind: "unported" };
 
+/** An actor a magic wind sweeps over: its place in the collision mask's order, and the foe, or null for one this port does not strike yet. */
+export type SweptActorRuntime = { order: number; foe: CreatureFoeRuntime | null };
+
 export type CreatureBlowRuntime = {
   attacker: ServerCreatureRuntime;
   weapon: U6CreatureWeaponRuntime;
@@ -81,6 +84,12 @@ export type CreatureBlowRuntime = {
     /** Missiles' test of a cell: its map tile and objects let a missile in (a window only `adjacent` to the source). */
     enters: (x: number, y: number, adjacent: boolean) => boolean;
     at: (x: number, y: number) => CreatureMissileCellRuntime;
+    /**
+     * Missiles' sweep of a cell, for a magic wind: the actors on it (none
+     * when its map tile stops missiles, a window only `adjacent` to the
+     * source), and whether the missile enters it.
+     */
+    sweep: (x: number, y: number, adjacent: boolean) => { actors: readonly SweptActorRuntime[]; enters: boolean };
   };
 };
 
@@ -89,6 +98,8 @@ export type CreatureBlowResultRuntime = {
   text: string;
   /** The missile flown, for drawing. */
   missile: BlowMissileRuntime | null;
+  /** A magic wind blown at `to`, for drawing. */
+  wind?: { from: { x: number; y: number }; to: { x: number; y: number }; tile: number };
   /** The player characters struck: their stats may have changed. */
   struckPlayers: string[];
 };
@@ -97,7 +108,7 @@ export type CreatureBlowResultRuntime = {
 const UNPORTED_CLASSES: ReadonlySet<number> = new Set([0x00, 0x08, 0x17]);
 /** Spells, wands, the glass sword, the triple crossbow, the boomerang, and the weapons C_2337_0B99 takes from the attacker. */
 const UNPORTED_WEAPONS: ReadonlySet<number> = new Set([0x039, 0x150, 0x04f, 0x050, U6_OBJ_GLASS_SWORD, 0x032, 0x031, 0x053, 0x05b]);
-/** SPELL_11, SPELL_12, SPELL_14, SPELL_22, SPELL_44, SPELL_45, SPELL_50. */
+/** SPELL_11, SPELL_12, SPELL_14, SPELL_22, SPELL_44, SPELL_45, SPELL_50, SPELL_53. */
 const SPELL_MAGIC_ARROW = 0x11;
 const SPELL_POISON = 0x12;
 const SPELL_SLEEP = 0x14;
@@ -105,6 +116,7 @@ const SPELL_FIREBALL = 0x22;
 const SPELL_LIGHTNING = 0x44;
 const SPELL_PARALYZE = 0x45;
 const SPELL_CHARM = 0x50;
+const SPELL_FLAME_WIND = 0x53;
 /** MONSTER_IS: sleep does not take it. MONSTER_IP: nor poison. MONSTER_IF: fire does it no harm. MONSTER_DF: fire does it double. */
 const MONSTER_IS = 0x0001;
 const MONSTER_IP = 0x0004;
@@ -123,7 +135,8 @@ type SpellTargetRuntime = { type: number; str: number; dex: number; int: number 
  * after. One that ails gives the ailment it lays on, or null.
  */
 type CreatureSpellRuntime = { tile: number } & ({
-  kind: "harm";
+  /** A missile at the opponent, or a magic wind (C_1944_3DB8) that strikes every actor it sweeps over. */
+  kind: "harm" | "wind";
   damage: (caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime) => number | null;
   told: (damage: number) => number;
   weighFirst: boolean;
@@ -132,12 +145,21 @@ type CreatureSpellRuntime = { tile: number } & ({
   ailment: (caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime) => SpellAilmentRuntime | null;
 });
 
+type HarmSpellRuntime = CreatureSpellRuntime & { kind: "harm" | "wind" };
+
 /** What an ailing spell lays on: SetAsleep (and SetTypeUnconscious), SetPoisoned, SetParalyzed, or charm (C_1944_0CA3). */
 type SpellAilmentRuntime = "sleep" | "poison" | "paralyze" | "charm";
 
 /** COMBAT_TestIntel (C_2337_0482): the opponent shrugs the spell off when INT/2 + 15 - the caster's INT beats 1d30. */
 function testIntel(caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime): boolean {
   return Math.trunc(target.int / 2) + 15 - u6CreatureIntRuntime(caster) > rand(1, 30);
+}
+
+/** C_1944_1232's points: 1 to 20, twice that to a class fire burns double, null for one it does not harm. */
+function fireDamage(_caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime): number | null {
+  const flags = u6MonsterFlagsRuntime(target.type);
+  if (flags & MONSTER_IF) return null;
+  return flags & MONSTER_DF ? rand(1, 20) << 1 : rand(1, 20);
 }
 
 const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<number, CreatureSpellRuntime>([
@@ -148,15 +170,9 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
     told: (damage) => damage, weighFirst: false
   }],
   // C_1944_1232: 1 to 20, twice that to a class fire burns double, nothing to one it does not harm.
-  [SPELL_FIREBALL, {
-    kind: "harm", tile: 0x17e,
-    damage: (_caster, target, rand) => {
-      const flags = u6MonsterFlagsRuntime(target.type);
-      if (flags & MONSTER_IF) return null;
-      return flags & MONSTER_DF ? rand(1, 20) << 1 : rand(1, 20);
-    },
-    told: () => 1, weighFirst: false
-  }],
+  [SPELL_FIREBALL, { kind: "harm", tile: 0x17e, damage: fireDamage, told: () => 1, weighFirst: false }],
+  // C_1944_3DB8: C_1944_1232 on each actor the wind sweeps over.
+  [SPELL_FLAME_WIND, { kind: "wind", tile: 0x18d, damage: fireDamage, told: () => 1, weighFirst: false }],
   [SPELL_LIGHTNING, { kind: "harm", tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }],
   // C_1944_0AD0: a class sleep takes, unless COMBAT_TestIntel lets it shrug it off.
   [SPELL_SLEEP, {
@@ -292,9 +308,10 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
  * may send it to retreat), in the spell's own order. The caster's
  * experience (AddXP) is not kept for creatures.
  */
-function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spellNum: number, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime {
+function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spellNum: number, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime | null {
   const { attacker, rand } = blow;
   const spell = CREATURE_SPELLS.get(spellNum) as CreatureSpellRuntime;
+  if (spell.kind === "wind") return castWind(store, blow, spell, out);
   const at = foeAt(blow.target);
   const from = { x: attacker.x, y: attacker.y };
   const flight = u6MissileFlightRuntime({
@@ -310,13 +327,55 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
     if (ailment && target.kind === "player") out.struckPlayers.push(target.key);
     return out;
   }
+  harm(store, blow, spell, target, out);
+  return out;
+}
+
+/**
+ * MagicWind (C_2FC1_11EB) blown from the caster at its opponent: five
+ * missiles fan out about it, up to seven cells, and every actor on a cell
+ * they enter is struck once, in actor order (Missiles' collision mask).
+ * Null, with nothing rolled, when it sweeps over an actor this port does
+ * not strike yet.
+ */
+function castWind(
+  store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell: HarmSpellRuntime, out: CreatureBlowResultRuntime
+): CreatureBlowResultRuntime | null {
+  const from = { x: blow.attacker.x, y: blow.attacker.y };
+  const at = foeAt(blow.target);
+  const to = { x: at.x, y: at.y };
+  const swept = new Map<number, CreatureFoeRuntime>();
+  let unported = false;
+  u6MissileFlightRuntime({
+    from, to: u6MagicWindTargetsRuntime(from, to), maxRange: U6_MAGIC_WIND_RANGE, tile: spell.tile, attr: U6_MAGIC_WIND_ATTR,
+    enters: (x, y, adjacent) => {
+      const cell = blow.missile.sweep(x, y, adjacent);
+      for (const actor of cell.actors) {
+        if (actor.foe) swept.set(actor.order, actor.foe);
+        else unported = true;
+      }
+      return cell.enters;
+    }
+  });
+  if (unported) return null;
+  out.wind = { from, to, tile: spell.tile };
+  for (const order of [...swept.keys()].sort((a, b) => a - b)) harm(store, blow, spell, swept.get(order) as CreatureFoeRuntime, out);
+  return out;
+}
+
+/** A harmful spell striking `target`: LooseHP, then C_2337_1C1E and COMBAT_displaySeverity in the spell's order. */
+function harm(
+  store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell: HarmSpellRuntime,
+  target: CreatureFoeRuntime, out: CreatureBlowResultRuntime
+): void {
+  const { attacker, rand } = blow;
   const damage = spell.damage(attacker, spellTargetOf(target), rand);
-  if (damage === null) return out;
+  if (damage === null) return;
   if (target.kind === "player") {
     // C_2337_1C1E does nothing to one under player control; the severity is not shown.
     u6LooseHpRuntime(target.stats, damage);
     out.struckPlayers.push(target.key);
-    return out;
+    return;
   }
   const creature = target.creature;
   const name = blow.nameOf(creature.type, creature.frame);
@@ -331,7 +390,6 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
     react();
     weigh();
   }
-  return out;
 }
 
 function spellTargetOf(foe: CreatureFoeRuntime): SpellTargetRuntime {

@@ -557,11 +557,14 @@ import { parseWorldMissileRuntime, unseenWorldEffectsRuntime, type WorldMissileR
 import {
   U6_EXPLOSION_OFFSETS,
   U6_EXPLOSION_RANGE,
+  U6_MAGIC_WIND_ATTR,
+  U6_MAGIC_WIND_RANGE,
   U6_MISSILE_ATTR,
   U6_TILE_BOMB_EXPLOSION,
   U6_TILE_CANNONBALL,
   U6_TILE_EXPLOSION,
   U6_TILE_GAS_EXPLOSION,
+  u6MagicWindTargetsRuntime,
   u6MissileFlightRuntime,
   type MissileFlightInputRuntime,
   type MissileFlightRuntime,
@@ -4579,7 +4582,8 @@ function showWorldEffects(rows: unknown, latest: unknown): void {
   for (const effect of next.effects) {
     worldEffectsShown = worldEffectsShown
       .then(() => effect.kind === "shot" ? showCannonShot(effect.shot)
-        : effect.kind === "missile" ? showMissile(effect.missile) : showExplosion(effect.at, effect.tile))
+        : effect.kind === "missile" ? showMissile(effect.missile)
+        : effect.kind === "wind" ? showMagicWind(effect.from, effect.to, effect.tile) : showExplosion(effect.at, effect.tile))
       .catch(() => { /* A missed effect is only a missed picture. */ });
   }
 }
@@ -6416,6 +6420,15 @@ async function showMissile(missile: WorldMissileRuntime): Promise<void> {
   await flyMissiles({
     from: missile.from, to: [missile.to], maxRange: missile.range, tile: missile.tile, attr: 0,
     enters: missileEntersOnClient(missile.from.z)
+  });
+}
+
+/** MagicWind (C_2FC1_11EB): five missiles fanned out about the target, each leaving its trail. */
+async function showMagicWind(from: { x: number; y: number; z: number }, to: { x: number; y: number }, tile: number): Promise<void> {
+  if (from.z !== (state.sim.world.map_z | 0)) return;
+  await flyMissiles({
+    from, to: u6MagicWindTargetsRuntime(from, to), maxRange: U6_MAGIC_WIND_RANGE, tile, attr: U6_MAGIC_WIND_ATTR,
+    enters: missileEntersOnClient(from.z)
   });
 }
 

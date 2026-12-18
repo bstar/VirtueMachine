@@ -8,7 +8,8 @@ import {
   u6CreatureBlowRuntime,
   type CreatureBlowRuntime,
   type CreatureFoePlayerRuntime,
-  type CreatureMissileCellRuntime
+  type CreatureMissileCellRuntime,
+  type SweptActorRuntime
 } from "../creature_combat_runtime.ts";
 
 /** A roll source that replays `values` and records each (lo, hi) asked. */
@@ -52,7 +53,7 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   const blow: CreatureBlowRuntime = {
     attacker, weapon: BARE, target, interfered: false, rand: r.rand,
     nameOf: (type) => NAMES[type] ?? "thing", canStand: () => true,
-    missile: { tile: 0x1f0, enters: () => true, at: (): CreatureMissileCellRuntime => ({ kind: "none" }) },
+    missile: { tile: 0x1f0, enters: () => true, at: (): CreatureMissileCellRuntime => ({ kind: "none" }), sweep: () => ({ actors: [], enters: true }) },
     ...fields
   };
   return { store, blow, r };
@@ -240,6 +241,39 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   const fooled = setup(creature(GAZER, spell(0x50)), fool, [11], { weapon: SPELL });
   assert.deepEqual(u6CreatureBlowRuntime(fooled.store, fooled.blow)?.struckPlayers, ["p1"]);
   assert.equal(fool.stats.charmed, true);
+}
+
+// A sea serpent's flame wind (C_1944_3DB8): five missiles fan out about the Avatar three cells east
+// (north and south of it, two each); everyone on a cell they enter is burnt, in actor order.
+{
+  const SERPENT = 0x15a;
+  const SLUG = 0x16c;
+  const WIND: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  const serpent = () => creature(SERPENT, { possessions: [{ type: 0x150, frame: 0, qual: 0x53, quan: 1, equipped: true, invisible: true as const }] });
+  const foe = avatar(14, 10);
+  const slug = creature(SLUG, { id: 0x1001, x: 14, y: 12, hp: 30, level: 1, alignment: U6_ALIGNMENT.NEUTRAL, mode: U6_AI.GRAZE });
+  const swept: string[] = [];
+  const sweep = (x: number, y: number) => {
+    swept.push(`${x},${y}`);
+    const actors: SweptActorRuntime[] = [];
+    if (x === 14 && y === 12) actors.push({ order: 0x11001, foe: { kind: "creature", creature: slug } });
+    if (x === 14 && y === 10) actors.push({ order: 0, foe });
+    return { actors, enters: !(x === 14 && y === 9) };
+  };
+  const wind = setup(serpent(), foe, [5, 6], { weapon: WIND });
+  wind.store.creatures.push(slug);
+  wind.blow.missile.sweep = sweep;
+  const out = u6CreatureBlowRuntime(wind.store, wind.blow);
+  assert.deepEqual(wind.r.asked, [[1, 20], [1, 20]], "the Avatar first, then the slug");
+  assert.deepEqual([foe.stats.hp, slug.hp, slug.alignment], [25, 18, U6_ALIGNMENT.GOOD]);
+  assert.deepEqual(out, { text: "", missile: null, struckPlayers: ["p1"], wind: { from: { x: 11, y: 10 }, to: { x: 14, y: 10 }, tile: 0x18d } });
+  // Each step, each path in turn enters a cell (Missiles collects every actor on it once).
+  assert.equal(swept.join(" "), "12,10 12,10 12,10 12,10 12,10 12,11 12,9 12,11 13,10 13,10 13,11 13,9 13,11 13,9 13,12 13,8 14,10 14,9 14,11 14,8 14,12");
+
+  // Someone this port does not strike yet in its path: nothing is cast or rolled.
+  const held = setup(serpent(), avatar(14, 10), [], { weapon: WIND });
+  held.blow.missile.sweep = (x, y) => ({ actors: x === 13 && y === 10 ? [{ order: -1, foe: null }] : [], enters: true });
+  assert.equal(u6CreatureBlowRuntime(held.store, held.blow), null);
 }
 
 // Not ported: another spell, and a thrown spear at a distance; nothing is rolled.

@@ -106,7 +106,7 @@ import type { LegacyLookStringEntryRuntime } from "../client-web/assets/legacy_p
 import type { CreatureEggRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import type { MissileCellRuntime } from "./combat_runtime.ts";
 import type { U6CreatureWeaponRuntime, U6CreatureWorldRuntime, U6SeenActorRuntime } from "../common/u6_creature.ts";
-import type { CreatureFoePlayerRuntime, CreatureFoeRuntime, CreatureMissileCellRuntime } from "./creature_combat_runtime.ts";
+import type { CreatureFoePlayerRuntime, CreatureFoeRuntime, CreatureMissileCellRuntime, SweptActorRuntime } from "./creature_combat_runtime.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
 const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
@@ -2628,12 +2628,16 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
     missile: {
       tile: item ? u6MissileTileRuntime(item.type, ((worldBaseTiles()[item.type] ?? 0) + item.frame) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0) : 0,
       enters: (x, y, adjacent) => missileEnters(x, y, z, adjacent),
-      at: (x, y) => creatureMissileCellAt(actor, x, y, players)
+      at: (x, y) => creatureMissileCellAt(actor, x, y, players),
+      sweep: (x, y, adjacent) => creatureSweepCell(x, y, z, adjacent, players)
     }
   });
   if (!blow) return;
   if (blow.missile) {
     noteWorldEffect({ kind: "missile", missile: { ...blow.missile, from: { ...blow.missile.from, z }, to: { ...blow.missile.to, z } } }, null);
+  }
+  if (blow.wind) {
+    noteWorldEffect({ kind: "wind", from: { ...blow.wind.from, z }, to: { ...blow.wind.to, z }, tile: blow.wind.tile }, null);
   }
   const lines = u6ConsoleLinesRuntime(blow.text);
   if (!lines.length) return;
@@ -2654,6 +2658,28 @@ function creatureMissileCellAt(actor: ServerCreatureRuntime, x: number, y: numbe
   const flags2 = state.worldObjects.tileFlags2;
   const seen = findLocObjects(x, y, actor.z).some((obj: WorldObject) => ((flags2?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x10) === 0);
   return seen ? { kind: "unported" } : { kind: "none" };
+}
+
+/**
+ * Missiles' sweep of a cell for a creature's magic wind: the actors on it, in
+ * the collision mask's actor order (player characters first, then
+ * creatures by their number; people, whom this port does not strike yet,
+ * stop the spell), unless its map tile stops missiles; and whether the
+ * missile enters it. A hidden OBJ_165 is not swept.
+ */
+function creatureSweepCell(x: number, y: number, z: number, adjacent: boolean, players: readonly CreatureRoundPlayer[]): { actors: SweptActorRuntime[]; enters: boolean } {
+  const flags = state.worldObjects.tileFlags?.[(state.mapRuntime?.tileAt(x, y, z) || 0) & 0x7ff] ?? 0;
+  if (!((adjacent && (flags & 0x08) !== 0) || (flags & 0x20) === 0)) return { actors: [], enters: false };
+  const on = (cells: readonly { x: number; y: number }[]) => cells.some((cell) => cell.x === x && cell.y === y);
+  const actors: SweptActorRuntime[] = [
+    ...players.filter((p) => p.z === z && !u6IsDeadRuntime((p.character.progress as AvatarProgressRuntime).stats)
+      && on(characterCells(p.character.progress as AvatarProgressRuntime)))
+      .map((p) => ({ order: state.characters.indexOf(p.character), foe: playerFoe(p) })),
+    ...creatures.creatures.filter((c) => c.z === z && !(c.type === 0x165 && c.frame === 0) && on(creatureCellsRuntime(c)))
+      .map((c) => ({ order: 0x10000 + c.id, foe: { kind: "creature" as const, creature: c } })),
+    ...(state.npcStates || []).filter((npc) => npc.z === z && npc.x === x && npc.y === y).map(() => ({ order: -1, foe: null }))
+  ];
+  return { actors, enters: missileEnters(x, y, z, adjacent) };
 }
 
 /** Offenders a guard has caught, waiting on their answer (C_1E0F_3B60's CON_getch): the guard's id, by character id. */

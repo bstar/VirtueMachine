@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  u6MagicWindTargetsRuntime,
   U6_EXPLOSION_OFFSETS,
   U6_EXPLOSION_RANGE,
   U6_MISSILE_ATTR,
@@ -99,5 +100,16 @@ assert.equal(u6MissileRangeRuntime(8, 0), Infinity);
   assert.equal(lastBlocked.px, lastFree.px - 1);
   assert.equal(blocked.redraws.some((r) => r.sprites.some((s) => s.dst === 0 && r.step >= 9)), false);
 }
+
+// MagicWind (D_19AC): three east fans north and south; two north-east fans west and south; a cell south-west, east and north.
+assert.deepEqual(u6MagicWindTargetsRuntime({ x: 10, y: 10 }, { x: 13, y: 10 }), [
+  { x: 13, y: 10 }, { x: 13, y: 9 }, { x: 13, y: 11 }, { x: 13, y: 8 }, { x: 13, y: 12 }
+]);
+assert.deepEqual(u6MagicWindTargetsRuntime({ x: 10, y: 10 }, { x: 12, y: 8 }), [
+  { x: 12, y: 8 }, { x: 11, y: 8 }, { x: 12, y: 9 }, { x: 10, y: 8 }, { x: 12, y: 10 }
+]);
+assert.deepEqual(u6MagicWindTargetsRuntime({ x: 10, y: 10 }, { x: 9, y: 11 }), [
+  { x: 9, y: 11 }, { x: 10, y: 11 }, { x: 9, y: 10 }, { x: 11, y: 11 }, { x: 9, y: 9 }
+]);
 
 console.log("u6_missiles_test: ok");

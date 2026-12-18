@@ -28,4 +28,9 @@ assert.deepEqual(unseenWorldEffectsRuntime(rows, undefined, 3, "me"), { effects:
 assert.deepEqual(worldEffectPlaceRuntime({ kind: "shot", shot }), { x: 1, y: 2, z: 0 });
 assert.deepEqual(worldEffectPlaceRuntime({ kind: "explosion", at: { x: 5, y: 6, z: 0 }, tile: 0x189 }), { x: 5, y: 6, z: 0 });
 
+// A magic wind is drawn from its caster; one without a tile is not read.
+const wind = { kind: "wind" as const, from: { x: 1, y: 2, z: 0 }, to: { x: 4, y: 2, z: 0 }, tile: 0x18d };
+assert.deepEqual(unseenWorldEffectsRuntime([{ seq: 7, by: null, ...wind }, { seq: 8, by: null, ...wind, tile: "x" }], 8, 6, "me").effects, [{ seq: 7, by: null, ...wind }]);
+assert.deepEqual(worldEffectPlaceRuntime(wind), { x: 1, y: 2, z: 0 });
+
 console.log("world_effects_test: ok");
