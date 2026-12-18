@@ -13,6 +13,7 @@ import {
 } from "../common/u6_object_footprint.ts";
 import type { NpcStepTarget, WorldObject, WorldObjectRuntimeState } from "./world_object_types.ts";
 import type { U6MoverRuntime } from "../common/u6_vehicle.ts";
+import type { U6StepObjectRuntime } from "../common/u6_creature_step.ts";
 
 function objectCoordUse(obj: WorldObject): number {
   return obj.status == null ? (Number(obj.coord_use) | 0) : coordUseOfStatus(obj.status);
@@ -245,4 +246,28 @@ export function canAvatarStepInto(
     objectsAt: (x, y, z) => activeObjectsAnchoredAt(state, x, y, z).slice().sort(topFirst).map(obj => ({ ...obj, type: Number(obj.type) })),
     objectFootprintTiles: obj => objectFootprintCells(obj, objects.tileFlags).map(cell => ({ x: cell.x, y: cell.y, tileId: cell.tile_id }))
   });
+}
+
+/**
+ * The object tiles over a cell for C_1E0F_000F, as FindLoc gives them: the
+ * objects anchored on the cell, then those reaching over from the east, the
+ * south and the south-east, each top first, with the tile each has over the
+ * cell and whether it is anchored there (D_0658 of 0).
+ */
+export function objectTilesOverCell(state: WorldObjectRuntimeState, x: number, y: number, z: number): U6StepObjectRuntime[] {
+  const objects = state.worldObjects;
+  if (!objects) return [];
+  const tx = x & 0x3ff;
+  const ty = y & 0x3ff;
+  const topFirst = (a: WorldObject, b: WorldObject) => (Number(b.legacy_order) | 0) - (Number(a.legacy_order) | 0);
+  const out: U6StepObjectRuntime[] = [];
+  for (const [ox, oy] of [[x, y], [x + 1, y], [x, y + 1], [x + 1, y + 1]]) {
+    for (const obj of activeObjectsAnchoredAt(state, ox, oy, z).slice().sort(topFirst)) {
+      for (const cell of objectFootprintCells(obj, objects.tileFlags)) {
+        if ((cell.x | 0) !== tx || (cell.y | 0) !== ty) continue;
+        out.push({ type: Number(obj.type) & 0x3ff, frame: Number(obj.frame) | 0, tile: Number(cell.tile_id) & 0x7ff, anchored: ox === x && oy === y });
+      }
+    }
+  }
+  return out;
 }

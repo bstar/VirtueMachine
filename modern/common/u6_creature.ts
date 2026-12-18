@@ -338,6 +338,11 @@ export type U6CreatureWorldRuntime = {
    */
   strike: (actor: U6CreatureActorRuntime, opponent: U6SeenActorRuntime, weapon: U6CreatureWeaponRuntime) => void;
   /**
+   * C_1E0F_2001 as a creature steps: a person (MONSTER_4000) closes the door
+   * on the cell it leaves (`closing`) and opens the one on the cell it enters.
+   */
+  doorway: (actor: U6CreatureActorRuntime, x: number, y: number, closing: boolean) => void;
+  /**
    * C_1E0F_0664's chair test for a cell: the frame of a chair (OBJ_0FC) on
    * it, 2 for OBJ_147 frame 2, or null when there is no seat.
    */
@@ -393,9 +398,11 @@ export function u6WalkerStepFrameRuntime(args: { frame: number; walking: boolean
 
 /** MoveObj and SetDirection, then C_1E0F_0664: a walker or a two-part animal turns and moves its legs. */
 function moveCreature(actor: U6CreatureActorRuntime, x: number, y: number, dir: number, world: U6CreatureWorldRuntime): void {
+  world.doorway(actor, actor.x, actor.y, true);
   actor.x = x;
   actor.y = y;
   turnCreature(actor, dir, world);
+  world.doorway(actor, x, y, false);
 }
 
 /** SetDirection, then C_1E0F_0664 where the creature stands. */

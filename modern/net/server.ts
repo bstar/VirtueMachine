@@ -83,8 +83,9 @@ const {
 }: typeof import("../common/u6_move_points.ts") = require("../common/u6_move_points.ts");
 const {
   U6_AI, U6_ALIGNMENT, U6_OBJ_CHAIR, U6_OBJ_GUARD, u6CreatureTalkRefusalRuntime, U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, U6_OBJ_SEAT_147,
-  u6CreatureStatsRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
+  U6_TWO_PART_BORN_FRAME, u6CreatureStatsRuntime, u6IsTwoPartAnimalRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
 }: typeof import("../common/u6_creature.ts") = require("../common/u6_creature.ts");
+const { u6ActorBlocksStepRuntime, u6CreatureCanStepRuntime }: typeof import("../common/u6_creature_step.ts") = require("../common/u6_creature_step.ts");
 const { u6CreaturePossessionsRuntime, u6PickWeaponRuntime }: typeof import("../common/u6_creature_possessions.ts") = require("../common/u6_creature_possessions.ts");
 const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
@@ -93,8 +94,8 @@ const {
 const { u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
 const { u6ConsoleLinesRuntime, u6CreatureBlowRuntime }: typeof import("./creature_combat_runtime.ts") = require("./creature_combat_runtime.ts");
 const {
-  U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6CombatRangeRuntime, u6MissileTileRuntime, u6ProtectionRuntime,
-  u6ReadiedWeaponsRuntime, u6WeaponRangeRuntime
+  U6_MONSTER_FLAG, U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6CombatRangeRuntime, u6MissileTileRuntime, u6ProtectionRuntime,
+  u6MonsterFlagsRuntime, u6ReadiedWeaponsRuntime, u6WeaponRangeRuntime
 }: typeof import("../common/u6_combat.ts") = require("../common/u6_combat.ts");
 const { decompressU6LzwRuntime }: typeof import("../client-web/conversation/archive_runtime.ts") = require("../client-web/conversation/archive_runtime.ts");
 const { decodeLookLzdEntriesRuntime }: typeof import("../client-web/assets/legacy_pixmap_runtime.ts") = require("../client-web/assets/legacy_pixmap_runtime.ts");
@@ -190,6 +191,7 @@ const {
   isNpcDoorTypeRuntime,
   npcDoorFrameRuntime,
   objectFootprintCells,
+  objectTilesOverCell,
   refreshWorldObjectIndexes
 } = require("./world_object_collision.ts");
 const {
@@ -2368,13 +2370,14 @@ function characterCells(progress: AvatarProgressRuntime): Array<{ x: number; y: 
 }
 
 /** Whether an actor stands on the cell: an NPC, a player character (or its horse's rear), or a creature other than `self`. */
-function actorOccupies(x: number, y: number, z: number, self: ServerCreatureRuntime | null = null): boolean {
+function actorOccupies(x: number, y: number, z: number, self: ServerCreatureRuntime | null = null, moverType: number | null = null): boolean {
   if ((state.npcStates || []).some((npc) => npc.x === x && npc.y === y && npc.z === z)) return true;
   for (const p of creaturePlayers()) {
     if (p.z !== z) continue;
     if (characterCells(p.character.progress as AvatarProgressRuntime).some((cell) => cell.x === x && cell.y === y)) return true;
   }
-  return creatures.creatures.some((c) => c !== self && c.z === z && creatureCellsRuntime(c).some((cell) => cell.x === x && cell.y === y));
+  return creatures.creatures.some((c) => c !== self && c.z === z && creatureCellsRuntime(c).some((cell) => cell.x === x && cell.y === y)
+    && (moverType === null || u6ActorBlocksStepRuntime(moverType, c.type)));
 }
 
 /** The creature with a cell at (x, y, z), or null. */
@@ -2388,9 +2391,30 @@ function riderRearAt(x: number, y: number, z: number, self: ServerCharacterRunti
     .slice(1).some((cell) => cell.x === x && cell.y === y));
 }
 
-/** C_1E0F_000F for a walker: the ground and objects let it, and no one stands there. */
-function creatureCanStand(x: number, y: number, z: number, self: ServerCreatureRuntime | null): boolean {
-  return canAvatarStepInto(state, { to_x: x, to_y: y, to_z: z }, "walker") && !actorOccupies(x, y, z, self);
+/**
+ * C_1E0F_000F for a creature of a type and frame: the ground and objects let
+ * it by its way of moving, and no actor in its way stands there. `moving` is
+ * D_17B4, set as it steps of itself, when TERRAIN_FLAG_08 refuses it.
+ */
+function creatureCanStand(
+  creature: Pick<ServerCreatureRuntime, "type" | "frame">, x: number, y: number, z: number, self: ServerCreatureRuntime | null, moving = false
+): boolean {
+  const objects = state.worldObjects;
+  if (!objects || !state.mapRuntime) return !actorOccupies(x, y, z, self, creature.type);
+  const terrain = (tile: number) => objects.terrainType?.[tile & 0x7ff] ?? 0;
+  const tileFlags1 = (tile: number) => objects.tileFlags?.[tile & 0x7ff] ?? 0;
+  const ownTile = ((worldBaseTiles()[creature.type & 0x3ff] ?? 0) + creature.frame) & 0x7ff;
+  return u6CreatureCanStepRuntime({
+    type: creature.type,
+    big2x2: (tileFlags1(ownTile) & 0xc0) === 0xc0,
+    ground: terrain(state.mapRuntime.tileAt(x, y, z)),
+    objects: objectTilesOverCell(state, x, y, z),
+    terrain, tileFlags1,
+    tileFlags2: (tile) => objects.tileFlags2?.[tile & 0x7ff] ?? 0,
+    // VarInt['Q' - 0x37] is not kept: the barrier stops creatures.
+    sacredQuest: false,
+    moving
+  }) && !actorOccupies(x, y, z, self, creature.type);
 }
 
 /** C_1E0F_05D8: the cell is impassable, by its ground or an object on it. */
@@ -2410,7 +2434,7 @@ function refreshCreatures(): boolean {
     rand: osiRand,
     // Horses and guards so far: an egg with any other creature in it waits, unhatched.
     ported: u6CreatureEggPortedRuntime,
-    canStand: (_type, x, y, z) => creatureCanStand(x, y, z, null)
+    canStand: (type, x, y, z) => creatureCanStand({ type, frame: u6IsTwoPartAnimalRuntime(type) ? U6_TWO_PART_BORN_FRAME : 0 }, x, y, z, null)
   });
 }
 
@@ -2419,7 +2443,7 @@ function runCreatureRound(): void {
   const players = creaturePlayers();
   const world: U6CreatureWorldRuntime = {
     rand: clockOsiRand,
-    canStep: (actor, x, y) => creatureCanStand(x, y, actor.z, actor as ServerCreatureRuntime),
+    canStep: (actor, x, y) => creatureCanStand(actor, x, y, actor.z, actor as ServerCreatureRuntime, true),
     terrainPoints: (actor) => u6TerrainStepPointsRuntime(
       state.mapRuntime?.tileAt(actor.x, actor.y, actor.z) ?? 0,
       findLocObjects(actor.x, actor.y, actor.z).map((obj: WorldObject) => Number(obj.tile_id)),
@@ -2427,6 +2451,9 @@ function runCreatureRound(): void {
     sideBlocked: cellImpassable,
     player: (actor) => nearestPlayerRuntime(players, actor) ?? actor,
     party: (actor) => players.filter((p) => p.z === actor.z),
+    doorway: (actor, x, y, closing) => {
+      if (u6MonsterFlagsRuntime(actor.type) & U6_MONSTER_FLAG.HUMAN) setNpcDoorAt(state, { x, y, z: actor.z }, closing);
+    },
     // COMBAT_pickOpponent goes through the party, then the other actors, those alive it can see (COMBAT_canSee).
     seen: (actor) => creatureSeen(actor as ServerCreatureRuntime, players),
     pickWeapon: (actor, opponent) => {
@@ -2527,7 +2554,7 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
   const blow = u6CreatureBlowRuntime(creatures, {
     attacker: actor, weapon, target, interfered: creatureInterfered(actor, players), rand: clockOsiRand,
     nameOf: objectLookName,
-    canStand: (c, x, y) => creatureCanStand(x, y, c.z, null),
+    canStand: (c, x, y) => creatureCanStand(c, x, y, c.z, null),
     missile: {
       tile: item ? u6MissileTileRuntime(item.type, ((worldBaseTiles()[item.type] ?? 0) + item.frame) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0) : 0,
       enters: (x, y, adjacent) => missileEnters(x, y, z, adjacent),
@@ -2687,7 +2714,7 @@ function dismountHorse(character: ServerCharacterRuntime, at: CellRuntime = (cha
   for (let i = 0; i < 3; i += 1) {
     for (let j = 0; j < 3; j += 1) {
       if (i === 1 && j === 1) continue;
-      if (creatureCanStand(x + i - 1, y + j - 1, z, null)) {
+      if (creatureCanStand(horse, x + i - 1, y + j - 1, z, null)) {
         horse.x = x + i - 1;
         horse.y = y + j - 1;
         creatures.creatures.push(horse);
@@ -3895,7 +3922,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       target: creature ? { kind: "creature", creature } : { kind: "self" },
       rand: osiRand,
       nameOf: objectLookName,
-      canStand: (c, cx, cy) => creatureCanStand(cx, cy, c.z, null),
+      canStand: (c, cx, cy) => creatureCanStand(c, cx, cy, c.z, null),
       missile: {
         tile: weapon
           ? u6MissileTileRuntime(weapon.type, Number(weapon.obj.tile_id) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0)

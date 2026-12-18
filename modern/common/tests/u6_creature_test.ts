@@ -139,6 +139,7 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
     missileReaches: () => true,
     strike: () => assert.fail("no blow"),
     seatFacing: () => null,
+    doorway: () => undefined,
     arrestee: () => null,
     caught: () => undefined,
     ...over
