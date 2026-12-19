@@ -300,7 +300,7 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   // Each step, each path in turn enters a cell (Missiles collects every actor on it once).
   assert.equal(swept.join(" "), "12,10 12,10 12,10 12,10 12,10 12,11 12,9 12,11 13,10 13,10 13,11 13,9 13,11 13,9 13,12 13,8 14,10 14,9 14,11 14,8 14,12");
 
-  // A fire field (C_1944_27AF) is laid where its missile comes down: on the Avatar, or short of it at a wall.
+  // A fire field (C_1944_27AF) is laid on the Avatar when its missile reaches it; stopped short at a wall, none is laid.
   const fire = (qual: number) => creature(SERPENT, { possessions: [{ type: 0x150, frame: 0, qual, quan: 1, equipped: true, invisible: true as const }] });
   const field = setup(fire(0x33), avatar(14, 10), [], { weapon: WIND });
   assert.deepEqual(u6CreatureBlowRuntime(field.store, field.blow), {
@@ -308,7 +308,8 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   });
   const walled = setup(fire(0x33), avatar(14, 10), [], { weapon: WIND });
   walled.blow.missile.enters = (x) => x < 13;
-  assert.deepEqual(u6CreatureBlowRuntime(walled.store, walled.blow)?.fields, [{ type: 0x13d, x: 13, y: 10 }]);
+  const short = u6CreatureBlowRuntime(walled.store, walled.blow);
+  assert.deepEqual([short?.missile?.to, short?.fields], [{ x: 13, y: 10 }, undefined]);
 
   // A web (C_1944_35EC): nine missiles about the Avatar, then a web on each cell of the three by three, by column.
   const webs = setup(fire(0x59), avatar(14, 10), [], { weapon: WIND });

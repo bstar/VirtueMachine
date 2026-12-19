@@ -416,7 +416,7 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
  * __TryHit's spell (OBJ_150, which costs no magic): C_1944_43D5 casts it
  * with the console off (TextOn 0), so only LooseHP's own text is seen.
  * C_1944_12FC flies its missile at the opponent, up to eight cells (a
- * field spell, C_1944_27AF, lays its field where it comes down); on
+ * field spell, C_1944_27AF, lays its field there if it reaches it); on
  * reaching it the spell strikes the opponent itself, whatever stands
  * between, for the points `CREATURE_SPELLS` gives (LooseHP). A spell that
  * does harm angers a creature struck
@@ -445,8 +445,9 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
     enters: (tx, ty, adjacent) => blow.missile.enters(tx, ty, adjacent)
   });
   out.missile = { from, to: flight.reached ? { x: at.x, y: at.y } : flight.ends[0], tile: spell.tile, range: SPELL_RANGE };
+  // C_1944_27AF lays its field only when COMBAT_Missile reaches the opponent's cell.
   if (spell.kind === "field") {
-    out.fields = [{ type: spell.field, ...out.missile.to }];
+    if (flight.reached) out.fields = [{ type: spell.field, x: at.x, y: at.y }];
     return out;
   }
   if (!flight.reached) return out;
