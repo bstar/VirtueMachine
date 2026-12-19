@@ -57,7 +57,7 @@ const {
 } = require("./world_interaction_bridge.ts");
 const { u6EncumbranceRuntime, u6LookCanReadRuntime, u6ObjectWeightRuntime }: typeof import("../common/u6_object_stats.ts") = require("../common/u6_object_stats.ts");
 const { WORLD_USE_MESSAGE, isWorldUseKeyTypeRuntime, isWorldUsePortedTypeRuntime, worldUseMessageTextRuntime }: typeof import("../common/world_use_contract.ts") = require("../common/world_use_contract.ts");
-const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6ActorRespondsRuntime, u6ActorTakesTurnRuntime, u6GetDexRuntime, u6GetIntRuntime, u6GetStrRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
+const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6ActorRespondsRuntime, u6ActorTakesTurnRuntime, u6DraggedUnderTurnRuntime, u6GetDexRuntime, u6GetIntRuntime, u6GetStrRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
 const {
   U6_OBJ_STATUS_OWNED, U6_STOP_THIEF_KARMA, u6IsOkToGetRuntime, u6OnThiefScreenRuntime, u6TheftRuntime, u6TheftWitnessRuntime
 }: typeof import("./theft_runtime.ts") = require("./theft_runtime.ts");
@@ -94,7 +94,7 @@ const {
   u6SlimeFramesRuntime, U6_OBJ_SLIME
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
 const { u6LooseHpCreatureRuntime, u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
-const { u6CreatureIdleRuntime, u6CreatureMinuteRuntime }: typeof import("./creature_ailments_runtime.ts") = require("./creature_ailments_runtime.ts");
+const { u6CreatureIdleRuntime, u6CreatureMinuteRuntime, u6CreatureStrRuntime }: typeof import("./creature_ailments_runtime.ts") = require("./creature_ailments_runtime.ts");
 const { u6ConsoleLinesRuntime, u6CreatureBlowRuntime }: typeof import("./creature_combat_runtime.ts") = require("./creature_combat_runtime.ts");
 const {
   U6_MONSTER_FLAG, U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6CombatRangeRuntime, u6MissileTileRuntime, u6ProtectionRuntime,
@@ -2560,9 +2560,10 @@ function runCreatureRound(): void {
       const offender = players.find((p) => p.key === (actor as ServerCreatureRuntime).arrest_of);
       if (!offender || offender.z !== actor.z) return null;
       const stats = (offender.character.progress as AvatarProgressRuntime).stats;
-      return { x: offender.x, y: offender.y, seen: !u6IsDeadRuntime(stats) && !stats.invisible };
+      return { x: offender.x, y: offender.y, seen: !u6IsDeadRuntime(stats) && !stats.invisible && !stats.dragged_under };
     },
     caught: (actor) => guardCaught(actor as ServerCreatureRuntime),
+    underground: (actor) => creatureUnderground(actor as ServerCreatureRuntime),
     formation: (actor) => {
       const player = nearestPlayerRuntime(players, actor);
       const key = player ? player.key : "";
@@ -2579,6 +2580,7 @@ function runCreatureRound(): void {
       || (state.npcStates || []).some((npc) => npc.z === z && npc.x === x && npc.y === y)
       || creatures.creatures.some((c) => c.z === z && c.x === x && c.y === y)
   };
+  for (const p of players) playerUnderground(p);
   runCreatureRoundRuntime(creatures, players, world);
   settleSlimes();
   // OtherAnimations: the last cyclops to step shakes the ground (one CyclopsFlag for the whole round).
@@ -2586,6 +2588,54 @@ function runCreatureRound(): void {
 }
 
 type CreatureRoundPlayer = ReturnType<typeof creaturePlayers>[number];
+
+/** Console text, '`' marking a capital, to the characters who see the place. */
+function tellSeeing(place: CellRuntime, text: string): void {
+  const lines = u6ConsoleLinesRuntime(text);
+  if (!lines.length) return;
+  for (const c of charactersSeeing(place)) {
+    for (const line of lines) pushAvatarConsoleLineRuntime(c.progress as AvatarProgressRuntime, line);
+  }
+}
+
+/**
+ * C_1E0F_0FA9 for a creature a corpser holds, at its turn: it is
+ * regurgitated if OSI_rand(1, 30) falls under its strength, and then acts;
+ * else it loses OSI_rand(1, 15) hit points and its turn.
+ */
+function creatureUnderground(c: ServerCreatureRuntime): boolean {
+  const turn = u6DraggedUnderTurnRuntime(u6CreatureStrRuntime(c), clockOsiRand);
+  const place = { x: c.x, y: c.y, z: c.z };
+  if (turn.regurgitated) {
+    delete c.draggedUnder;
+    tellSeeing(place, `\`${objectLookName(c.type, c.frame)} regurgitated!\n`);
+    return false;
+  }
+  const { text } = u6LooseHpCreatureRuntime(creatures, c, turn.damage, clockOsiRand, (cc, x, y) => creatureCanStand(cc, x, y, cc.z, null));
+  tellSeeing(place, text);
+  return true;
+}
+
+/**
+ * C_1E0F_0FA9 for a player character a corpser holds: "ARGH!" (D_356A_0181),
+ * then the same roll. Multiplayer: a player has no turn in the creature
+ * round, so the roll comes once a round, before the creatures act.
+ */
+function playerUnderground(p: CreatureRoundPlayer): void {
+  const progress = p.character.progress as AvatarProgressRuntime;
+  const { stats } = progress;
+  if (!stats.dragged_under || u6IsDeadRuntime(stats)) return;
+  const name = String(p.character.name || "");
+  pushAvatarConsoleLineRuntime(progress, `${name}:`);
+  pushAvatarConsoleLineRuntime(progress, "ARGH!");
+  const turn = u6DraggedUnderTurnRuntime(u6GetStrRuntime(stats), clockOsiRand);
+  if (turn.regurgitated) {
+    delete stats.dragged_under;
+    tellSeeing({ x: p.x, y: p.y, z: p.z }, `\`${name} regurgitated!\n`);
+    return;
+  }
+  u6LooseHpRuntime(stats, turn.damage);
+}
 
 /** The way a player faces (GetDirection of Party[0]), from their presence. */
 function playerFacing(p: CreatureRoundPlayer): { dx: number; dy: number } {
@@ -2596,7 +2646,7 @@ function playerFacing(p: CreatureRoundPlayer): { dx: number; dy: number } {
 /** Whether a player character is alive and seen (COMBAT_canSee: not invisible). */
 function playerSeen(p: CreatureRoundPlayer): boolean {
   const stats = (p.character.progress as AvatarProgressRuntime).stats;
-  return !u6IsDeadRuntime(stats) && !stats.invisible;
+  return !u6IsDeadRuntime(stats) && !stats.invisible && !stats.dragged_under;
 }
 
 /**
@@ -2613,7 +2663,7 @@ function creatureSeen(actor: ServerCreatureRuntime, players: readonly CreatureRo
     ...(state.npcStates || []).filter((npc) => npc.z === actor.z).map((npc, i) => ({
       key: `npc:${i}`, x: npc.x, y: npc.y, mode: U6_AI.MOTIONLESS, alignment: U6_ALIGNMENT.NEUTRAL, fightable: false, might: 0
     })),
-    ...creatures.creatures.filter((c) => c !== actor && c.z === actor.z && !c.invisible && !(c.type === 0x165 && c.frame === 0)).map((c) => ({
+    ...creatures.creatures.filter((c) => c !== actor && c.z === actor.z && !c.invisible && !c.draggedUnder && !(c.type === 0x165 && c.frame === 0)).map((c) => ({
       key: `creature:${c.id}`, x: c.x, y: c.y, mode: c.mode, alignment: c.alignment, fightable: true, might: c.str + c.dex + c.int
     }))
   ];
@@ -2711,11 +2761,7 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
     }
     refreshWorldObjectIndexes(state);
   }
-  const lines = u6ConsoleLinesRuntime(blow.text);
-  if (!lines.length) return;
-  for (const c of charactersSeeing({ x: actor.x, y: actor.y, z })) {
-    for (const line of lines) pushAvatarConsoleLineRuntime(c.progress as AvatarProgressRuntime, line);
-  }
+  tellSeeing({ x: actor.x, y: actor.y, z }, blow.text);
 }
 
 /** C_2337_08F1 for a creature's missile: what it strikes on the cell. */
@@ -2767,11 +2813,12 @@ function creatureActorsOn(x: number, y: number, z: number, players: readonly Cre
  */
 function creatureChainActors(z: number, players: readonly CreatureRoundPlayer[]): ChainActorRuntime[] {
   return [
-    ...players.filter((p) => p.z === z && !u6IsDeadRuntime((p.character.progress as AvatarProgressRuntime).stats)).map((p) => ({
+    ...players.filter((p) => p.z === z && !u6IsDeadRuntime((p.character.progress as AvatarProgressRuntime).stats)
+      && !(p.character.progress as AvatarProgressRuntime).stats.dragged_under).map((p) => ({
       order: state.characters.indexOf(p.character), x: p.x, y: p.y,
       invisible: !!(p.character.progress as AvatarProgressRuntime).stats.invisible, player: true, foe: playerFoe(p) as CreatureFoeRuntime
     })),
-    ...creatures.creatures.filter((c) => c.z === z && !(c.type === 0x165 && c.frame === 0)).map((c) => ({
+    ...creatures.creatures.filter((c) => c.z === z && !c.draggedUnder && !(c.type === 0x165 && c.frame === 0)).map((c) => ({
       order: 0x10000 + c.id, x: c.x, y: c.y, invisible: !!c.invisible, player: false, foe: { kind: "creature" as const, creature: c }
     })),
     ...(state.npcStates || []).filter((npc) => npc.z === z).map((npc) => ({
@@ -2975,7 +3022,7 @@ function creaturesSeenFrom(position: { x: number; y: number; z: number } | undef
   if (!position) return [];
   return creatures.creatures
     // The view (C_1184's pass over the objects) skips an invisible actor not under player control.
-    .filter((c) => c.z === position.z && !c.invisible && Math.max(Math.abs(c.x - position.x), Math.abs(c.y - position.y)) <= 24)
+    .filter((c) => c.z === position.z && !c.invisible && !c.draggedUnder && Math.max(Math.abs(c.x - position.x), Math.abs(c.y - position.y)) <= 24)
     .map(creatureViewRuntime)
     .concat(creatures.remains
       .filter((r) => r.z === position.z && Math.max(Math.abs(r.x - position.x), Math.abs(r.y - position.y)) <= 24)

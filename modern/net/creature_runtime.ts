@@ -40,6 +40,7 @@ import { u6CreatureSpellPortedRuntime } from "./creature_combat_runtime.ts";
 import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
 import { u6QuanTypeRuntime } from "../common/u6_object_constants.ts";
 import { U6_DIR_INCR_X, U6_DIR_INCR_Y } from "../common/u6_vehicle.ts";
+import { U6_NPC_STATUS } from "../common/u6_actor_stats.ts";
 
 /** Creature ids start past the objlist's 256 actors, and never repeat while the server runs. */
 export const CREATURE_ID_FIRST = 0x1000;
@@ -371,19 +372,19 @@ const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0
 
 /**
  * The beasts that are only their class, mode and blows: no spells, no blow
- * the port does not strike (dragging under), no swarm at death and no body
+ * the port does not strike, no swarm at death and no body
  * of many parts. Rats, bats, sheep, dogs, deer, wolves, birds, snakes,
  * rabbits, mice, insects, rot worms, skeletons, headlesses, trolls,
  * mongbats, slimes (which divide as they are struck), gremlins (which rob),
  * slugs (whose acid dissolves), cyclopses (whose steps shake the ground),
- * gargoyles, the two-part scorpions, ants, cows and alligators; and the
- * people that hatch: fighters, swashbucklers, villagers, merchants,
+ * gargoyles, the two-part scorpions, ants, cows, alligators and corpsers
+ * (which drag their victims under); and the people that hatch: fighters, swashbucklers, villagers, merchants,
  * children, jesters, peasants, farmers, musicians, women, and cats.
  */
 const PLAIN_BEASTS: ReadonlySet<number> = new Set([
   0x156, 0x157, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x161, 0x162, 0x164, 0x166, 0x167, 0x168,
   0x16b, 0x16c, 0x170, 0x172, 0x173, 0x174, 0x177, 0x1a8, 0x1aa, 0x1ab, 0x1ac, 0x1ad,
-  0x178, 0x179, 0x17b, 0x17c, 0x17d, 0x17f, 0x180, 0x181, 0x182, 0x183, 0x184
+  0x178, 0x179, 0x17b, 0x17c, 0x17d, 0x17f, 0x180, 0x181, 0x182, 0x183, 0x184, 0x165
 ]);
 
 /** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers, winged gargoyles, mages, dragons and hydras. */
@@ -410,7 +411,8 @@ export function u6CreatureEggPortedRuntime(embryo: U6EmbryoRuntime): boolean {
  * C_2337_1B0E's call to the creatures, as one is seen doing wrong (the
  * karma is the caller's): every NEUTRAL guard on the offender's level within
  * 32 goes to arrest them (AI_ARREST), and any other NEUTRAL creature within
- * six that is not motionless or immobile takes fright (AI_FEAR), unless its
+ * six that is not motionless or immobile, nor asleep, paralyzed or dragged
+ * under (Isbis_0016, IsDraggedUnder), takes fright (AI_FEAR), unless its
  * mode is one past AI_86 (one wandering), which would hunt the offender
  * (AI_VIGILANTE) and waits on combat. Returns whether any creature changed.
  */
@@ -427,7 +429,8 @@ export function u6HueAndCryRuntime(store: CreatureStoreRuntime, offender: Creatu
       }
       continue;
     }
-    if (c.mode === U6_AI.IMMOBILE || c.mode === U6_AI.MOTIONLESS || dist >= 6) continue;
+    if (c.mode === U6_AI.IMMOBILE || c.mode === U6_AI.MOTIONLESS) continue;
+    if (((c.status ?? 0) & (U6_NPC_STATUS.ASLEEP | U6_NPC_STATUS.PARALYZED)) || c.draggedUnder || dist >= 6) continue;
     if (c.mode >= U6_AI.SCHEDULE) continue;
     c.mode = U6_AI.FEAR;
     changed = true;

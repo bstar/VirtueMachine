@@ -167,6 +167,8 @@ export function u6TwoPartRearRuntime(frame: number, mutant = false): { frame: nu
 }
 
 /** OBJ_19B: a dragon, a body (frames 0 to 7) with a head, tail and wings (frames 8 and up) on the cells about it. */
+/** OBJ_165, a corpser: hidden below (frame 0) until it strikes. */
+export const U6_OBJ_CORPSER = 0x165;
 export const U6_OBJ_DRAGON = 0x19b;
 
 /** D_17CE: a dragon part's frame by the body's facing (rows north, east, south, west) and its cell's way from the body (the same order). */
@@ -356,6 +358,8 @@ export type U6CreatureActorRuntime = {
   leader?: string | null;
   /** NPCStatus's ailment bits (U6_NPC_STATUS): PROTECTED, PARALYZED, ASLEEP, POISONED. */
   status?: number;
+  /** IsDraggedUnder: dragged under by a corpser; its turns go to C_1E0F_0FA9 until it is regurgitated. */
+  draggedUnder?: true;
 };
 
 /** An actor a creature sees, as COMBAT_pickOpponent weighs it. */
@@ -409,6 +413,11 @@ export type U6CreatureWorldRuntime = {
    * the blow, its missile and what it does to whoever it strikes.
    */
   strike: (actor: U6CreatureActorRuntime, opponent: U6SeenActorRuntime, weapon: U6CreatureWeaponRuntime) => void;
+  /**
+   * C_1E0F_0FA9 on a creature dragged under, as its turn comes: whether it
+   * stays under (its turn lost) or is regurgitated (and takes its turn).
+   */
+  underground: (actor: U6CreatureActorRuntime) => boolean;
   /**
    * C_1E0F_2001 as a creature steps: a person (MONSTER_4000) closes the door
    * on the cell it leaves (`closing`) and opens the one on the cell it enters.
@@ -550,11 +559,12 @@ export function u6CreatureTurnFrameRuntime(args: {
   return null;
 }
 
-/** MoveObj and SetDirection, then C_1E0F_0664: a walker or a two-part animal turns and moves its legs. */
+/** MoveObj (which closes a corpser, OBJ_165, to frame 0) and SetDirection, then C_1E0F_0664: a walker or a two-part animal turns and moves its legs. */
 function moveCreature(actor: U6CreatureActorRuntime, x: number, y: number, dir: number, world: U6CreatureWorldRuntime): void {
   world.doorway(actor, actor.x, actor.y, true);
   actor.x = x;
   actor.y = y;
+  if ((actor.type & 0x3ff) === U6_OBJ_CORPSER) actor.frame = 0;
   turnCreature(actor, dir, world);
   world.doorway(actor, x, y, false);
 }
@@ -1207,7 +1217,9 @@ const STATUS_ASLEEP = 0x04;
  * what it overspent), then the one with the most points for its DEXTE acts,
  * one action at a time, until none has points left. `active` is whether a
  * creature may act (motionless ones never do; one out of every player's
- * area has its points taken). Returns the creatures that acted.
+ * area has its points taken). One dragged under spends its turn on
+ * C_1E0F_0FA9 (`world.underground`) until it is regurgitated. Returns the
+ * creatures that acted.
  */
 export function u6CreatureRoundRuntime(
   actors: readonly U6CreatureActorRuntime[],
@@ -1236,6 +1248,11 @@ export function u6CreatureRoundRuntime(
       if (actor.points >= actor.dex) break;
     }
     if (!next || most <= 0) return acted;
+    if (next.draggedUnder && world.underground(next)) {
+      next.points = 0;
+      acted.add(next);
+      continue;
+    }
     u6CreatureActRuntime(next, world);
     acted.add(next);
   }

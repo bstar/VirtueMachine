@@ -57,6 +57,7 @@ assert.equal(u6CreatureEggPortedRuntime({ type: 0x16c, qual: U6_AI.ASSAULT, quan
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x1a8, qual: U6_AI.ASSAULT, quan: 1 }), true, "a cyclops shakes the ground");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x19b, qual: U6_AI.ASSAULT, quan: 1 }), true, "a dragon casts its whole list");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x176, qual: U6_AI.ASSAULT, quan: 1 }), true, "a hydra and its tentacles");
+assert.equal(u6CreatureEggPortedRuntime({ type: 0x165, qual: U6_AI.ASSAULT, quan: 1 }), true, "a corpser drags its victims under");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x17a, qual: U6_AI.GRAZE, quan: 1 }), true, "a mage casts its whole list");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x15f, qual: U6_AI.ASSAULT, quan: 3 }), true, "wolves that assault");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x1ab, qual: U6_AI.UNFRIENDLY, quan: 2 }), true, "ants");
@@ -92,6 +93,12 @@ function creature(over: Partial<ServerCreatureRuntime>): ServerCreatureRuntime {
   assert.equal(still.mode, U6_AI.MOTIONLESS);
   assert.equal(wanders.mode, U6_AI.WANDER, "AI_VIGILANTE waits on combat");
   assert.equal(distant.mode, U6_AI.GRAZE, "six away is too far");
+  const sleeper = creature({ id: 11, type: U6_OBJ_HORSE, x: 102, status: 0x04 });
+  const held = creature({ id: 12, type: U6_OBJ_HORSE, x: 102, draggedUnder: true });
+  store.creatures.push(sleeper, held);
+  u6HueAndCryRuntime(store, { key: "thief", x: 100, y: 100, z: 0 });
+  assert.deepEqual([sleeper.mode, held.mode], [U6_AI.GRAZE, U6_AI.GRAZE], "the sleeping and the dragged under hear nothing");
+  store.creatures.splice(store.creatures.indexOf(sleeper), 2);
 
   // "No": the asking guard and those after the same offender turn on them.
   const asker = creature({ id: 9, mode: U6_AI.FINDPATH, arrest_of: "thief" });

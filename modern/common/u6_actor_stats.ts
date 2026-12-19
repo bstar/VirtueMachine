@@ -28,6 +28,8 @@ export type U6ActorStatsRuntime = {
   invisible: boolean;
   /** ObjStatus CHARMED (0x04): under another's spell, out of the player's hands. */
   charmed?: boolean;
+  /** NPCFlag 0x10 (IsDraggedUnder): dragged under by a corpser, unseen, until it is regurgitated. */
+  dragged_under?: boolean;
 };
 
 /** A new character before objlist values are known. */
@@ -54,7 +56,8 @@ export function normalizeU6ActorStatsRuntime(raw: unknown, fallback: Readonly<U6
     npc_status: byte(src.npc_status, fallback.npc_status),
     cursed: typeof src.cursed === "boolean" ? src.cursed : fallback.cursed,
     invisible: typeof src.invisible === "boolean" ? src.invisible : fallback.invisible,
-    charmed: typeof src.charmed === "boolean" ? src.charmed : (fallback.charmed ?? false)
+    charmed: typeof src.charmed === "boolean" ? src.charmed : (fallback.charmed ?? false),
+    ...(src.dragged_under === true ? { dragged_under: true } : {})
   };
 }
 
@@ -102,7 +105,18 @@ export function u6ActorTakesTurnRuntime(stats: Pick<U6ActorStatsRuntime, "npc_st
  * charmed. The original refuses a charmed party member in solo mode as it
  * refuses a sleeping one ("`%s fails to respond.", D_356A_00DF). Multiplayer:
  * a charmed character does not fight for its charmer; it only stands idle.
+ * Nor may one dragged under be commanded (C_0A33's party pick refuses it alike).
  */
-export function u6ActorRespondsRuntime(stats: Pick<U6ActorStatsRuntime, "npc_status" | "charmed">): boolean {
-  return u6ActorTakesTurnRuntime(stats) && !stats.charmed;
+export function u6ActorRespondsRuntime(stats: Pick<U6ActorStatsRuntime, "npc_status" | "charmed" | "dragged_under">): boolean {
+  return u6ActorTakesTurnRuntime(stats) && !stats.charmed && !stats.dragged_under;
+}
+
+/**
+ * C_1E0F_0FA9's turn for an actor dragged under: it is regurgitated if
+ * OSI_rand(1, 30) falls below its strength (GetStr); otherwise it loses
+ * OSI_rand(1, 15) hit points and its turn (MovePts 0).
+ */
+export function u6DraggedUnderTurnRuntime(str: number, rand: (lo: number, hi: number) => number): { regurgitated: true } | { regurgitated: false; damage: number } {
+  if (rand(1, 30) < str) return { regurgitated: true };
+  return { regurgitated: false, damage: rand(1, 15) };
 }

@@ -105,6 +105,21 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.equal(spared.stats.npc_status & U6_NPC_STATUS.POISONED, 0);
 }
 
+// A corpser (MONSTER_DR) opens up and drags what it strikes under, before the wound is told.
+{
+  const foe = avatar(12, 10);
+  const corpser = creature(0x165);
+  const { store, blow, r } = setup(corpser, foe, [30, 2], { weapon: { ...BARE, type: 0x165 } });
+  assert.equal(u6CreatureBlowRuntime(store, blow)?.text, "`Avatar dragged under!\nAvatar barely wounded.\n");
+  assert.equal(r.left(), 0);
+  assert.equal(foe.stats.dragged_under, true);
+  assert.equal(corpser.frame, 1, "it opens");
+  const horse = creature(U6_OBJ_HORSE, { id: 0x1001, x: 12 });
+  const other = setup(creature(0x165), { kind: "creature", creature: horse }, [30, 2], { weapon: { ...BARE, type: 0x165 } });
+  assert.match(String(u6CreatureBlowRuntime(other.store, other.blow)?.text), /^`horse dragged under!\n/);
+  assert.equal(horse.draggedUnder, true);
+}
+
 // C_2337_1A99: a gremlin robs one of the foods held, each later one taking the place on a coin's toss.
 {
   const foe = { ...avatar(12, 10), inventory: [

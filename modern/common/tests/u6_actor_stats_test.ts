@@ -8,7 +8,8 @@ import {
   u6GetStrRuntime,
   u6MaxHpRuntime,
   u6ActorRespondsRuntime,
-  u6ActorTakesTurnRuntime
+  u6ActorTakesTurnRuntime,
+  u6DraggedUnderTurnRuntime
 } from "../u6_actor_stats.ts";
 
 const avatar = normalizeU6ActorStatsRuntime({ str: 25, dex: 21, int: 22, hp: 139, level: 6, exp: 1826, magic: 44, npc_status: 0xc0, cursed: false });
@@ -33,5 +34,16 @@ for (const bit of [0x02, 0x04, 0x10]) assert.equal(u6ActorTakesTurnRuntime({ npc
 assert.equal(u6ActorRespondsRuntime({ npc_status: 0x80 }), true);
 assert.equal(u6ActorRespondsRuntime({ npc_status: 0x80, charmed: true }), false, "a charmed character fails to respond");
 assert.equal(u6ActorTakesTurnRuntime({ npc_status: 0x80 }), true, "but still stands in the way");
+assert.equal(u6ActorRespondsRuntime({ npc_status: 0x80, dragged_under: true }), false, "nor does one a corpser holds");
+assert.equal(normalizeU6ActorStatsRuntime({ dragged_under: true }).dragged_under, true);
+assert.equal("dragged_under" in normalizeU6ActorStatsRuntime({}), false);
+
+// C_1E0F_0FA9: OSI_rand(1, 30) under the strength lets go; else OSI_rand(1, 15) hit points.
+{
+  const rolls = [24, 7, 12];
+  const rand = () => rolls.shift() as number;
+  assert.deepEqual(u6DraggedUnderTurnRuntime(25, rand), { regurgitated: true });
+  assert.deepEqual(u6DraggedUnderTurnRuntime(7, rand), { regurgitated: false, damage: 12 });
+}
 
 console.log("u6_actor_stats_test: ok");

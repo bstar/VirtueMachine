@@ -153,6 +153,7 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
     doorway: () => undefined,
     arrestee: () => null,
     caught: () => undefined,
+    underground: () => assert.fail("none dragged under"),
     formation: () => ({ area: { x: 0, y: 0 }, party: { x: 12, y: 10 }, enemies: { x: 10, y: 10 }, enemyCount: 0, leader: null, left: null, right: null, actors: [] }),
     actorAt: () => false,
     ...over
@@ -160,6 +161,12 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
 }
 
 // Grazing: one in eight it steps, paying for the cell it leaves.
+{
+  // MoveObj closes a corpser that has struck.
+  const corpser = horse({ type: 0x165, frame: 1 });
+  u6CreatureActRuntime(corpser, world(scripted([0, 3]).rand));
+  assert.deepEqual([corpser.x, corpser.frame], [9, 0]);
+}
 {
   const h = horse();
   u6CreatureActRuntime(h, world(scripted([0, 3]).rand));
@@ -212,6 +219,18 @@ assert.equal(u6RefillPointsRuntime(4, 27), 27);
   const sleeper = horse({ points: 0, status: 0x04 });
   const acted = u6CreatureRoundRuntime([held, sleeper], world(() => 5), () => true);
   assert.equal(acted.size, 0);
+}
+{
+  // C_1E0F_0FA9: one dragged under spends its turn below unless regurgitated, then acts.
+  const held = horse({ points: 0, draggedUnder: true });
+  let rolls = 0;
+  const acted = u6CreatureRoundRuntime([held], world(() => 5, { underground: () => { rolls += 1; return true; } }), () => true);
+  assert.equal(rolls, 1, "one roll, and its points are gone");
+  assert.equal(acted.has(held), true);
+  assert.equal(held.points, 0);
+  const freed = horse({ points: 0, draggedUnder: true });
+  u6CreatureRoundRuntime([freed], world(() => 5, { underground: (c) => { delete c.draggedUnder; return false; } }), () => true);
+  assert.equal(freed.points, -3, "regurgitated, it takes its turn");
 }
 
 // A walker's legs: 1, 0 or 2, then 1 again, as IsWalking alternates; a seat sits it down.

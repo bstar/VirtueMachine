@@ -11,12 +11,11 @@
  * sleep, poison, paralyze, charm, fire field, flame wind, web, explosion,
  * invisibility, fear, insect swarm, explosion, energy wind and chain bolt a
  * creature casts (OBJ_150), and the wisp's teleport; the slug's acid and the
- * gremlin's theft; a thrown spear, axe or dagger, which lands where it
- * falls. Not ported (the blow is not struck, as the caller is told before
+ * gremlin's theft; the corpser's drag under; a thrown spear, axe or
+ * dagger, which lands where it falls. Not ported (the blow is not struck, as the caller is told before
  * anything is rolled): the other spells and OBJ_039, wands, the glass sword, the
  * triple crossbow, the boomerang's return and the other missiles
- * `u6MissilePortedRuntime` leaves out; the corpser's drag under; and a
- * missile that comes down on a person (NPC) or an object it could strike.
+ * `u6MissilePortedRuntime` leaves out; and a missile that comes down on a person (NPC) or an object it could strike.
  */
 
 import {
@@ -147,8 +146,8 @@ export type CreatureBlowResultRuntime = {
   lost?: string[];
 };
 
-/** IsMonster_DR: the corpser, which drags under, whose blows this port does not strike yet. */
-const UNPORTED_CLASSES: ReadonlySet<number> = new Set([0x08]);
+/** IsMonster_DR: the corpser's class, whose blow drags under. */
+const CLASS_DRAGS = 0x08;
 /** IsMonster_AC: the slug's class, whose blow dissolves; IsMonster_SF: the gremlin's, whose blow robs. */
 const CLASS_ACID = 0x00;
 const CLASS_ROBS = 0x17;
@@ -175,6 +174,8 @@ function pickHeld(held: readonly { type: number }[], types: ReadonlySet<number>,
 /** A victim of __DoHit's class effects: its name, what it holds, how it loses one, and how it is poisoned. */
 type AfflictedRuntime = {
   name: string;
+  /** SetDraggedUnder. */
+  dragUnder: () => void;
   held: readonly { type: number; frame: number }[];
   lose: (index: number) => void;
   poisoned: () => void;
@@ -338,7 +339,6 @@ const OBJ_165 = 0x165;
 
 /** Whether this port strikes the creature's blow with the weapon at a foe `dx`, `dy` away. */
 export function u6CreatureBlowPortedRuntime(attacker: ServerCreatureRuntime, weapon: U6CreatureWeaponRuntime, dx: number, dy: number): boolean {
-  if (UNPORTED_CLASSES.has(u6MonsterClassRuntime(attacker.type))) return false;
   if (weapon.index < 0) return !u6AttackIsMissileRuntime(attacker.type, dx, dy);
   if (weapon.type === U6_OBJ_CREATURE_SPELL) return u6CreatureSpellPortedRuntime(attacker.possessions[weapon.index]?.qual ?? -1);
   if (UNPORTED_WEAPONS.has(weapon.type)) return false;
@@ -416,9 +416,14 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
   const selected = struck === blow.target;
   const flags = u6MonsterFlagsRuntime(attacker.type);
   const cls = u6MonsterClassRuntime(attacker.type);
-  /** __DoHit on a victim that lives: a slug's acid dissolves, a gremlin robs, and a poisonous blow may poison. */
+  /** __DoHit on a victim that lives: a corpser drags it under, a slug's acid dissolves, a gremlin robs, and a poisonous blow may poison. */
   const afflict = (victim: AfflictedRuntime) => () => {
     let text = "";
+    if (cls === CLASS_DRAGS) {
+      // MUS_0065(9) is not played.
+      text += `\`${victim.name} dragged under!\n`;
+      victim.dragUnder();
+    }
     if (cls === CLASS_ACID) {
       const i = pickHeld(victim.held, DISSOLVABLE, rand);
       if (i >= 0) {
@@ -448,6 +453,7 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
       rand, canStand: blow.canStand,
       effects: afflict({
         name, held: victim.possessions, lose: (i) => { victim.possessions.splice(i, 1); },
+        dragUnder: () => { victim.draggedUnder = true; },
         poisoned: () => { victim.status = (victim.status ?? 0) | U6_NPC_STATUS.POISONED; }
       })
     }).text;
@@ -457,6 +463,7 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
   const player = struck;
   out.text += doHitPlayer(player, u6UndeadDamageRuntime(damage, player.combatant.type, weaponType), rand, afflict({
     name: player.name, held: player.inventory,
+    dragUnder: () => { player.stats.dragged_under = true; },
     lose: (i) => { (out.lost ??= []).push(player.inventory[i].key); },
     poisoned: () => { player.stats.npc_status |= U6_NPC_STATUS.POISONED; }
   }));
