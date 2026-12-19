@@ -197,11 +197,10 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
       enters: (tx, ty, adjacent) => missile.enters(tx, ty, adjacent)
     });
     if (!flight.reached) {
-      // Stopped short: what it came down on is tested anew (didHit = -1).
+      // Stopped short, Missiles takes what it came down on (D_EC9E); the test already made stands, C_2337_0B99 returning 1.
       x = flight.ends[0].x;
       y = flight.ends[0].y;
       struck = missile.at(x, y);
-      tested = false;
     }
     if (struck.kind === "unported") return null;
     out.missile = { from: { x: attacker.x, y: attacker.y }, to: { x, y }, tile: missile.tile, range };

@@ -331,17 +331,16 @@ const thing = (fields: Partial<U6ObjectTargetRuntime> = {}): U6ObjectTargetRunti
   assert.equal(u6PlayerBlowRuntime(object.store, object.blow)?.text, "Attack with bare hands-thing.\n\nOut of range!\n");
 }
 
-// An arrow that hit its mark but stopped short (on the cell that stops it) is tested anew against what is there.
+// An arrow that hit its mark but stops short strikes what it came down on, untested: C_2337_0B99 always returns 1.
 {
   const guard = creature(U6_OBJ_GUARD, { x: 13 });
-  const slime = creature(SLIME, { id: 0x1001, x: 12, alignment: U6_ALIGNMENT.EVIL });
-  const { store, blow, r } = setup(guard, [17, 1], {
-    weapon: BOW, hasAmmunition: true, missile: missileWorld({ "12,10": { kind: "creature", creature: slime } }, ["12,10"])
+  const { store, blow, r } = setup(guard, [17, 3], {
+    weapon: BOW, hasAmmunition: true, missile: missileWorld({ "12,10": thing() }, ["12,10"])
   });
-  store.creatures.push(slime);
   const out = u6PlayerBlowRuntime(store, blow);
-  assert.deepEqual(r.asked, [[1, 30], [1, 30]]);
+  assert.deepEqual(r.asked, [[1, 30], [1, 10]]);
   assert.equal(out?.text, "Attack with bow-guard.\n\n");
+  assert.deepEqual(out?.object, { key: "k", loss: { kind: "damaged", amount: 0x0302 } });
   assert.equal(guard.hp, 100);
 }
 
