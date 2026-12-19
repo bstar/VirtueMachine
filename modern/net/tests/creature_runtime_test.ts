@@ -152,3 +152,16 @@ console.log("creature_runtime_test: ok");
   assert.deepEqual(view.body, serpent.body);
   assert.notEqual(view.body, serpent.body, "the view is a copy");
 }
+
+// A tangle vine: the pod hatches with its four ends about it, chaotic as the egg makes the pod, growing (AI_TANGLE).
+{
+  const store = createCreatureStoreRuntime();
+  const egg: CreatureEggRuntime = { key: "egg-t", x: 100, y: 100, z: 0, qual: 4, quan: 100, local: false, embryos: [{ type: 0x16d, qual: 0x0e, quan: 1 }] };
+  refreshCreatureAreasRuntime(store, deps([{ key: "p1", x: 104, y: 104, z: 0 }], [egg]).d);
+  assert.deepEqual(store.creatures.map((c) => [c.type, c.x, c.y, c.frame, c.direction, c.mode, c.alignment]), [
+    [0x16d, 100, 100, 0, 0, 0x0e, 0x60],
+    [0x16e, 100, 99, 1, 0, 0x0d, 0x60], [0x16e, 101, 100, 0, 2, 0x0d, 0x60],
+    [0x16e, 100, 101, 1, 4, 0x0d, 0x60], [0x16e, 99, 100, 0, 6, 0x0d, 0x60]
+  ]);
+  assert.ok(u6CreatureEggPortedRuntime({ type: 0x16d, qual: 0x08, quan: 1 }), "a pod assaulting hatches too");
+}

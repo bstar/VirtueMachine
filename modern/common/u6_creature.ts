@@ -45,6 +45,8 @@ export const U6_AI = Object.freeze({
   LIKE: 0x0a,
   UNFRIENDLY: 0x0b,
   GRAZE: 0x0c,
+  /** A tangle vine's growing (COMBAT_AI_Tangle). */
+  TANGLE: 0x0d,
   IMMOBILE: 0x0e,
   /** A guard pacing east and west. */
   AI_0F: 0x0f,
@@ -584,6 +586,12 @@ export type U6CreatureWorldRuntime = {
   formation: (actor: U6CreatureActorRuntime) => U6FormationRuntime<U6CreatureActorRuntime>;
   /** C_1184_0B3D: whether a living actor stands on the cell. */
   actorAt: (x: number, y: number, z: number) => boolean;
+  /**
+   * AddMapObj(OBJ_16E, LOCAL, QualQuan(vine, 0), ...): a piece of the vine
+   * left on the cell it grew from, in the frame given. False when it could
+   * not be laid.
+   */
+  vine: (actor: U6CreatureActorRuntime, x: number, y: number, frame: number) => boolean;
 };
 
 /** COMBAT_getCathesus: the larger of the distances across and down. */
@@ -1284,12 +1292,94 @@ export function u6ImmobileRuntime(actor: U6CreatureActorRuntime, world: U6Creatu
   subMov(actor, 5);
 }
 
+/** OBJ_16D: the pod a tangle vine grows from. */
+export const U6_OBJ_TANGLE_VINE_POD = 0x16d;
+/** OBJ_16E: a tangle vine's growing end, an actor, and the pieces it leaves, objects. */
+export const U6_OBJ_TANGLE_VINE = 0x16e;
+
+/**
+ * D_1BB8, read as one row of sixteen frames (the original indexes past a
+ * row's two): [facing × 2 + the way grown ÷ 2] is the piece left, joining
+ * the two; [the way grown × 2 + 0 to 3] the growing end's.
+ */
+const VINE_FRAMES: readonly number[] = Object.freeze([1, 3, 1, 4, 5, 0, 4, 0, 1, 2, 1, 5, 2, 0, 3, 0]);
+
+/**
+ * EGG_generate's tangle vine: four growing ends about the pod, north, east,
+ * south and west, facing out (frame 1 north and south, 0 east and west).
+ */
+export function u6TangleVineEndsRuntime(x: number, y: number): Array<{ x: number; y: number; direction: number; frame: number }> {
+  return [0, 2, 4, 6].map((dir) => ({ x: x + U6_DIR_INCR_X[dir], y: y + U6_DIR_INCR_Y[dir], direction: dir, frame: dir & 2 ? 0 : 1 }));
+}
+
+/**
+ * __TryGrowVine (C_2337_43D2): never back the way the end faces. The end
+ * steps (TryStraightMove) and leaves a piece on the cell it left, joining its
+ * old facing to the new, and takes a frame of the new at random; if the
+ * piece cannot be laid it goes back as it was.
+ */
+function tryGrowVine(actor: U6CreatureActorRuntime, dir: number, world: U6CreatureWorldRuntime): boolean {
+  const way = dir & 6;
+  const { x, y } = actor;
+  const facing = actor.direction;
+  if ((way ^ facing) === 4) return false;
+  if (!u6TryStraightMoveRuntime(actor, way, world)) return false;
+  if (world.vine(actor, x, y, VINE_FRAMES[facing * 2 + (way >> 1)])) {
+    actor.frame = VINE_FRAMES[way * 2 + world.rand(0, 3)];
+    return true;
+  }
+  actor.x = x;
+  actor.y = y;
+  actor.direction = facing;
+  return false;
+}
+
+/**
+ * COMBAT_AI_Tangle (C_2337_44F6): a tangle vine's end strikes, with itself,
+ * an opponent within a step one time in two, for ten. One within four it
+ * grows towards one time in four, the longer way first, then the other;
+ * having grown the longer way it goes on, as the original does, to what
+ * follows. One time in four it grows a random way (turned about if that is
+ * the way it faces, which is then back the way it faces, and refused), else
+ * its turn ends.
+ */
+export function u6TangleRuntime(actor: U6CreatureActorRuntime, world: U6CreatureWorldRuntime): void {
+  const opponent = u6PickOpponentRuntime(actor, world);
+  if (opponent) {
+    const dx = opponent.x - actor.x;
+    const dy = opponent.y - actor.y;
+    if (Math.abs(dx) < 2 && Math.abs(dy) < 2 && world.rand(0, 1)) {
+      // __TryHit with the vine for its weapon: within a step, its range of 1 (__GetWeaponRange) always reaches.
+      u6CreatureTryHitRuntime(actor, opponent, { index: -1, type: actor.type & 0x3ff, range: 1, loaded: true }, world);
+      subMov(actor, 10);
+      return;
+    }
+    if (Math.abs(dx) < 5 && Math.abs(dy) < 5 && world.rand(0, 3) === 0) {
+      const across = dx > 0 ? 2 : 6;
+      const down = dy > 0 ? 4 : 0;
+      const [first, second] = Math.abs(dx) > Math.abs(dy) ? [across, down] : [down, across];
+      if (!tryGrowVine(actor, first, world)) {
+        tryGrowVine(actor, second, world);
+        return;
+      }
+    }
+  }
+  if (world.rand(0, 3) === 0) {
+    let dir = world.rand(0, 3) << 1;
+    if (dir === actor.direction) dir ^= 4;
+    tryGrowVine(actor, dir, world);
+  } else {
+    actor.points = 0;
+  }
+}
+
 /** The modes this port has turns for; any other only rests (the dispatch's default). */
 export function u6CreatureModePortedRuntime(mode: number): boolean {
   return mode === U6_AI.GRAZE || mode === U6_AI.WANDER || mode === U6_AI.SHY || mode === U6_AI.FEAR || mode === U6_AI.RETREAT || mode === U6_AI.MOTIONLESS
     || mode === U6_AI.AI_0F || mode === U6_AI.AI_10 || mode === U6_AI.ARREST || mode === U6_AI.FINDPATH
     || mode === U6_AI.ASSAULT || mode === U6_AI.VIGILANTE || mode === U6_AI.LIKE || mode === U6_AI.UNFRIENDLY
-    || mode === U6_AI.BERSEK || mode === U6_AI.IMMOBILE || mode === U6_AI.FRONT || mode === U6_AI.REAR || mode === U6_AI.FLANK;
+    || mode === U6_AI.BERSEK || mode === U6_AI.IMMOBILE || mode === U6_AI.FRONT || mode === U6_AI.REAR || mode === U6_AI.FLANK
+    || mode === U6_AI.TANGLE;
 }
 
 /**
@@ -1328,6 +1418,9 @@ export function u6CreatureActRuntime(actor: U6CreatureActorRuntime, world: U6Cre
       break;
     case U6_AI.IMMOBILE:
       u6ImmobileRuntime(actor, world);
+      break;
+    case U6_AI.TANGLE:
+      u6TangleRuntime(actor, world);
       break;
     case U6_AI.LIKE:
       u6LikeRuntime(actor, world);

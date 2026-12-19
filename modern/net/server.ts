@@ -84,7 +84,7 @@ const {
 }: typeof import("../common/u6_move_points.ts") = require("../common/u6_move_points.ts");
 const {
   U6_AI, U6_ALIGNMENT, U6_OBJ_CHAIR, U6_OBJ_GUARD, u6CreatureTalkRefusalRuntime, U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, U6_OBJ_SEAT_147,
-  U6_OBJ_SILVER_SERPENT, U6_TWO_PART_BORN_FRAME, u6CreatureStatsRuntime, u6IsTwoPartAnimalRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
+  U6_OBJ_SILVER_SERPENT, U6_OBJ_TANGLE_VINE, U6_TWO_PART_BORN_FRAME, u6CreatureStatsRuntime, u6IsTwoPartAnimalRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
 }: typeof import("../common/u6_creature.ts") = require("../common/u6_creature.ts");
 const { u6ActorBlocksStepRuntime, u6CreatureCanStepRuntime }: typeof import("../common/u6_creature_step.ts") = require("../common/u6_creature_step.ts");
 import type { U6StepObjectRuntime } from "../common/u6_creature_step.ts";
@@ -2519,8 +2519,28 @@ function isEggObjectOnMap(obj: WorldObject): boolean {
 /** C_1184_19AA: the temporary objects eggs left on the map are deleted where `keep` is false. */
 function clearEggObjects(keep: (x: number, y: number, z: number) => boolean): void {
   const gone = state.worldObjects.active.filter((obj: WorldObject) => isEggObjectOnMap(obj) && !keep(Number(obj.x), Number(obj.y), Number(obj.z)));
-  for (const obj of gone) deleteWorldObjectRuntime(state, obj);
+  for (const obj of gone) {
+    deleteWorldObjectRuntime(state, obj);
+    vinePieceGrowers.delete(String(obj.object_key));
+  }
   if (gone.length) refreshWorldObjectIndexes(state);
+}
+
+/**
+ * The pieces tangle vines left (OBJ_16E, LOCAL, cleared with the eggs'
+ * objects), each with the growing end that left it: the original's qual.
+ */
+const vinePieceGrowers = new Map<string, number>();
+
+/** AddMapObj(OBJ_16E, LOCAL, QualQuan(vine, 0), x, y, MapZ), with the frame __TryGrowVine gives it. */
+function layVinePiece(vine: ServerCreatureRuntime, x: number, y: number, frame: number): void {
+  eggObjectSeq += 1;
+  const key = `${EGG_OBJECT_KEY_PREFIX}vine:${vine.egg_key}:${Date.now().toString(36)}:${eggObjectSeq}`;
+  spawnMapObjectRuntime(state, {
+    type: U6_OBJ_TANGLE_VINE, frame, x, y, z: vine.z, amount: 0, status: OBJ_STATUS_LOCAL, objectKey: key, baseTiles: worldBaseTiles()
+  });
+  vinePieceGrowers.set(key, vine.id);
+  refreshWorldObjectIndexes(state);
 }
 
 // A restarted server has every egg unhatched, so what eggs left on the map is gone too.
@@ -2649,7 +2669,11 @@ function runCreatureRound(): void {
     },
     actorAt: (x, y, z) => players.some((p) => p.z === z && p.x === x && p.y === y && !u6IsDeadRuntime((p.character.progress as AvatarProgressRuntime).stats))
       || (state.npcStates || []).some((npc) => npc.z === z && npc.x === x && npc.y === y)
-      || creatures.creatures.some((c) => c.z === z && c.x === x && c.y === y)
+      || creatures.creatures.some((c) => c.z === z && c.x === x && c.y === y),
+    vine: (actor, x, y, frame) => {
+      layVinePiece(actor as ServerCreatureRuntime, x, y, frame);
+      return true;
+    }
   };
   for (const p of players) playerUnderground(p);
   runCreatureRoundRuntime(creatures, players, world);

@@ -31,6 +31,9 @@ import {
   u6BodyPartsRuntime,
   u6SerpentBodyRuntime,
   U6_OBJ_SILVER_SERPENT,
+  U6_OBJ_TANGLE_VINE,
+  U6_OBJ_TANGLE_VINE_POD,
+  u6TangleVineEndsRuntime,
   type U6SerpentSegmentRuntime,
   type U6CreatureActorRuntime,
   type U6CreatureWorldRuntime,
@@ -306,9 +309,21 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
     },
     grow: (hatchling, embryo) => {
       const creature = hatchling as ServerCreatureRuntime;
-      if (creature.type !== U6_OBJ_SILVER_SERPENT) return;
-      creature.frame = 0;
-      creature.body = u6SerpentBodyRuntime(creature.x, creature.y, embryo.quan);
+      if (creature.type === U6_OBJ_SILVER_SERPENT) {
+        creature.frame = 0;
+        creature.body = u6SerpentBodyRuntime(creature.x, creature.y, embryo.quan);
+      } else if (creature.type === U6_OBJ_TANGLE_VINE_POD) {
+        creature.frame = 0;
+        for (const end of u6TangleVineEndsRuntime(creature.x, creature.y)) {
+          const vine = u6EggGenerateRuntime(store, U6_OBJ_TANGLE_VINE, { ...end, z: creature.z }, egg.key, deps.rand);
+          vine.direction = end.direction;
+          vine.frame = end.frame;
+          vine.alignment = creature.alignment;
+          vine.mode = U6_AI.TANGLE;
+          vine.comMode = U6_AI.TANGLE;
+          born.push(vine);
+        }
+      }
     }
   });
   store.creatures.push(...born);
@@ -405,15 +420,16 @@ const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0
  * skeletons, headlesses, trolls, mongbats, slimes (which divide as they are
  * struck), gremlins (which rob), slugs (whose acid dissolves), cyclopses
  * (whose steps shake the ground), gargoyles, the two-part scorpions, ants,
- * cows, alligators, corpsers (which drag their victims under) and silver
- * serpents (whose bodies follow their heads); and the people that hatch:
+ * cows, alligators, corpsers (which drag their victims under), silver
+ * serpents (whose bodies follow their heads) and tangle vines (whose ends
+ * grow); and the people that hatch:
  * fighters, swashbucklers, villagers, merchants, children, jesters,
  * peasants, farmers, musicians, women, and cats.
  */
 const PLAIN_BEASTS: ReadonlySet<number> = new Set([
   0x156, 0x157, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x161, 0x162, 0x164, 0x166, 0x167, 0x168,
   0x16b, 0x16c, 0x170, 0x172, 0x173, 0x174, 0x177, 0x1a8, 0x1aa, 0x1ab, 0x1ac, 0x1ad,
-  0x178, 0x179, 0x17b, 0x17c, 0x17d, 0x17f, 0x180, 0x181, 0x182, 0x183, 0x184, 0x165, 0x19d
+  0x178, 0x179, 0x17b, 0x17c, 0x17d, 0x17f, 0x180, 0x181, 0x182, 0x183, 0x184, 0x165, 0x19d, 0x16d
 ]);
 
 /** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers, winged gargoyles, mages, dragons and hydras. */

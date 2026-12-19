@@ -31,6 +31,9 @@ import {
   u6FrontRuntime,
   u6RearRuntime,
   u6FlankRuntime,
+  u6TangleRuntime,
+  u6TangleVineEndsRuntime,
+  U6_OBJ_TANGLE_VINE,
   type U6CreatureActorRuntime,
   u6CreatureTalkRefusalRuntime,
   type U6CreatureWeaponRuntime,
@@ -157,6 +160,7 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
     arrestee: () => null,
     caught: () => undefined,
     underground: () => assert.fail("none dragged under"),
+    vine: () => assert.fail("no vine grows"),
     formation: () => ({ area: { x: 0, y: 0 }, party: { x: 12, y: 10 }, enemies: { x: 10, y: 10 }, enemyCount: 0, leader: null, left: null, right: null, actors: [] }),
     actorAt: () => false,
     ...over
@@ -629,6 +633,57 @@ function lines(over: Partial<U6FormationRuntime<U6CreatureActorRuntime>> = {}): 
   const away = horse({ x: 20, y: 13, mode: U6_AI.FLANK, alignment: U6_ALIGNMENT.GOOD });
   u6FlankRuntime(away, flankWorld([], [outer]));
   assert.deepEqual([away.x, away.points], [20, 22], "more than seven from the player it stands");
+}
+
+// A tangle vine (EGG_generate): four ends about the pod, facing out, frame 1 north and south, 0 east and west.
+assert.deepEqual(u6TangleVineEndsRuntime(10, 10), [
+  { x: 10, y: 9, direction: 0, frame: 1 }, { x: 11, y: 10, direction: 2, frame: 0 },
+  { x: 10, y: 11, direction: 4, frame: 1 }, { x: 9, y: 10, direction: 6, frame: 0 }
+]);
+
+// COMBAT_AI_Tangle (C_2337_44F6) and __TryGrowVine (C_2337_43D2).
+{
+  const end = (over: Partial<U6CreatureActorRuntime> = {}) =>
+    horse({ type: U6_OBJ_TANGLE_VINE, frame: 1, mode: U6_AI.TANGLE, comMode: U6_AI.TANGLE, alignment: U6_ALIGNMENT.CHAOTIC, points: 20, ...over });
+  const laid: Array<[number, number, number]> = [];
+  const tangleWorld = (values: number[], foes: U6SeenActorRuntime[], over: Partial<U6CreatureWorldRuntime> = {}) =>
+    world(scripted(values).rand, { seen: () => foes, vine: (_a, x, y, frame) => { laid.push([x, y, frame]); return true; }, ...over });
+
+  // Within a step, a coin's toss strikes with the vine itself, for ten.
+  const struck: Array<[number, number]> = [];
+  const striker = end();
+  u6TangleRuntime(striker, tangleWorld([1], [playerAt(11, 10)], { strike: (_a, foe, weapon) => struck.push([foe.x, weapon.type]) }));
+  assert.deepEqual([struck, striker.direction, striker.points], [[[11, U6_OBJ_TANGLE_VINE]], 2, 10]);
+
+  // Within four, one time in four it grows the longer way, leaving a piece joining north to east; grown, it
+  // goes on to the random growth (here not taken, ending its turn), as the original does.
+  const grower = end();
+  u6TangleRuntime(grower, tangleWorld([0, 1, 1], [playerAt(13, 11)]));
+  assert.deepEqual([grower.x, grower.y, grower.direction, grower.frame, grower.points, laid.splice(0)], [11, 10, 2, 0, 0, [[10, 10, 3]]]);
+
+  // Never back the way it faces: facing east, it grows north instead of west.
+  const turned = end({ direction: 2, frame: 0 });
+  u6TangleRuntime(turned, tangleWorld([0, 3], [playerAt(7, 10)]));
+  assert.deepEqual([turned.x, turned.y, turned.direction, turned.frame, laid.splice(0)], [10, 9, 0, 4, [[10, 10, 5]]]);
+
+  // With no one about, three times in four the turn ends.
+  const idle = end();
+  u6TangleRuntime(idle, tangleWorld([2], []));
+  assert.deepEqual([idle.x, idle.y, idle.points], [10, 10, 0]);
+
+  // One time in four it grows a random way.
+  const wanderer = end();
+  u6TangleRuntime(wanderer, tangleWorld([0, 1, 2], []));
+  assert.deepEqual([wanderer.x, wanderer.y, wanderer.direction, wanderer.frame, laid.splice(0)], [11, 10, 2, 4, [[10, 10, 3]]]);
+  // The way it faces is turned about, which is back the way it faces: it does not grow.
+  const backwards = end();
+  u6TangleRuntime(backwards, tangleWorld([0, 0], []));
+  assert.deepEqual([backwards.x, backwards.y, backwards.points, laid.length], [10, 10, 20, 0]);
+
+  // A piece that cannot be laid puts the end back as it was.
+  const stuck = end();
+  u6TangleRuntime(stuck, tangleWorld([0, 1], [], { vine: () => false }));
+  assert.deepEqual([stuck.x, stuck.y, stuck.direction], [10, 10, 0]);
 }
 
 console.log("u6_creature_test: ok");
