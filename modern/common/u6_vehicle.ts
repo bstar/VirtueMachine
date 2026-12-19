@@ -41,6 +41,12 @@ export type U6VehicleRuntime = {
   hp: number;
   /** A ship's bow and stern, which leave the map with it while it is ridden. */
   parts?: { bow: U6ShipPartRuntime | null; stern: U6ShipPartRuntime | null };
+  /**
+   * GetDirection, 0 to 7: the way it last stepped (SetDirection) or last
+   * fired its cannons (__TryHit). Board copies the Avatar's, which this port
+   * does not keep: until it is set, a ship's is its facing's.
+   */
+  dir?: number;
 };
 
 /** A ship's frames: bow 0..7, middle 8..15, stern 16..23, each two per facing (the odd one drawn). */
@@ -50,6 +56,11 @@ export const U6_SHIP_STERN_FRAME_FIRST = 16;
 /** A ship's facing, 0 to 3 from north round to west, from any of its frames. */
 export function u6ShipFacingRuntime(frame: number): number {
   return (frame & 6) >> 1;
+}
+
+/** A vehicle's GetDirection: the one kept, else its facing's (north 0, east 2, south 4, west 6). */
+export function u6VehicleDirRuntime(vehicle: U6VehicleRuntime): number {
+  return vehicle.dir ?? u6ShipFacingRuntime(vehicle.frame) << 1;
 }
 
 /**
@@ -291,6 +302,7 @@ export function normalizeU6VehicleRuntime(value: unknown): U6VehicleRuntime | nu
   const v = value as Record<string, unknown>;
   if (!Number.isInteger(v.type) || !Number.isInteger(v.frame) || !Number.isInteger(v.hp)) return null;
   const vehicle: U6VehicleRuntime = { type: Number(v.type) & 0x3ff, frame: Number(v.frame) & 0x3f, hp: Number(v.hp) & 0xff };
+  if (Number.isInteger(v.dir)) vehicle.dir = Number(v.dir) & 7;
   const parts = v.parts as Record<string, unknown> | undefined;
   if (vehicle.type === U6_OBJ_SHIP && parts && typeof parts === "object") {
     vehicle.parts = { bow: normalizeShipPartRuntime(parts.bow), stern: normalizeShipPartRuntime(parts.stern) };

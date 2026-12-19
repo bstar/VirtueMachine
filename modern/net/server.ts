@@ -72,7 +72,7 @@ const {
   U6_BALLOON_INFLATED_FRAME, U6_BALLOON_ROOM_OFFSETS, U6_OBJ_BALLOON: U6_OBJ_INFLATED_BALLOON, u6MoverRuntime,
   U6_OBJ_SHIP, U6_SHIP_MIDDLE_FRAME_FIRST, U6_SHIP_STERN_FRAME_FIRST, u6LandCheckOffsetsRuntime, u6ShipFacingRuntime,
   u6ShipHeadStepRuntime, u6ShipPartsRuntime,
-  u6BoardRuntime, u6UseRefusedAboardRuntime, u6VerbRefusedAboardRuntime, u6DirOfStepRuntime, u6IsBoardableBoatRuntime, u6UnboardObjectRuntime, u6VehicleFrameAfterStepRuntime,
+  u6BoardRuntime, u6UseRefusedAboardRuntime, u6VerbRefusedAboardRuntime, u6DirOfStepRuntime, u6IsBoardableBoatRuntime, u6UnboardObjectRuntime, u6VehicleDirRuntime, u6VehicleFrameAfterStepRuntime,
   u6VehicleStepDirRuntime, u6VehicleUseRuntime
 }: typeof import("../common/u6_vehicle.ts") = require("../common/u6_vehicle.ts");
 import type { U6VehicleRuntime } from "../common/u6_vehicle.ts";
@@ -4195,7 +4195,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       moveReadyAtMs.set(paceKey, u6MoveReadyAfterStepRuntime(moveReadyAtMs.get(paceKey) ?? 0, nowMs, u6StepPaceMsRuntime(points, progress.stats.dex, MOVE_ROUND_MS)));
     }
     if (moved && vehicle) {
-      vehicle.frame = u6VehicleFrameAfterStepRuntime(vehicle.type, vehicle.frame, u6DirOfStepRuntime(step.dx, step.dy));
+      // MoveObj, SetDirection, then C_1E0F_0664 turns it.
+      vehicle.dir = u6DirOfStepRuntime(step.dx, step.dy);
+      vehicle.frame = u6VehicleFrameAfterStepRuntime(vehicle.type, vehicle.frame, vehicle.dir);
     } else if (moved) {
       if (progress.horse) rideStep(progress, u6DirOfStepRuntime(step.dx, step.dy));
       // MoveObj ends in C_0A33_0FEB: stepping onto harmful ground strikes at once.
@@ -4361,28 +4363,33 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (u6VerbRefusedAboardRuntime("attack", progress.vehicle)) {
       sendError(res, 409, "refused_aboard", "Attack-Not while aboard ship!"); return;
     }
-    if (progress.vehicle) { sendError(res, 422, "attack_not_ported", "Ship cannons are not ported yet"); return; }
     const x = Number(result.body.x) | 0;
     const y = Number(result.body.y) | 0;
     const at = progress.position;
     const held = state.worldObjects.active.filter((obj) => heldByCharacter(obj, id));
-    const weapons = u6ReadiedWeaponsRuntime(readiedObjectsOf(id).map((obj) => ({ obj, type: Number(obj.type) & 0x3ff })));
+    // Aboard, Party[Active] is the ship, which readies nothing: it strikes with its cannons (C_2337_27C5).
+    const ship = progress.vehicle;
+    const weapons = ship ? [] : u6ReadiedWeaponsRuntime(readiedObjectsOf(id).map((obj) => ({ obj, type: Number(obj.type) & 0x3ff })));
     if (weaponIndex < 0 || (weaponIndex > 0 && weaponIndex >= weapons.length)) {
       sendError(res, 400, "invalid_weapon", "No such readied weapon"); return;
     }
     const weapon = weapons[weaponIndex] ?? null;
     const self = characterCells(progress).some((cell) => cell.x === x && cell.y === y);
-    const creature = self ? null : creatureAt(x, y, at.z);
-    if (!self && !creature && unstruckActorAt(x, y, at.z, character)) {
+    // The ship's bow or stern, off the map while it is ridden, as C_2337_08F1 would find it there.
+    const ownPart = ship && (ship.type & 0x3ff) === U6_OBJ_SHIP
+      ? u6ShipPartsRuntime(ship.frame).find((part) => at.x + part.dx === x && at.y + part.dy === y) ?? null : null;
+    const creature = self || ownPart ? null : creatureAt(x, y, at.z);
+    if (!self && !ownPart && !creature && unstruckActorAt(x, y, at.z, character)) {
       sendError(res, 422, "attack_not_ported", "Attacking this target is not ported yet"); return;
     }
     // C_2337_08F1: with no actor there, an object on the cell, else the cell itself.
-    const object = self || creature ? null : struckObjectAt(x, y, at.z);
+    const object = self || ownPart || creature ? null : struckObjectAt(x, y, at.z);
     let trap: ReturnType<typeof springWorldTrap> | null = null;
     const ammunition = weapon ? u6AmmunitionForRuntime(weapon.type) : null;
     const blow = u6PlayerBlowRuntime(creatures, {
       attacker: {
-        key: id, type: progress.horse ? U6_OBJ_HORSE_WITH_RIDER : U6_OBJ_AVATAR, x: at.x, y: at.y,
+        key: id, type: ship ? ship.type : progress.horse ? U6_OBJ_HORSE_WITH_RIDER : U6_OBJ_AVATAR, x: at.x, y: at.y,
+        ...(ship ? { dir: u6VehicleDirRuntime(ship) } : {}),
         str: u6GetStrRuntime(progress.stats), dex: u6GetDexRuntime(progress.stats), int: u6GetIntRuntime(progress.stats),
         alignment: U6_ALIGNMENT.GOOD
       },
@@ -4392,14 +4399,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       ammunitionCount: ammunition === null ? 0
         : held.filter((obj) => (Number(obj.type) & 0x3ff) === ammunition).reduce((n, obj) => n + (Number(obj.amount) | 0), 0),
       at: { x, y },
-      target: self ? { kind: "self" } : creature ? { kind: "creature", creature } : object ?? emptyCellTarget(x, y, at.z),
+      target: self ? { kind: "self" } : ownPart ? { kind: "own", name: objectLookName(U6_OBJ_SHIP, ownPart.frame) }
+        : creature ? { kind: "creature", creature } : object ?? emptyCellTarget(x, y, at.z),
       rand: osiRand,
       nameOf: objectLookName,
       canStand: (c, cx, cy) => creatureCanStand(c, cx, cy, c.z, null),
       missile: {
+        // C_2337_0B99's protTile: the weapon's, or the ship's cannonball (TIL_18F).
         tile: weapon
           ? u6MissileTileRuntime(weapon.type, Number(weapon.obj.tile_id) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0)
-          : 0,
+          : ship ? u6MissileTileRuntime(ship.type, 0, (t) => worldBaseTiles()[t] ?? 0) : 0,
         enters: (mx, my, adjacent) => missileEnters(mx, my, at.z, adjacent),
         at: (mx, my) => missileCellAt(mx, my, at.z, character),
         baseTileOf: (t) => worldBaseTiles()[t] ?? 0
@@ -4414,6 +4423,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     });
     if (!blow) { sendError(res, 422, "attack_not_ported", "Missile attacks are not ported yet"); return; }
     settleSlimes();
+    if (ship && blow.turnedTo !== undefined) ship.dir = blow.turnedTo;
     progress.stats.exp = u6AddExperienceRuntime(progress.stats.exp, blow.exp);
     if (blow.karmaLoss) progress.karma = u6SubKarmaRuntime(progress.karma, blow.karmaLoss);
     if (blow.hueAndCry) hueAndCry(character);

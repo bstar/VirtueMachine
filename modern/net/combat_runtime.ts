@@ -45,6 +45,7 @@ import {
   type U6CombatRandRuntime
 } from "../common/u6_combat.ts";
 import { U6_AI, U6_ALIGNMENT, U6_OBJ_TANGLE_VINE, u6MonsterClassRuntime } from "../common/u6_creature.ts";
+import { U6_OBJ_SHIP } from "../common/u6_vehicle.ts";
 import { u6MissileFlightRuntime, u6TripleCrossbowTargetsRuntime } from "../common/u6_missiles.ts";
 import {
   u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureProtectionAdjustRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime
@@ -64,6 +65,8 @@ export type CombatPlayerRuntime = {
   type: number;
   x: number;
   y: number;
+  /** GetDirection: for a ship, which fires broadside, the way it last stepped or fired. */
+  dir?: number;
   /** GetStr, GetDex and GetInt. */
   str: number;
   dex: number;
@@ -82,7 +85,7 @@ export type PlayerBlowRuntime = {
   ammunitionCount?: number;
   /** The selected cell, and what is there (C_2337_08F1): the attacker itself, a creature (on its head or rear), an object, or nothing. */
   at: { x: number; y: number };
-  target: { kind: "self" } | { kind: "creature"; creature: ServerCreatureRuntime } | U6ObjectTargetRuntime | U6EmptyCellTargetRuntime;
+  target: { kind: "self" } | { kind: "creature"; creature: ServerCreatureRuntime } | U6ObjectTargetRuntime | U6EmptyCellTargetRuntime | U6OwnPartTargetRuntime;
   rand: U6CombatRandRuntime;
   /** GetObjectString of a creature: its look name. */
   nameOf: (type: number, frame: number) => string;
@@ -110,6 +113,13 @@ export type PlayerBlowRuntime = {
 export type U6ObjectTargetRuntime = {
   kind: "object"; key: string; type: number; frame: number; amount: number; quanType: number; grower?: ServerCreatureRuntime | null;
 };
+
+/**
+ * A part of the attacker other than where it stands, a ship's bow or stern:
+ * named as itself, its head the attacker (COMBAT_getHead), so tested against
+ * itself and never struck.
+ */
+export type U6OwnPartTargetRuntime = { kind: "own"; name: string };
 
 /** A cell with nothing on it: Attack names its tile (GetTileString), or "nothing!" for the void (TIL_0FF, TIL_1BC) when `name` is null. */
 export type U6EmptyCellTargetRuntime = { kind: "cell"; name: string | null };
@@ -153,6 +163,11 @@ export type PlayerBlowResultRuntime = {
   thrownTo?: { x: number; y: number } | null;
   /** Whether a creature changed or one was added or removed. */
   changed: boolean;
+  /**
+   * SetDirection: the attacker turns to strike, a ship to bring its cannons to bear. The
+   * Avatar faces it (C_1E0F_0664); a ship's frame is not turned, D_17A3 being unset.
+   */
+  turnedTo?: number;
   /** A flask of oil: where it came down (D_EBFE), for a fire field there unless the map tile is TERRAIN_FLAG_01 (AddMapObj OBJ_13D). */
   fireAt?: { x: number; y: number };
   /** Zu ylem come down on the attacker, who falls asleep (SetAsleep). */
@@ -174,7 +189,7 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   const { attacker, rand } = blow;
   const weaponType = blow.weapon?.type ?? null;
   const strikeType = weaponType ?? attacker.type;
-  let text = `Attack ${u6AttackWithTextRuntime(blow.weapon?.name ?? null, false)}`;
+  let text = `Attack ${u6AttackWithTextRuntime(blow.weapon?.name ?? null, attacker.type === U6_OBJ_SHIP)}`;
   const ammunition = weaponType === null ? null : u6AmmunitionForRuntime(weaponType);
   if (ammunition !== null && !blow.hasAmmunition) {
     out.text = `${text}${u6OutOfAmmunitionLineRuntime(ammunition)}\n`;
@@ -188,6 +203,7 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   // __DoHit takes the name before the blow: a creature killed is named, not its body.
   const name = aimed.kind === "creature" ? blow.nameOf(aimed.creature.type, aimed.creature.frame)
     : aimed.kind === "object" ? blow.nameOf(aimed.type, aimed.frame) : aimed.name;
+  const own = aimed.kind === "own";
   // COMBAT_attack names the selection; an empty cell of the void is "nothing!" (NothingMsg).
   const named = name === null ? "nothing!\n" : `${name}.\n`;
   const range = u6WeaponRangeRuntime(strikeType);
@@ -198,14 +214,17 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   const isMissile = u6AttackIsMissileRuntime(strikeType, blow.at.x - attacker.x, blow.at.y - attacker.y);
   if (isMissile && (!blow.missile || !u6MissilePortedRuntime(strikeType))) return null;
   text += `${named}\n`;
+  out.turnedTo = u6AttackDirRuntime(attacker, blow.at.x - attacker.x, blow.at.y - attacker.y);
 
   const points = u6DamagePointsRuntime({ type: strikeType, actor: weaponType === null });
   const damage = points < 0 ? 1 : points;
   const selected = aimed.kind === "creature" ? aimed.creature : null;
   const defender = (c: ServerCreatureRuntime) => ({ type: c.type, str: u6CreatureStrRuntime(c), dex: u6CreatureDexRuntime(c) });
-  let struck: MissileCellRuntime = aimed.kind === "creature" ? { kind: "creature", creature: aimed.creature } : aimed.kind === "object" ? aimed : { kind: "none" };
-  // __AttackTest is asked only of an actor; any object is hit.
-  let hit = selected ? u6AttackTestRuntime(attacker, defender(selected), weaponType, rand) : true;
+  let struck: MissileCellRuntime = aimed.kind === "creature" ? { kind: "creature", creature: aimed.creature }
+    : aimed.kind === "object" ? aimed : own ? { kind: "self" } : { kind: "none" };
+  // __AttackTest is asked only of an actor (the attacker too, through its own part); any object is hit.
+  let hit = selected ? u6AttackTestRuntime(attacker, defender(selected), weaponType, rand)
+    : own ? u6AttackTestRuntime(attacker, attacker, weaponType, rand) : true;
   /** The triple crossbow's other bolts: where each came down (D_EC02, D_EC08). */
   let bolts: { x: number; y: number }[] = [];
   if (isMissile && blow.missile) {
@@ -300,6 +319,18 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   }
   out.text = text;
   return out;
+}
+
+/**
+ * __TryHit's SetDirection: the way to the target along its longer axis; a
+ * ship turns broadside to it instead, keeping its way if that is across the
+ * target's, else turning a quarter.
+ */
+export function u6AttackDirRuntime(attacker: Pick<CombatPlayerRuntime, "type" | "dir">, dx: number, dy: number): number {
+  const toward = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 6 : 2) : (dy < 0 ? 0 : 4);
+  if (attacker.type !== U6_OBJ_SHIP) return toward;
+  const dir = attacker.dir ?? 0;
+  return (((dir & 6) ^ toward) & 2) ? dir : toward ^ 2;
 }
 
 /** __AttackTest against no one (an empty cell): it rolls all the same, against nothing's dexterity, and what it says is not used. */

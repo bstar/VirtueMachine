@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {
   U6_OBJ_RAFT, U6_OBJ_SKIFF, U6_OBJ_SHIP, U6_OBJ_BALLOON, U6_OBJ_DEFLATED_BALLOON, U6_BALLOON_ROOM_OFFSETS,
-  u6DriftsOnPassRuntime, u6IsBoardableBoatRuntime, u6MoverRuntime, normalizeU6VehicleRuntime,
+  u6DriftsOnPassRuntime, u6IsBoardableBoatRuntime, u6VehicleDirRuntime, u6MoverRuntime, normalizeU6VehicleRuntime,
   u6LandCheckOffsetsRuntime, u6ShipFacingRuntime, u6ShipHeadStepRuntime, u6ShipPartsRuntime, u6BoardRuntime, u6BoatFloatsRuntime, u6DirOfStepRuntime, u6TurnFacingRuntime,
   u6UnboardObjectRuntime, u6VehicleFrameAfterStepRuntime, u6VehicleStepDirRuntime, u6VehicleUseRuntime
 } from "../u6_vehicle.ts";
@@ -105,5 +105,10 @@ assert.deepEqual(use({ type: U6_OBJ_SHIP, own: true, skiffAboard: true, nextToLa
 assert.deepEqual(use({ own: true, skiffAboard: true }), { kind: "refuse", line: "Only next to land." }, "only a ship carries one");
 const ship = normalizeU6VehicleRuntime({ type: U6_OBJ_SHIP, frame: 9, hp: 100, parts: { bow: { amount: 150, status: 0 }, stern: null } });
 assert.deepEqual(ship, { type: U6_OBJ_SHIP, frame: 9, hp: 100, parts: { bow: { amount: 150, status: 0 }, stern: null } });
+
+// GetDirection of a ship: the one kept by its last step or broadside, else its facing's; a stored one comes back.
+assert.equal(u6VehicleDirRuntime({ type: U6_OBJ_SHIP, frame: 11, hp: 50 }), 2);
+assert.equal(u6VehicleDirRuntime({ type: U6_OBJ_SHIP, frame: 11, hp: 50, dir: 1 }), 1);
+assert.deepEqual(normalizeU6VehicleRuntime({ type: U6_OBJ_SHIP, frame: 11, hp: 50, dir: 5 }), { type: U6_OBJ_SHIP, frame: 11, hp: 50, dir: 5 });
 
 console.log("u6_vehicle_test: ok");

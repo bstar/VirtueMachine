@@ -3,7 +3,7 @@ import { U6_OBJ_AVATAR, U6_OBJ_BLOOD } from "../../common/u6_combat.ts";
 import { U6_NPC_STATUS } from "../../common/u6_actor_stats.ts";
 import { U6_AI, U6_ALIGNMENT, U6_OBJ_GUARD } from "../../common/u6_creature.ts";
 import { createCreatureStoreRuntime, type ServerCreatureRuntime } from "../creature_runtime.ts";
-import { U6_VINE_KILLED_TEXT, u6LooseHpCreatureRuntime, u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime, type U6ObjectTargetRuntime } from "../combat_runtime.ts";
+import { U6_VINE_KILLED_TEXT, u6AttackDirRuntime, u6LooseHpCreatureRuntime, u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime, type U6ObjectTargetRuntime } from "../combat_runtime.ts";
 
 /** A roll source that replays `values` and records each (lo, hi) asked. */
 function scripted(values: number[]) {
@@ -415,6 +415,35 @@ const TRIPLE = { type: 0x032, name: "triple crossbow" };
   const out = u6PlayerBlowRuntime(store, blow);
   assert.deepEqual(out?.missile, { from: { x: 10, y: 10 }, to: { x: 13, y: 10 }, tile: 0x1f0, range: 5, back: 0x1f3 });
   assert.equal(out?.thrownTo, undefined, "it is not left where it fell");
+}
+
+// __TryHit's SetDirection: toward the target, or for a ship, broadside to it.
+{
+  const avatar = { type: U6_OBJ_AVATAR };
+  assert.deepEqual([u6AttackDirRuntime(avatar, 3, 1), u6AttackDirRuntime(avatar, -1, -2), u6AttackDirRuntime(avatar, 2, 2)], [2, 0, 4]);
+  const ship = (dir: number) => ({ type: 0x19c, dir });
+  assert.equal(u6AttackDirRuntime(ship(0), 3, 0), 0, "sailing north, a mark to the east is abeam already");
+  assert.equal(u6AttackDirRuntime(ship(2), 3, 0), 0, "sailing east, it turns a quarter for a mark ahead");
+  assert.equal(u6AttackDirRuntime(ship(1), 3, 0), 1, "a diagonal way is kept as it is, ahead or not");
+  assert.equal(u6AttackDirRuntime(ship(6), 0, -3), 6);
+}
+
+// A ship's cannons: the ship is its own weapon, 30 points at up to five cells; its bow names it and tests it against itself.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const { store, blow, r } = setup(guard, [17, 30], {
+    attacker: { key: "p1", type: 0x19c, x: 10, y: 10, str: 20, dex: 20, int: 20, alignment: U6_ALIGNMENT.GOOD, dir: 2 }, missile: missileWorld()
+  });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.deepEqual(r.asked, [[1, 30], [1, 30]]);
+  assert.match(out?.text ?? "", /^Attack with ship cannons-guard\.\n\n`guard yells for help!\n/);
+  assert.deepEqual([out?.turnedTo, out?.missile?.range, guard.hp], [0, 5, 70]);
+  const bow = setup(creature(SLIME), [9], {
+    attacker: { key: "p1", type: 0x19c, x: 10, y: 10, str: 20, dex: 20, int: 20, alignment: U6_ALIGNMENT.GOOD, dir: 2 },
+    at: { x: 11, y: 10 }, target: { kind: "own", name: "ship" }, missile: missileWorld()
+  });
+  const own = u6PlayerBlowRuntime(bow.store, bow.blow);
+  assert.deepEqual([own?.text, bow.r.asked, own?.missile], ["Attack with ship cannons-ship.\n\n", [[1, 30]], null]);
 }
 
 console.log("combat_runtime_test: ok");
