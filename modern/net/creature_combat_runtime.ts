@@ -8,7 +8,7 @@
  * Ported: melee blows and the missiles of bows and crossbows (an arrow or
  * bolt used for each), at player characters and creatures; the graze, the
  * wound, death and poison; and the magic arrow, fireball, lightning,
- * sleep, poison, paralyze, charm, fire field, flame wind, web,
+ * sleep, poison, paralyze, charm, fire field, flame wind, web, explosion,
  * invisibility, fear and insect swarm a creature casts (OBJ_150), and the wisp's
  * teleport; the slug's acid and the gremlin's theft. Not ported (the blow
  * is not struck, as the caller is told before anything is rolled): the
@@ -37,7 +37,7 @@ import {
 import { U6_NPC_STATUS, u6GetIntRuntime, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import { u6MonsterClassRuntime, U6_AI, U6_ALIGNMENT, type U6CreatureWeaponRuntime } from "../common/u6_creature.ts";
 import {
-  U6_MAGIC_WIND_ATTR, U6_MAGIC_WIND_RANGE, U6_TILE_WEB, U6_WEB_ATTR, U6_WEB_RANGE, u6MagicWindTargetsRuntime, u6MissileFlightRuntime, u6WebTargetsRuntime
+  U6_EXPLOSION_OFFSETS, U6_EXPLOSION_RANGE, U6_MAGIC_WIND_ATTR, U6_MAGIC_WIND_RANGE, U6_MISSILE_ATTR, U6_TILE_WEB, U6_WEB_ATTR, U6_WEB_RANGE, u6MagicWindTargetsRuntime, u6MissileFlightRuntime, u6WebTargetsRuntime
 } from "../common/u6_missiles.ts";
 import { u6CreatureCharmRuntime, u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureStopCharmRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import { u6DoHitCreatureRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime, type BlowMissileRuntime } from "./combat_runtime.ts";
@@ -98,6 +98,8 @@ export type CreatureBlowRuntime = {
      * source), and whether the missile enters it.
      */
     sweep: (x: number, y: number, adjacent: boolean) => { actors: readonly SweptActorRuntime[]; enters: boolean };
+    /** FindLoc's actors on a cell, whatever its tile (Explosion's centre). */
+    actorsOn: (x: number, y: number) => readonly SweptActorRuntime[];
   };
 };
 
@@ -107,13 +109,15 @@ export type CreatureBlowResultRuntime = {
   /** The missile flown, for drawing. */
   missile: BlowMissileRuntime | null;
   /**
-   * Fields laid: a fire field (C_1944_27AF) where the missile came down, or
+   * Fields laid: a fire field (C_1944_27AF) on the opponent's cell, or
    * webs (C_1944_35EC) about the opponent. Each is AddObj'd, kept only if
    * C_1E0F_000F lets it stand on its cell, else deleted.
    */
   fields?: { type: number; x: number; y: number }[];
   /** The web's nine missiles flown at `to`, for drawing. */
   web?: { from: { x: number; y: number }; to: { x: number; y: number } };
+  /** The explosion (C_2FC1_10D2) of the explosion spell, for drawing; AfterExplosion follows it there. */
+  explosion?: { x: number; y: number; tile: number };
   /** A magic wind blown at `to`, for drawing. */
   wind?: { from: { x: number; y: number }; to: { x: number; y: number }; tile: number };
   /** The player characters struck: their stats may have changed. */
@@ -161,6 +165,7 @@ const SPELL_MAGIC_ARROW = 0x11;
 const SPELL_POISON = 0x12;
 const SPELL_SLEEP = 0x14;
 const SPELL_FIREBALL = 0x22;
+const SPELL_EXPLOSION = 0x41;
 const SPELL_INSECT_SWARM = 0x42;
 const SPELL_FIRE_FIELD = 0x33;
 const SPELL_LIGHTNING = 0x44;
@@ -216,8 +221,12 @@ type CreatureSpellRuntime = { tile: number } & ({
   /** C_1944_2A15's fear: C_1944_29AA on the first object of each cell within seven of the centre of the screen. */
   kind: "fear";
 } | {
-  /** A missile at the opponent, or a magic wind (C_1944_3DB8) that strikes every actor it sweeps over. */
-  kind: "harm" | "wind";
+  /**
+   * A missile at the opponent, a magic wind (C_1944_3DB8) that strikes every
+   * actor it sweeps over, or a missile whose explosion (C_1944_256A) strikes
+   * every actor it reaches.
+   */
+  kind: "harm" | "wind" | "explosion";
   damage: (caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime) => number | null;
   told: (damage: number) => number;
   weighFirst: boolean;
@@ -226,7 +235,7 @@ type CreatureSpellRuntime = { tile: number } & ({
   ailment: (caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime) => SpellAilmentRuntime | null;
 });
 
-type HarmSpellRuntime = CreatureSpellRuntime & { kind: "harm" | "wind" };
+type HarmSpellRuntime = CreatureSpellRuntime & { kind: "harm" | "wind" | "explosion" };
 
 /** What an ailing spell lays on: SetAsleep (and SetTypeUnconscious), SetPoisoned, SetParalyzed, or charm (C_1944_0CA3). */
 type SpellAilmentRuntime = "sleep" | "poison" | "paralyze" | "charm";
@@ -252,6 +261,8 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   }],
   // C_1944_1232: 1 to 20, twice that to a class fire burns double, nothing to one it does not harm.
   [SPELL_FIREBALL, { kind: "harm", tile: 0x17e, damage: fireDamage, told: () => 1, weighFirst: false }],
+  // C_1944_256A: a missile (TIL_189), then an explosion of fire (TIL_17E), C_1944_1232 on each actor it reaches.
+  [SPELL_EXPLOSION, { kind: "explosion", tile: 0x189, damage: fireDamage, told: () => 1, weighFirst: false }],
   [SPELL_TELEPORT, { kind: "teleport", tile: 0 }],
   [SPELL_INVISIBILITY, { kind: "invisibility", tile: 0 }],
   [SPELL_FEAR, { kind: "fear", tile: 0 }],
@@ -428,6 +439,7 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   const { attacker, rand } = blow;
   const spell = CREATURE_SPELLS.get(spellNum) as CreatureSpellRuntime;
   if (spell.kind === "wind") return castWind(store, blow, spell, out);
+  if (spell.kind === "explosion") return castExplosion(store, blow, spell, out);
   if (spell.kind === "web") return castWeb(blow, out);
   if (spell.kind === "invisibility") {
     // MagicalHalo's flash is not drawn by this port.
@@ -593,6 +605,59 @@ function castWind(
   if (unported) return null;
   out.wind = { from, to, tile: spell.tile };
   for (const order of [...swept.keys()].sort((a, b) => a - b)) harm(store, blow, spell, swept.get(order) as CreatureFoeRuntime, out);
+  return out;
+}
+
+/** The fire of the explosion spell's explosion (C_1944_256A's TIL_17E). */
+const EXPLOSION_TILE = 0x17e;
+
+/**
+ * C_1944_256A's explosion spell: COMBAT_Missile flies TIL_189 at the
+ * opponent, up to eight cells; only if it reaches its cell does Explosion
+ * (C_2FC1_10D2) go off there. Its sixteen missiles, up to three cells,
+ * collect every actor on each cell they enter (in actor order), then the
+ * actors on the centre cell; C_1944_1232 strikes each in turn, and
+ * AfterExplosion (the caller's) sets off the powder kegs and blows up the
+ * doors about the centre. The console stays quiet (SpellResult -1). An
+ * explosion that would reach a person (NPC) is not cast: nothing is rolled.
+ */
+function castExplosion(
+  store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell: HarmSpellRuntime, out: CreatureBlowResultRuntime
+): CreatureBlowResultRuntime | null {
+  const from = { x: blow.attacker.x, y: blow.attacker.y };
+  const at = foeAt(blow.target);
+  const flight = u6MissileFlightRuntime({
+    from, to: [{ x: at.x, y: at.y }], maxRange: SPELL_RANGE, tile: spell.tile, attr: 0,
+    enters: (tx, ty, adjacent) => blow.missile.enters(tx, ty, adjacent)
+  });
+  const missile = { from, to: flight.reached ? { x: at.x, y: at.y } : flight.ends[0], tile: spell.tile, range: SPELL_RANGE };
+  if (!flight.reached) {
+    out.missile = missile;
+    return out;
+  }
+  const swept = new Map<number, CreatureFoeRuntime>();
+  let unported = false;
+  const take = (actors: readonly SweptActorRuntime[], into: (actor: SweptActorRuntime) => void) => {
+    for (const actor of actors) {
+      if (actor.foe) into(actor);
+      else unported = true;
+    }
+  };
+  u6MissileFlightRuntime({
+    from: at, to: U6_EXPLOSION_OFFSETS.map((o) => ({ x: at.x + o.dx, y: at.y + o.dy })), maxRange: U6_EXPLOSION_RANGE,
+    tile: EXPLOSION_TILE, attr: U6_MISSILE_ATTR.TRAIL | U6_MISSILE_ATTR.EXPLOSION_SOUND,
+    enters: (x, y, adjacent) => {
+      const cell = blow.missile.sweep(x, y, adjacent);
+      take(cell.actors, (actor) => swept.set(actor.order, actor.foe as CreatureFoeRuntime));
+      return cell.enters;
+    }
+  });
+  const hits = [...swept.keys()].sort((a, b) => a - b).map((order) => swept.get(order) as CreatureFoeRuntime);
+  take(blow.missile.actorsOn(at.x, at.y), (actor) => hits.push(actor.foe as CreatureFoeRuntime));
+  if (unported) return null;
+  out.missile = missile;
+  out.explosion = { x: at.x, y: at.y, tile: EXPLOSION_TILE };
+  for (const foe of hits) harm(store, blow, spell, foe, out);
   return out;
 }
 

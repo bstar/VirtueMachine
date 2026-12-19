@@ -1763,6 +1763,11 @@ function detonatePowderKeg(keg: WorldObject): void {
   for (const victim of explosionVictims(place, state.characters.filter(characterIsPresent))) {
     u6LooseHpRuntime(victim.stats, clockOsiRand(U6_POWDER_KEG_DAMAGE.min, U6_POWDER_KEG_DAMAGE.max));
   }
+  afterExplosion(place);
+}
+
+/** AfterExplosion (C_27A1_3BE1): sets off the kegs round the place and blows up the doors there. */
+function afterExplosion(place: CellRuntime): void {
   for (const cell of u6AfterExplosionCellsRuntime(place.x, place.y)) {
     const other = searchTypeAt(cell.x, cell.y, place.z, U6_OBJ_POWDER_KEG);
     if (other) {
@@ -2666,7 +2671,8 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
       tile: item ? u6MissileTileRuntime(item.type, ((worldBaseTiles()[item.type] ?? 0) + item.frame) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0) : 0,
       enters: (x, y, adjacent) => missileEnters(x, y, z, adjacent),
       at: (x, y) => creatureMissileCellAt(actor, x, y, players),
-      sweep: (x, y, adjacent) => creatureSweepCell(x, y, z, adjacent, players)
+      sweep: (x, y, adjacent) => creatureSweepCell(x, y, z, adjacent, players),
+      actorsOn: (x, y) => creatureActorsOn(x, y, z, players)
     }
   });
   if (!blow) return;
@@ -2677,6 +2683,11 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
     noteWorldEffect({ kind: "wind", from: { ...blow.wind.from, z }, to: { ...blow.wind.to, z }, tile: blow.wind.tile }, null);
   }
   if (blow.web) noteWorldEffect({ kind: "web", from: { ...blow.web.from, z }, to: { ...blow.web.to, z }, tile: U6_TILE_WEB }, null);
+  if (blow.explosion) {
+    const place = { x: blow.explosion.x, y: blow.explosion.y, z };
+    noteWorldEffect({ kind: "explosion", at: place, tile: blow.explosion.tile }, null);
+    afterExplosion(place);
+  }
   if (blow.fields) layFields(blow.fields, z);
   if (blow.lost) {
     // DeleteObj: what a slug dissolved or a gremlin stole.
@@ -2717,8 +2728,13 @@ function creatureMissileCellAt(actor: ServerCreatureRuntime, x: number, y: numbe
 function creatureSweepCell(x: number, y: number, z: number, adjacent: boolean, players: readonly CreatureRoundPlayer[]): { actors: SweptActorRuntime[]; enters: boolean } {
   const flags = state.worldObjects.tileFlags?.[(state.mapRuntime?.tileAt(x, y, z) || 0) & 0x7ff] ?? 0;
   if (!((adjacent && (flags & 0x08) !== 0) || (flags & 0x20) === 0)) return { actors: [], enters: false };
+  return { actors: creatureActorsOn(x, y, z, players), enters: missileEnters(x, y, z, adjacent) };
+}
+
+/** The actors on a cell, as `creatureSweepCell` collects them, whatever its tile. */
+function creatureActorsOn(x: number, y: number, z: number, players: readonly CreatureRoundPlayer[]): SweptActorRuntime[] {
   const on = (cells: readonly { x: number; y: number }[]) => cells.some((cell) => cell.x === x && cell.y === y);
-  const actors: SweptActorRuntime[] = [
+  return [
     ...players.filter((p) => p.z === z && !u6IsDeadRuntime((p.character.progress as AvatarProgressRuntime).stats)
       && on(characterCells(p.character.progress as AvatarProgressRuntime)))
       .map((p) => ({ order: state.characters.indexOf(p.character), foe: playerFoe(p) })),
@@ -2726,7 +2742,6 @@ function creatureSweepCell(x: number, y: number, z: number, adjacent: boolean, p
       .map((c) => ({ order: 0x10000 + c.id, foe: { kind: "creature" as const, creature: c } })),
     ...(state.npcStates || []).filter((npc) => npc.z === z && npc.x === x && npc.y === y).map(() => ({ order: -1, foe: null }))
   ];
-  return { actors, enters: missileEnters(x, y, z, adjacent) };
 }
 
 let fieldObjectSeq = 0;

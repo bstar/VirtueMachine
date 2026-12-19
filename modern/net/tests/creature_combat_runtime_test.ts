@@ -53,7 +53,7 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   const blow: CreatureBlowRuntime = {
     attacker, weapon: BARE, target, interfered: false, rand: r.rand,
     nameOf: (type) => NAMES[type] ?? "thing", canStand: () => true, centre: { x: 20, y: 20 },
-    missile: { tile: 0x1f0, enters: () => true, at: (): CreatureMissileCellRuntime => ({ kind: "none" }), sweep: () => ({ actors: [], enters: true }) },
+    missile: { tile: 0x1f0, enters: () => true, at: (): CreatureMissileCellRuntime => ({ kind: "none" }), sweep: () => ({ actors: [], enters: true }), actorsOn: () => [] },
     ...fields
   };
   return { store, blow, r };
@@ -401,6 +401,45 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   for (const c of insects) {
     assert.deepEqual([c.type, c.x, c.y, c.z, c.alignment, c.mode], [0x157, 15, 15, 0, U6_ALIGNMENT.CHAOTIC, U6_AI.ASSAULT]);
   }
+}
+
+// SPELL_41 (C_1944_256A): TIL_189 flies at the opponent; only if it reaches does Explosion go off
+// there, C_1944_1232 striking the actors its missiles reach (in actor order), then those on the centre.
+{
+  const TROLL = 0x15f;
+  const blaster = () => creature(0x16a, { possessions: [{ type: 0x150, frame: 0, qual: 0x41, quan: 1, equipped: true, invisible: true as const }] });
+  const SPELL: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  const foe = avatar(14, 10);
+  const troll = creature(TROLL, { id: 7, x: 15, y: 10, hp: 40, mode: U6_AI.ASSAULT });
+  const swept: string[] = [];
+  const boom = setup(blaster(), foe, [5, 7], {
+    weapon: SPELL,
+    missile: {
+      tile: 0, enters: () => true, at: (): CreatureMissileCellRuntime => ({ kind: "none" }),
+      sweep: (x, y) => {
+        swept.push(`${x},${y}`);
+        return { actors: x === 15 && y === 10 ? [{ order: 0x10007, foe: { kind: "creature", creature: troll } }] : [], enters: true };
+      },
+      actorsOn: (x, y) => x === 14 && y === 10 ? [{ order: 0, foe }] : []
+    }
+  });
+  boom.store.creatures.push(troll);
+  const out = u6CreatureBlowRuntime(boom.store, boom.blow);
+  assert.ok(out);
+  assert.deepEqual([out.missile, out.explosion, out.struckPlayers], [
+    { from: { x: 11, y: 10 }, to: { x: 14, y: 10 }, tile: 0x189, range: 8 }, { x: 14, y: 10, tile: 0x17e }, ["p1"]
+  ]);
+  assert.deepEqual([troll.hp, foe.stats.hp, boom.r.left()], [35, U6_DEFAULT_ACTOR_STATS.hp - 7, 0]);
+  assert.ok(swept.includes("15,10") && !swept.includes("14,10"));
+  // Stopped short at a wall: no explosion, nothing rolled.
+  const walled = setup(blaster(), avatar(14, 10), [], { weapon: SPELL });
+  walled.blow.missile.enters = (x) => x < 13;
+  const short = u6CreatureBlowRuntime(walled.store, walled.blow);
+  assert.deepEqual([short?.missile?.to, short?.explosion], [{ x: 13, y: 10 }, undefined]);
+  // An explosion that would reach a person is not cast.
+  const crowded = setup(blaster(), avatar(14, 10), [], { weapon: SPELL });
+  crowded.blow.missile.actorsOn = () => [{ order: -1, foe: null }];
+  assert.equal(u6CreatureBlowRuntime(crowded.store, crowded.blow), null);
 }
 
 // Not ported: SPELL_81 but for a wisp, and a thrown spear at a distance; nothing is rolled.
