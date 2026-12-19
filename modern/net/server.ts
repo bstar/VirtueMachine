@@ -56,7 +56,7 @@ const {
   applyCanonicalWorldUseKey
 } = require("./world_interaction_bridge.ts");
 const { u6EncumbranceRuntime, u6LookCanReadRuntime, u6ObjectWeightRuntime }: typeof import("../common/u6_object_stats.ts") = require("../common/u6_object_stats.ts");
-const { WORLD_USE_MESSAGE, isWorldUseKeyTypeRuntime, isWorldUsePortedTypeRuntime, worldUseMessageTextRuntime }: typeof import("../common/world_use_contract.ts") = require("../common/world_use_contract.ts");
+const { WORLD_USE_MESSAGE, isWorldUseKeyTypeRuntime, isWorldUsePortedTypeRuntime, worldTrapLinesRuntime, worldUseMessageTextRuntime }: typeof import("../common/world_use_contract.ts") = require("../common/world_use_contract.ts");
 const { U6_DEFAULT_ACTOR_STATS, U6_NPC_STATUS, u6ActorRespondsRuntime, u6ActorTakesTurnRuntime, u6DraggedUnderTurnRuntime, u6GetDexRuntime, u6GetIntRuntime, u6GetStrRuntime }: typeof import("../common/u6_actor_stats.ts") = require("../common/u6_actor_stats.ts");
 const {
   U6_OBJ_STATUS_OWNED, U6_STOP_THIEF_KARMA, u6IsOkToGetRuntime, u6OnThiefScreenRuntime, u6TheftRuntime, u6TheftWitnessRuntime
@@ -105,7 +105,7 @@ const { decompressU6LzwRuntime }: typeof import("../client-web/conversation/arch
 const { decodeLookLzdEntriesRuntime }: typeof import("../client-web/assets/legacy_pixmap_runtime.ts") = require("../client-web/assets/legacy_pixmap_runtime.ts");
 const { legacyLookupTileStringRuntime }: typeof import("../client-web/ui/legacy_text_runtime.ts") = require("../client-web/ui/legacy_text_runtime.ts");
 import type { LegacyLookStringEntryRuntime } from "../client-web/assets/legacy_pixmap_runtime.ts";
-import type { U6VinePieceTargetRuntime } from "./combat_runtime.ts";
+import type { U6EmptyCellTargetRuntime, U6ObjectTargetRuntime } from "./combat_runtime.ts";
 import type { CreatureEggRuntime, CreatureHatchDepsRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import type { MissileCellRuntime } from "./combat_runtime.ts";
 import type { U6CreatureWeaponRuntime, U6CreatureWorldRuntime, U6SeenActorRuntime } from "../common/u6_creature.ts";
@@ -1666,7 +1666,8 @@ function usePowderKeg(target: WorldObject, character: ServerCharacterRuntime, on
  * quantity byte is its hit points, which may break ("`%s broken!", printed by
  * the client from `broken`). NPCs are not hurt (no hit points on the server
  * yet); a broken mirror costs the firing character 10 karma and its client
- * the sound of glass; a trap in a broken container does not spring.
+ * the sound of glass; what a broken object held falls onto its cell; a trap
+ * in a broken container does not spring.
  */
 /**
  * The latest explosions and cannon shots, for the clock to show players near
@@ -1732,11 +1733,8 @@ function useCannon(target: WorldObject, character: ServerCharacterRuntime, onMap
     result.broken = { tile_id: Number(top.tile_id) & 0xffff, glass: loss.karma > 0 };
     const progress = character.progress as AvatarProgressRuntime;
     progress.karma = u6SubKarmaRuntime(progress.karma, loss.karma);
-    if (loss.frame !== null) persistObjectFrameRuntime(state, top, loss.frame);
-    else {
-      deleteWorldObjectRuntime(state, top);
-      result.removed.push({ ...top });
-    }
+    if (loss.frame === null) result.removed.push({ ...top });
+    breakWorldObject(top, loss.frame);
     refreshWorldObjectIndexes(state);
   }
   result.changed = loss.kind !== "none";
@@ -2534,11 +2532,71 @@ function clearEggObjects(keep: (x: number, y: number, z: number) => boolean): vo
 const vinePieceGrowers = new Map<string, number>();
 
 /** The tangle vine's piece that is the first object on a cell, with the end that left it while it is about, or null. */
-function vinePieceTargetAt(x: number, y: number, z: number): U6VinePieceTargetRuntime | null {
-  const top = findLocObjects(x, y, z)[0];
-  if (!top || (Number(top.type) & 0x3ff) !== U6_OBJ_TANGLE_VINE) return null;
-  const id = vinePieceGrowers.get(String(top.object_key));
-  return { kind: "vine", frame: Number(top.frame) & 0x3f, grower: creatures.creatures.find((c) => c.id === id) ?? null };
+/**
+ * C_2337_08F1 among a cell's objects, once no live actor is there: the first
+ * that COMBAT_canSee (its tile not IsTileIg, TileFlag2 0x10), else the first
+ * of all. A tangle vine's piece carries the end that left it.
+ */
+function struckObjectAt(x: number, y: number, z: number): U6ObjectTargetRuntime | null {
+  const objects = findLocObjects(x, y, z);
+  const flags2 = state.worldObjects.tileFlags2;
+  const obj = objects.find((o: WorldObject) => ((flags2?.[Number(o.tile_id) & 0x7ff] ?? 0) & 0x10) === 0) ?? objects[0];
+  if (!obj) return null;
+  const type = Number(obj.type) & 0x3ff;
+  const id = type === U6_OBJ_TANGLE_VINE ? vinePieceGrowers.get(String(obj.object_key)) : undefined;
+  return {
+    kind: "object", key: String(obj.object_key), type, frame: Number(obj.frame) & 0x3f, amount: Number(obj.amount) & 0xffff,
+    quanType: u6QuanTypeRuntime(type), grower: id === undefined ? null : creatures.creatures.find((c) => c.id === id) ?? null
+  };
+}
+
+/** The object a key names, as it is now. */
+function objectByKey(key: string): WorldObject | null {
+  return state.worldObjects.active.find((o: WorldObject) => String(o.object_key) === key) ?? null;
+}
+
+/**
+ * Where an Attack's text shows a trap's explosion: a bomb or gas explodes
+ * after its heading ("Bomb!", "Gas!"), before what it did. The attacker's
+ * client draws it from here; the others see it on the clock.
+ */
+function explosionOfTrap(trap: ReturnType<typeof springWorldTrap> | null, text: string) {
+  if (!trap?.at) return null;
+  const heading = `${worldTrapLinesRuntime({ kind: trap.kind, hits: [] })[0]}\n`;
+  const after = text.lastIndexOf(heading);
+  return {
+    at: trap.at, tile: trap.kind === "bomb" ? U6_TILE_BOMB_EXPLOSION : U6_TILE_GAS_EXPLOSION,
+    text_at: after < 0 ? text.length : after + heading.length
+  };
+}
+
+/** Whether someone the port does not strike yet is on the cell: another player, a person (NPC) or the dead. */
+function unstruckActorAt(x: number, y: number, z: number, self: ServerCharacterRuntime): boolean {
+  const here = (p: { x?: unknown; y?: unknown; z?: unknown } | null | undefined) => !!p && Number(p.x) === x && Number(p.y) === y && Number(p.z) === z;
+  return state.characters.some((c) => c !== self && characterIsPresent(c) && here((c.progress as AvatarProgressRuntime).position))
+    || (state.npcStates || []).some(here) || creatures.remains.some(here);
+}
+
+/** An empty cell Attack names: its map tile's GetTileString, or null ("nothing!") for the void, TIL_0FF and TIL_1BC (D_B6DF). */
+function emptyCellTarget(x: number, y: number, z: number): U6EmptyCellTargetRuntime {
+  const tile = (state.mapRuntime?.tileAt(x, y, z) ?? 0) & 0x7ff;
+  return { kind: "cell", name: tile === 0x0ff || tile === 0x1bc ? null : legacyLookupTileStringRuntime(tile, lookEntries()) };
+}
+
+/**
+ * LooseHP's end of an object a blow broke: a mirror turns to its broken
+ * frame; anything else is deleted (DeleteObj), what it held falling onto its
+ * cell. Returns whether it was a mirror (the sound of glass).
+ */
+function breakWorldObject(obj: WorldObject, frame: number | null): boolean {
+  if (frame !== null) {
+    persistObjectFrameRuntime(state, obj, frame);
+    return true;
+  }
+  const at = { x: Number(obj.x) | 0, y: Number(obj.y) | 0, z: Number(obj.z) | 0 };
+  for (const content of containedObjectsInFindInvOrderRuntime(state, obj)) moveObjectToMapRuntime(state, content, at);
+  deleteWorldObjectRuntime(state, obj);
+  return false;
 }
 
 /** AddMapObj(OBJ_16E, LOCAL, QualQuan(vine, 0), x, y, MapZ), with the frame __TryGrowVine gives it. */
@@ -2974,13 +3032,8 @@ function missileCellAt(x: number, y: number, z: number, self: ServerCharacterRun
   const creature = creatureAt(x, y, z);
   if (creature) return { kind: "creature", creature };
   if (characterCells(self.progress as AvatarProgressRuntime).some((cell) => cell.x === x && cell.y === y)) return { kind: "self" };
-  const here = (p: { x?: unknown; y?: unknown; z?: unknown } | null | undefined) => !!p && Number(p.x) === x && Number(p.y) === y && Number(p.z) === z;
-  if (state.characters.some((c) => c !== self && characterIsPresent(c) && here((c.progress as AvatarProgressRuntime).position))) return { kind: "unported" };
-  if ((state.npcStates || []).some(here) || creatures.remains.some(here)) return { kind: "unported" };
-  // COMBAT_canSee: an object whose tile is IsTileIg (TileFlag2 0x10) is not seen.
-  const flags2 = state.worldObjects.tileFlags2;
-  const seen = findLocObjects(x, y, z).some((obj: WorldObject) => ((flags2?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x10) === 0);
-  return seen ? { kind: "unported" } : { kind: "none" };
+  if (unstruckActorAt(x, y, z, self)) return { kind: "unported" };
+  return struckObjectAt(x, y, z) ?? { kind: "none" };
 }
 
 /** C_2337_0B99: a thrown weapon falling on water (TERRAIN_FLAG_01 and 02) or the void (TIL_0FC..0FF) with nothing there is lost. */
@@ -4303,9 +4356,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const weapon = weapons[weaponIndex] ?? null;
     const self = characterCells(progress).some((cell) => cell.x === x && cell.y === y);
     const creature = self ? null : creatureAt(x, y, at.z);
-    // C_2337_08F1: with no actor there, the first object on the cell; of those only a tangle vine's piece is struck yet.
-    const vine = self || creature ? null : vinePieceTargetAt(x, y, at.z);
-    if (!self && !creature && !vine) { sendError(res, 422, "attack_not_ported", "Attacking this target is not ported yet"); return; }
+    if (!self && !creature && unstruckActorAt(x, y, at.z, character)) {
+      sendError(res, 422, "attack_not_ported", "Attacking this target is not ported yet"); return;
+    }
+    // C_2337_08F1: with no actor there, an object on the cell, else the cell itself.
+    const object = self || creature ? null : struckObjectAt(x, y, at.z);
+    let trap: ReturnType<typeof springWorldTrap> | null = null;
     const ammunition = weapon ? u6AmmunitionForRuntime(weapon.type) : null;
     const blow = u6PlayerBlowRuntime(creatures, {
       attacker: {
@@ -4315,7 +4371,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       weapon: weapon ? { type: weapon.type, name: objectLookName(weapon.type, Number(weapon.obj.frame)) } : null,
       hasAmmunition: ammunition !== null && held.some((obj) => (Number(obj.type) & 0x3ff) === ammunition),
       at: { x, y },
-      target: creature ? { kind: "creature", creature } : vine ?? { kind: "self" },
+      target: self ? { kind: "self" } : creature ? { kind: "creature", creature } : object ?? emptyCellTarget(x, y, at.z),
       rand: osiRand,
       nameOf: objectLookName,
       canStand: (c, cx, cy) => creatureCanStand(c, cx, cy, c.z, null),
@@ -4325,6 +4381,13 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           : 0,
         enters: (mx, my, adjacent) => missileEnters(mx, my, at.z, adjacent),
         at: (mx, my) => missileCellAt(mx, my, at.z, character)
+      },
+      broken: (struck) => {
+        // FindInvType(OBJ_151, SPELL_16): the trap springs (C_27A1_28A3) on the one who broke it.
+        const obj = objectByKey(struck.key);
+        if (!obj || !containerHasTrapRuntime(state, obj)) return "";
+        trap = springWorldTrap(obj, character, true);
+        return `${worldTrapLinesRuntime(trap).join("\n")}\n`;
       }
     });
     if (!blow) { sendError(res, 422, "attack_not_ported", "Missile attacks are not ported yet"); return; }
@@ -4353,7 +4416,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       inventoryChanged = true;
     }
     if (blow.weaponBroke && weapon) deleteWorldObjectRuntime(state, weapon.obj);
-    if (inventoryChanged) refreshWorldObjectIndexes(state);
+    const struckObject = blow.object ? objectByKey(blow.object.key) : null;
+    let glass = false;
+    if (struckObject && blow.object?.loss.kind === "damaged") persistObjectAmountRuntime(state, struckObject, blow.object.loss.amount);
+    if (struckObject && blow.object?.loss.kind === "broken") glass = breakWorldObject(struckObject, blow.object.loss.frame);
+    const objectsChanged = !!struckObject || trap !== null;
+    if (inventoryChanged || objectsChanged) refreshWorldObjectIndexes(state);
     if (blow.missile) {
       noteWorldEffect({ kind: "missile", missile: { ...blow.missile, from: { ...blow.missile.from, z: at.z }, to: { ...blow.missile.to, z: at.z } } }, character);
     }
@@ -4368,6 +4436,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       next_weapon: nextWeapon,
       inventory_changed: inventoryChanged, karma: progress.karma, exp: progress.stats.exp,
       missile: blow.missile ? { ...blow.missile, z: at.z } : null, missile_at: blow.missileAt,
+      explosion: explosionOfTrap(trap, blow.text),
+      objects_changed: objectsChanged, glass, trap_sprang: trap !== null,
       creatures: creaturesSeenFrom(progress.position)
     });
     return;

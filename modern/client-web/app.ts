@@ -5705,7 +5705,21 @@ async function netAttackAtCell(tx: number, ty: number): Promise<void> {
     const split = missile ? Math.max(0, Math.min(text.length, Number(out.missile_at) | 0)) : text.length;
     printAttackText(text.slice(0, split));
     if (missile) await showMissile(missile).catch(() => { /* A missed flight is only a missed picture. */ });
-    printAttackText(text.slice(split));
+    // A trap in what the blow broke: a bomb or gas explodes after its heading, before what it did.
+    const blast = out.explosion && typeof out.explosion === "object" ? out.explosion as NetJsonBody : null;
+    const blastAt = blast ? Math.max(split, Math.min(text.length, Number(blast.text_at) | 0)) : text.length;
+    printAttackText(text.slice(split, blastAt));
+    // LooseHP broke a mirror: the sound of glass (MUS_0065(15)).
+    if (out.glass === true) playSfx(U6_SFX.BROKEN_GLASS);
+    const blastPlace = blast?.at && typeof blast.at === "object" ? blast.at as NetJsonBody : null;
+    if (blast && blastPlace) {
+      await showExplosion({ x: Number(blastPlace.x) | 0, y: Number(blastPlace.y) | 0, z: Number(blastPlace.z) | 0 }, Number(blast.tile) | 0);
+    }
+    printAttackText(text.slice(blastAt));
+    // An object worn down, broken or spilled: the map's objects anew.
+    if (out.objects_changed === true) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
+    // A trap's acid, poison, bomb or gas: the attacker's hit points and status anew.
+    if (out.trap_sprang === true) await syncAuthoritativeAvatar();
     if (state.entityLayer && state.objectLayer?.baseTiles && Array.isArray(out.creatures)) {
       syncCreatureEntitiesRuntime(state.entityLayer.entries, creatureRowsFromJsonRuntime(out.creatures), state.objectLayer.baseTiles);
     }

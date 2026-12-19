@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { U6_OBJ_AVATAR, U6_OBJ_BLOOD } from "../../common/u6_combat.ts";
 import { U6_AI, U6_ALIGNMENT, U6_OBJ_GUARD } from "../../common/u6_creature.ts";
 import { createCreatureStoreRuntime, type ServerCreatureRuntime } from "../creature_runtime.ts";
-import { U6_VINE_KILLED_TEXT, u6LooseHpCreatureRuntime, u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime } from "../combat_runtime.ts";
+import { U6_VINE_KILLED_TEXT, u6LooseHpCreatureRuntime, u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime, type U6ObjectTargetRuntime } from "../combat_runtime.ts";
 
 /** A roll source that replays `values` and records each (lo, hi) asked. */
 function scripted(values: number[]) {
@@ -18,7 +18,7 @@ function scripted(values: number[]) {
 }
 
 const SLIME = 0x177;
-const NAMES: Record<number, string> = { [U6_OBJ_GUARD]: "guard", [SLIME]: "slime" };
+const NAMES: Record<number, string> = { [U6_OBJ_GUARD]: "guard", [SLIME]: "slime", [0x07b]: "mirror" };
 
 function creature(type: number, fields: Partial<ServerCreatureRuntime> = {}): ServerCreatureRuntime {
   return {
@@ -265,27 +265,84 @@ const BOW = { type: 0x029, name: "bow" };
 }
 
 // A tangle vine's piece: no attack test, no armour; the end that left it is killed and lies inert.
+const piece = (grower: ServerCreatureRuntime | null): U6ObjectTargetRuntime =>
+  ({ kind: "object", key: "vine", type: 0x16e, frame: 5, amount: 0, quanType: 0, grower });
 {
   const end = creature(0x16e, { mode: U6_AI.TANGLE, comMode: U6_AI.TANGLE, x: 14, y: 12, frame: 3 });
-  const { store, blow, r } = setup(end, [2], { at: { x: 11, y: 10 }, target: { kind: "vine", frame: 5, grower: end } });
+  const { store, blow, r } = setup(end, [2], { at: { x: 11, y: 10 }, target: piece(end) });
   const out = u6PlayerBlowRuntime(store, blow);
   assert.ok(out);
   assert.equal(out.text, `Attack with bare hands-thing.\n\n${U6_VINE_KILLED_TEXT}`);
   assert.deepEqual(r.asked, [[1, 4]]);
   assert.equal(out.exp, 0);
   assert.equal(out.changed, true);
+  assert.equal(out.object, null);
   assert.equal(store.creatures.length, 0);
   assert.deepEqual([end.hp, end.mode], [0, U6_AI.MOTIONLESS]);
   assert.deepEqual(store.remains.map((x) => [x.type, x.x, x.y]), [[0x16e, 14, 12]]);
   // With its grower gone already, a piece still says so.
-  const orphan = setup(creature(SLIME), [1], { at: { x: 11, y: 10 }, target: { kind: "vine", frame: 0, grower: null } });
+  const orphan = setup(creature(SLIME), [1], { at: { x: 11, y: 10 }, target: piece(null) });
   assert.equal(u6PlayerBlowRuntime(orphan.store, orphan.blow)?.text, `Attack with bare hands-thing.\n\n${U6_VINE_KILLED_TEXT}`);
   assert.equal(orphan.store.creatures.length, 1);
-  // A dagger thrown at a piece is not ported.
-  const thrown = setup(creature(SLIME), [], {
-    weapon: { type: 0x026, name: "dagger" }, missile: missileWorld(), at: { x: 12, y: 10 }, target: { kind: "vine", frame: 0, grower: null }
+  // A dagger thrown at a piece flies, untested, kills the end, and lies on the piece's cell.
+  const thrown = setup(creature(SLIME), [1], {
+    weapon: { type: 0x026, name: "dagger" }, missile: missileWorld(), at: { x: 12, y: 10 }, target: piece(null)
   });
-  assert.equal(u6PlayerBlowRuntime(thrown.store, thrown.blow), null);
+  const flown = u6PlayerBlowRuntime(thrown.store, thrown.blow);
+  assert.equal(flown?.text, `Attack with dagger-thing.\n\n${U6_VINE_KILLED_TEXT}`);
+  assert.deepEqual(flown?.thrownTo, { x: 12, y: 10 });
+}
+
+// LooseHP on an object whose quantity is its hit points: worn down by the blow, or broken at no more.
+const thing = (fields: Partial<U6ObjectTargetRuntime> = {}): U6ObjectTargetRuntime =>
+  ({ kind: "object", key: "k", type: 0x0fd, frame: 0, amount: 0x0305, quanType: 0, ...fields });
+{
+  const worn = setup(creature(SLIME), [3], { at: { x: 11, y: 10 }, target: thing() });
+  const out = u6PlayerBlowRuntime(worn.store, worn.blow);
+  assert.equal(out?.text, "Attack with bare hands-thing.\n\n");
+  assert.deepEqual(out?.object, { key: "k", loss: { kind: "damaged", amount: 0x0302 } });
+  assert.deepEqual(worn.r.asked, [[1, 4]]);
+  // Broken: BrokenMsg, then a trap inside springing.
+  const broke = setup(creature(SLIME), [3], { at: { x: 11, y: 10 }, target: thing({ amount: 0x0303 }), broken: () => "Acid!\n" });
+  const gone = u6PlayerBlowRuntime(broke.store, broke.blow);
+  assert.equal(gone?.text, "Attack with bare hands-thing.\n\n`thing broken!\nAcid!\n");
+  assert.deepEqual(gone?.object, { key: "k", loss: { kind: "broken", frame: null, karma: 0 } });
+  // A mirror turns to its broken frame, and costs ten karma.
+  const mirror = setup(creature(SLIME), [1], { at: { x: 11, y: 10 }, target: thing({ type: 0x07b, amount: 1 }) });
+  const glass = u6PlayerBlowRuntime(mirror.store, mirror.blow);
+  assert.equal(glass?.text, "Attack with bare hands-mirror.\n\n`mirror broken!\n");
+  assert.deepEqual([glass?.object?.loss, glass?.karmaLoss], [{ kind: "broken", frame: 2, karma: 10 }, 10]);
+  // A counted stack (QuanType) is untouched; the glass sword shatters on it all the same.
+  const coins = setup(creature(SLIME), [4], { at: { x: 11, y: 10 }, target: thing({ quanType: 2 }), weapon: { type: 0x030, name: "glass sword" } });
+  const struck = u6PlayerBlowRuntime(coins.store, coins.blow);
+  assert.equal(struck?.text, "Attack with glass sword-thing.\n\nThy sword hath shattered!\n");
+  assert.deepEqual([struck?.object, struck?.weaponBroke], [null, true]);
+}
+
+// An empty cell: named by its tile, or "nothing!" in the void; nothing is struck and nothing rolled.
+{
+  const grass = setup(creature(SLIME), [], { at: { x: 11, y: 10 }, target: { kind: "cell", name: "grass" } });
+  assert.equal(u6PlayerBlowRuntime(grass.store, grass.blow)?.text, "Attack with bare hands-grass.\n\n");
+  const voidCell = setup(creature(SLIME), [], { at: { x: 11, y: 10 }, target: { kind: "cell", name: null } });
+  assert.equal(u6PlayerBlowRuntime(voidCell.store, voidCell.blow)?.text, "Attack with bare hands-nothing!\n\n");
+  const far = setup(creature(SLIME), [], { at: { x: 13, y: 10 }, target: { kind: "cell", name: null } });
+  assert.equal(u6PlayerBlowRuntime(far.store, far.blow)?.text, "Attack with bare hands-nothing!\n\nOut of range!\n");
+  const object = setup(creature(SLIME), [], { at: { x: 13, y: 10 }, target: thing() });
+  assert.equal(u6PlayerBlowRuntime(object.store, object.blow)?.text, "Attack with bare hands-thing.\n\nOut of range!\n");
+}
+
+// An arrow that hit its mark but stopped short (on the cell that stops it) is tested anew against what is there.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const slime = creature(SLIME, { id: 0x1001, x: 12, alignment: U6_ALIGNMENT.EVIL });
+  const { store, blow, r } = setup(guard, [17, 1], {
+    weapon: BOW, hasAmmunition: true, missile: missileWorld({ "12,10": { kind: "creature", creature: slime } }, ["12,10"])
+  });
+  store.creatures.push(slime);
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.deepEqual(r.asked, [[1, 30], [1, 30]]);
+  assert.equal(out?.text, "Attack with bow-guard.\n\n");
+  assert.equal(guard.hp, 100);
 }
 
 console.log("combat_runtime_test: ok");

@@ -4,12 +4,13 @@
  * from "Attack with" to the wound, and what it changes, in the original's
  * order and with its rolls (`common/u6_combat.ts`).
  *
- * Ported: blows at creatures, melee and missile (bows, crossbows, slings,
- * wands, thrown spears, axes and daggers), at oneself ("pass."), at a tangle
- * vine's piece, out of range and out of ammunition. Not ported (the caller is
- * told, before anything is changed): blows at people, other players or other
- * objects, a missile at a vine's piece or one that comes down on any of
- * those, and the missiles `u6MissilePortedRuntime` names.
+ * Ported: blows at creatures, objects (a tangle vine's piece kills the end
+ * that left it; anything else whose quantity is its hit points may break) and
+ * empty cells, melee and missile (bows, crossbows, slings, wands, thrown
+ * spears, axes and daggers), at oneself ("pass."), out of range and out of
+ * ammunition. Not ported (the caller is told, before anything is changed):
+ * blows at people, other players or the dead, a missile that comes down on
+ * any of those, and the missiles `u6MissilePortedRuntime` names.
  */
 
 import {
@@ -44,6 +45,7 @@ import { u6CreatureDexRuntime, u6CreatureProtectionAdjustRuntime, u6CreatureStrR
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
 import { U6_STOP_THIEF_KARMA } from "./theft_runtime.ts";
+import { u6LooseObjectHpRuntime } from "./use_cannon_runtime.ts";
 
 /** LooseHP's SubKarma for killing a NEUTRAL actor. */
 export const U6_KILL_NEUTRAL_KARMA = 5;
@@ -68,9 +70,9 @@ export type PlayerBlowRuntime = {
   weapon: { type: number; name: string } | null;
   /** For a bow or crossbow: whether its arrows or bolts are carried (FindInvType). */
   hasAmmunition: boolean;
-  /** The selected cell, and what is there: the attacker itself, a creature (on its head or rear) or a tangle vine's piece. */
+  /** The selected cell, and what is there (C_2337_08F1): the attacker itself, a creature (on its head or rear), an object, or nothing. */
   at: { x: number; y: number };
-  target: { kind: "self" } | { kind: "creature"; creature: ServerCreatureRuntime } | U6VinePieceTargetRuntime;
+  target: { kind: "self" } | { kind: "creature"; creature: ServerCreatureRuntime } | U6ObjectTargetRuntime | U6EmptyCellTargetRuntime;
   rand: U6CombatRandRuntime;
   /** GetObjectString of a creature: its look name. */
   nameOf: (type: number, frame: number) => string;
@@ -84,16 +86,27 @@ export type PlayerBlowRuntime = {
     /** C_2337_08F1: what a missile coming down on the cell strikes. */
     at: (x: number, y: number) => MissileCellRuntime;
   };
+  /** An object broken: what else that does, as a trap inside it springing (C_27A1_28A3); its console text. */
+  broken?: (object: U6ObjectTargetRuntime) => string;
 };
 
-/** A piece a tangle vine left (OBJ_16E on the map), and the end that left it (its qual), if it is still about. */
-export type U6VinePieceTargetRuntime = { kind: "vine"; frame: number; grower: ServerCreatureRuntime | null };
+/**
+ * An object on the map that a blow strikes: its key, type, frame and amount
+ * (the quantity byte its hit points), and QuanType. For a tangle vine's piece
+ * (OBJ_16E), the end that left it (its qual), if it is still about.
+ */
+export type U6ObjectTargetRuntime = {
+  kind: "object"; key: string; type: number; frame: number; amount: number; quanType: number; grower?: ServerCreatureRuntime | null;
+};
+
+/** A cell with nothing on it: Attack names its tile (GetTileString), or "nothing!" for the void (TIL_0FF, TIL_1BC) when `name` is null. */
+export type U6EmptyCellTargetRuntime = { kind: "cell"; name: string | null };
 
 /** VineKilledMsg. */
 export const U6_VINE_KILLED_TEXT = "Tangle vine killed!\n";
 
 /** What is struck on a cell: a creature, the attacker, nothing, or someone or something this port does not strike yet. */
-export type MissileCellRuntime = { kind: "creature"; creature: ServerCreatureRuntime } | { kind: "self" } | { kind: "none" } | { kind: "unported" };
+export type MissileCellRuntime = { kind: "creature"; creature: ServerCreatureRuntime } | { kind: "self" } | { kind: "none" } | U6ObjectTargetRuntime | { kind: "unported" };
 
 /** A missile's flight, for drawing: from the attacker to where it came down. */
 export type BlowMissileRuntime = { from: { x: number; y: number }; to: { x: number; y: number }; tile: number; range: number };
@@ -118,6 +131,8 @@ export type PlayerBlowResultRuntime = {
   thrownTo?: { x: number; y: number } | null;
   /** Whether a creature changed or one was added or removed. */
   changed: boolean;
+  /** LooseHP on an object (not a vine's piece): its quantity worn down, or it broke (a mirror to frame 2, anything else deleted). */
+  object: { key: string; loss: ReturnType<typeof u6LooseObjectHpRuntime> } | null;
 };
 
 /**
@@ -127,7 +142,8 @@ export type PlayerBlowResultRuntime = {
  */
 export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlowRuntime): PlayerBlowResultRuntime | null {
   const out: PlayerBlowResultRuntime = {
-    text: "", exp: 0, karmaLoss: 0, hueAndCry: false, weaponBroke: false, changed: false, missile: null, missileAt: 0, ammunitionUsed: null
+    text: "", exp: 0, karmaLoss: 0, hueAndCry: false, weaponBroke: false, changed: false, missile: null, missileAt: 0, ammunitionUsed: null,
+    object: null
   };
   const { attacker, rand } = blow;
   const weaponType = blow.weapon?.type ?? null;
@@ -144,35 +160,26 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   }
   const aimed = blow.target;
   // __DoHit takes the name before the blow: a creature killed is named, not its body.
-  const name = aimed.kind === "vine" ? blow.nameOf(U6_OBJ_TANGLE_VINE, aimed.frame) : blow.nameOf(aimed.creature.type, aimed.creature.frame);
+  const name = aimed.kind === "creature" ? blow.nameOf(aimed.creature.type, aimed.creature.frame)
+    : aimed.kind === "object" ? blow.nameOf(aimed.type, aimed.frame) : aimed.name;
+  // COMBAT_attack names the selection; an empty cell of the void is "nothing!" (NothingMsg).
+  const named = name === null ? "nothing!\n" : `${name}.\n`;
   const range = u6WeaponRangeRuntime(strikeType);
   if (u6CombatRangeRuntime(blow.at.x, blow.at.y, attacker.x, attacker.y) > range) {
-    out.text = `${text}${name}.\n\nOut of range!\n`;
+    out.text = `${text}${named}\nOut of range!\n`;
     return out;
   }
   const isMissile = u6AttackIsMissileRuntime(strikeType, blow.at.x - attacker.x, blow.at.y - attacker.y);
-  if (isMissile && (aimed.kind === "vine" || !blow.missile || !u6MissilePortedRuntime(strikeType))) return null;
-  text += `${name}.\n\n`;
+  if (isMissile && (!blow.missile || !u6MissilePortedRuntime(strikeType))) return null;
+  text += `${named}\n`;
 
   const points = u6DamagePointsRuntime({ type: strikeType, actor: weaponType === null });
   const damage = points < 0 ? 1 : points;
-  if (aimed.kind === "vine") {
-    // __AttackTest passes any object; __DoHit gives it no armour.
-    out.changed = true;
-    const hitPts = u6HitPointsRollRuntime(u6UndeadDamageRuntime(damage, U6_OBJ_TANGLE_VINE, weaponType), 0, rand);
-    if (hitPts <= 0) text += `\`${name} grazed.\n`;
-    else text += u6VinePieceStruckRuntime(store, aimed.grower);
-    if (weaponType === U6_OBJ_GLASS_SWORD) {
-      text += "Thy sword hath shattered!\n";
-      out.weaponBroke = true;
-    }
-    out.text = text;
-    return out;
-  }
-  const selected = aimed.creature;
+  const selected = aimed.kind === "creature" ? aimed.creature : null;
   const defender = (c: ServerCreatureRuntime) => ({ type: c.type, str: u6CreatureStrRuntime(c), dex: u6CreatureDexRuntime(c) });
-  let struck: MissileCellRuntime = { kind: "creature", creature: selected };
-  let hit = u6AttackTestRuntime(attacker, defender(selected), weaponType, rand);
+  let struck: MissileCellRuntime = aimed.kind === "creature" ? { kind: "creature", creature: aimed.creature } : aimed.kind === "object" ? aimed : { kind: "none" };
+  // __AttackTest is asked only of an actor; any object is hit.
+  let hit = selected ? u6AttackTestRuntime(attacker, defender(selected), weaponType, rand) : true;
   if (isMissile && blow.missile) {
     const missile = blow.missile;
     let x = blow.at.x;
@@ -190,9 +197,11 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
       enters: (tx, ty, adjacent) => missile.enters(tx, ty, adjacent)
     });
     if (!flight.reached) {
+      // Stopped short: what it came down on is tested anew (didHit = -1).
       x = flight.ends[0].x;
       y = flight.ends[0].y;
       struck = missile.at(x, y);
+      tested = false;
     }
     if (struck.kind === "unported") return null;
     out.missile = { from: { x: attacker.x, y: attacker.y }, to: { x, y }, tile: missile.tile, range };
@@ -214,11 +223,18 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
     }
   }
   out.changed = true;
+  if (hit && struck.kind === "object") {
+    text += objectStruckRuntime(store, blow, struck, struck === aimed ? name ?? "" : blow.nameOf(struck.type, struck.frame), damage, out);
+    if (weaponType === U6_OBJ_GLASS_SWORD) {
+      text += "Thy sword hath shattered!\n";
+      out.weaponBroke = true;
+    }
+  }
   if (hit && struck.kind === "creature") {
     const target = struck.creature;
     const hitOut = u6DoHitCreatureRuntime(store, {
       attacker: { key: attacker.key, x: attacker.x, y: attacker.y, alignment: attacker.alignment, player: true },
-      creature: target, name: target === selected ? name : blow.nameOf(target.type, target.frame),
+      creature: target, name: target === selected && name !== null ? name : blow.nameOf(target.type, target.frame),
       damage: u6UndeadDamageRuntime(damage, target.type, weaponType), selected: target === selected,
       rand, canStand: blow.canStand
     });
@@ -233,6 +249,27 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   }
   out.text = text;
   return out;
+}
+
+/**
+ * __DoHit on an object: no armour, so the blow rolls 1 to its damage; then
+ * LooseHP (C_2337_12F5): a tangle vine's piece kills the end that left it; an
+ * object whose quantity is its hit points loses them, and at no more than the
+ * blow breaks ("`%s broken!"), a trap inside it springing (`blow.broken`).
+ * No experience comes of it; a mirror costs ten karma.
+ */
+function objectStruckRuntime(
+  store: CreatureStoreRuntime, blow: PlayerBlowRuntime, object: U6ObjectTargetRuntime, name: string, damage: number, out: PlayerBlowResultRuntime
+): string {
+  const hitPts = u6HitPointsRollRuntime(u6UndeadDamageRuntime(damage, object.type, blow.weapon?.type ?? null), 0, blow.rand);
+  if (hitPts <= 0) return `\`${name} grazed.\n`;
+  if ((object.type & 0x3ff) === U6_OBJ_TANGLE_VINE) return u6VinePieceStruckRuntime(store, object.grower ?? null);
+  const loss = u6LooseObjectHpRuntime({ type: object.type, frame: object.frame, amount: object.amount, quanType: object.quanType, damage: hitPts });
+  if (loss.kind === "none") return "";
+  out.object = { key: object.key, loss };
+  if (loss.kind === "damaged") return "";
+  out.karmaLoss += loss.karma;
+  return `\`${name} broken!\n${blow.broken?.(object) ?? ""}`;
 }
 
 /**
