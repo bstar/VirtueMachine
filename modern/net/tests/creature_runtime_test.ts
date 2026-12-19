@@ -129,3 +129,11 @@ console.log("creature_runtime_test: ok");
   assert.deepEqual(creatureBlockingCellsRuntime(dragon), [{ x: 10, y: 10 }]);
   assert.deepEqual(creatureBlockingCellsRuntime({ type: 0x1ae, frame: 6, x: 10, y: 10 }), [{ x: 10, y: 10 }, { x: 11, y: 10 }], "a horse's rear keeps others off");
 }
+
+// A hydra: a tentacle on each of the eight cells about it, struck for the body.
+{
+  const hydra = { type: 0x176, frame: 0, x: 10, y: 10 };
+  assert.deepEqual(creatureCellsRuntime(hydra).length, 9);
+  assert.deepEqual(creatureCellsRuntime(hydra)[2], { x: 11, y: 9 }, "north-east");
+  assert.deepEqual(creatureBlockingCellsRuntime(hydra), [{ x: 10, y: 10 }]);
+}

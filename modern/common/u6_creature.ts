@@ -193,6 +193,24 @@ export function u6DragonPartsRuntime(frame: number): Array<{ frame: number; dx: 
   }));
 }
 
+/** OBJ_176: a hydra, a body with a tentacle (OBJ_1A9) on each of the eight cells about it. */
+export const U6_OBJ_HYDRA = 0x176;
+export const U6_OBJ_TENTACLE = 0x1a9;
+
+/**
+ * The parts on the cells about a creature of many parts, by its body's
+ * frame: a dragon's head, tail and wings (`u6DragonPartsRuntime`), or a
+ * hydra's tentacles, one each way round from north with frame way * 4
+ * (EGG_generate); C_1184_116D moves them with the body. Their idle motion
+ * (OtherAnimations) is not kept. None for any other creature.
+ */
+export function u6BodyPartsRuntime(type: number, frame: number): Array<{ type: number; frame: number; dx: number; dy: number }> {
+  const t = type & 0x3ff;
+  if (t === U6_OBJ_DRAGON) return frame < 8 ? u6DragonPartsRuntime(frame).map((part) => ({ type: t, ...part })) : [];
+  if (t !== U6_OBJ_HYDRA) return [];
+  return U6_DIR_INCR_X.map((dx, way) => ({ type: U6_OBJ_TENTACLE, frame: way << 2, dx, dy: U6_DIR_INCR_Y[way] }));
+}
+
 /**
  * C_1E0F_0664 for a two-part animal that has stepped `dir` to (x, y): a
  * diagonal step past an obstacle at its side (C_1E0F_05D8) faces along the

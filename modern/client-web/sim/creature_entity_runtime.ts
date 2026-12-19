@@ -9,7 +9,7 @@
  */
 
 import type { U6EntityEntryRuntime } from "./entity_layer_runtime.ts";
-import { U6_OBJ_TWO_PART_FIRST, U6_OBJ_HORSE_WITH_RIDER, U6_OBJ_DRAGON, u6DragonPartsRuntime, u6TwoPartRearRuntime } from "../../common/u6_creature.ts";
+import { U6_OBJ_TWO_PART_FIRST, U6_OBJ_HORSE_WITH_RIDER, u6BodyPartsRuntime, u6TwoPartRearRuntime } from "../../common/u6_creature.ts";
 
 /** Creature ids, as the server numbers them; any entity id from here on is a creature's. */
 export const CREATURE_ENTITY_ID_FIRST = 0x1000;
@@ -97,13 +97,11 @@ export function u6TwoPartRearTileRuntime(
   return { tileId: (tileId - frame + rear.frame) & 0xffff, x: x + rear.dx, y: y + rear.dy };
 }
 
-/** The head, tail and wings drawn about a dragon's body tile drawn at (x, y): their tiles and cells, none for any other tile. */
-export function u6DragonPartTilesRuntime(
-  tileId: number, x: number, y: number, baseTiles: ArrayLike<number>
+/** The parts drawn about a dragon's or hydra's body (`u6BodyPartsRuntime`) drawn at (x, y): their tiles and cells, none for any other creature. */
+export function u6BodyPartTilesRuntime(
+  type: number, frame: number, x: number, y: number, baseTiles: ArrayLike<number>
 ): Array<{ tileId: number; x: number; y: number }> {
-  const frame = (tileId & 0x7ff) - (Number(baseTiles[U6_OBJ_DRAGON]) | 0);
-  if (frame < 0 || frame >= 8) return [];
-  return u6DragonPartsRuntime(frame).map((part) => ({ tileId: (tileId - frame + part.frame) & 0xffff, x: x + part.dx, y: y + part.dy }));
+  return u6BodyPartsRuntime(type, frame).map((part) => ({ tileId: ((Number(baseTiles[part.type]) | 0) + part.frame) & 0xffff, x: x + part.dx, y: y + part.dy }));
 }
 
 /** The cells creatures' rears cover, as entities that only block (for the client's step check). */
@@ -117,7 +115,7 @@ export function creatureRearBlockersRuntime(entries: readonly U6EntityEntryRunti
   return out;
 }
 
-/** The creature whose head, rear or (a dragon's) part is on the cell, or null. */
+/** The creature whose head, rear or (a dragon's or hydra's) part is on the cell, or null. */
 export function creatureEntityAtCellRuntime(entries: readonly U6EntityEntryRuntime[], x: number, y: number, z: number): U6EntityEntryRuntime | null {
   for (const e of entries) {
     if (!isCreatureEntityRuntime(e) || isCreatureRemainsEntityRuntime(e) || e.z !== z) continue;
@@ -127,8 +125,8 @@ export function creatureEntityAtCellRuntime(entries: readonly U6EntityEntryRunti
     if (rear.z === z && rear.x === x && rear.y === y) return entries.find((e) => e.id === rear.id) ?? null;
   }
   for (const e of entries) {
-    if (!isCreatureEntityRuntime(e) || isCreatureRemainsEntityRuntime(e) || e.z !== z || (e.type | 0) !== U6_OBJ_DRAGON || e.frame >= 8) continue;
-    if (u6DragonPartsRuntime(e.frame).some((part) => e.x + part.dx === x && e.y + part.dy === y)) return e;
+    if (!isCreatureEntityRuntime(e) || isCreatureRemainsEntityRuntime(e) || e.z !== z) continue;
+    if (u6BodyPartsRuntime(e.type, e.frame).some((part) => e.x + part.dx === x && e.y + part.dy === y)) return e;
   }
   return null;
 }
