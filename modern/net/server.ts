@@ -2683,6 +2683,16 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
   if (blow.wind) {
     noteWorldEffect({ kind: "wind", from: { ...blow.wind.from, z }, to: { ...blow.wind.to, z }, tile: blow.wind.tile }, null);
   }
+  if (blow.thrown?.to && !missileLostAt(blow.thrown.to.x, blow.thrown.to.y, z)) {
+    // C_2337_0B99's MoveObj and SetOwned: what a creature carries is temporary (AddInvObj's LOCAL), so it goes as its egg's objects go.
+    eggObjectSeq += 1;
+    spawnMapObjectRuntime(state, {
+      type: blow.thrown.type, frame: blow.thrown.frame, x: blow.thrown.to.x, y: blow.thrown.to.y, z, amount: 0,
+      status: OBJ_STATUS_OK | OBJ_STATUS_LOCAL | U6_OBJ_STATUS_OWNED,
+      objectKey: `${EGG_OBJECT_KEY_PREFIX}${actor.egg_key}:${Date.now().toString(36)}:${eggObjectSeq}`, baseTiles: worldBaseTiles()
+    });
+    refreshWorldObjectIndexes(state);
+  }
   for (const leap of blow.chain ?? []) {
     noteWorldEffect({ kind: "missile", missile: { ...leap, from: { ...leap.from, z }, to: { ...leap.to, z } } }, null);
   }

@@ -503,13 +503,33 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.equal(u6CreatureBlowRuntime(crowded.store, crowded.blow), null);
 }
 
-// Not ported: SPELL_81 but for a wisp, and a thrown spear at a distance; nothing is rolled.
+// C_2337_0B99: a spear thrown beyond reach is taken from the thrower (one in the pack before the one readied);
+// it is lost on an actor it comes down on, else lands where it falls.
+{
+  const SPEAR = 0x026;
+  const spears = () => [
+    { type: SPEAR, frame: 0, qual: 0, quan: 0, equipped: true },
+    { type: 0x058, frame: 0, qual: 0, quan: 5, equipped: false },
+    { type: SPEAR, frame: 0, qual: 0, quan: 0, equipped: false }
+  ];
+  const weapon: U6CreatureWeaponRuntime = { index: 0, type: SPEAR, range: 4, loaded: true };
+  const hits = setup(creature(U6_OBJ_GUARD, { x: 10, possessions: spears() }), avatar(13, 10), [30, 3], { weapon });
+  const out = u6CreatureBlowRuntime(hits.store, hits.blow);
+  assert.deepEqual(out?.thrown, { type: SPEAR, frame: 0, to: null });
+  assert.deepEqual(hits.blow.attacker.possessions.map((p) => [p.type, p.equipped]), [[SPEAR, true], [0x058, false]]);
+  const misses = setup(creature(U6_OBJ_GUARD, { x: 10, possessions: spears().slice(0, 1) }), avatar(13, 10), [1, 2, 1], { weapon });
+  const astray = u6CreatureBlowRuntime(misses.store, misses.blow);
+  assert.deepEqual([astray?.thrown?.to, misses.blow.attacker.possessions.length, misses.r.left()], [{ x: 14, y: 10 }, 0, 0]);
+  // Within reach, it is not thrown.
+  const close = setup(creature(U6_OBJ_GUARD, { x: 12, possessions: spears() }), avatar(13, 10), [30, 3], { weapon });
+  assert.equal(u6CreatureBlowRuntime(close.store, close.blow)?.thrown, undefined);
+}
+
+// Not ported: SPELL_81 but for a wisp; nothing is rolled.
 {
   const charmer = creature(U6_OBJ_GUARD, { possessions: [{ type: 0x150, frame: 0, qual: 0x81, quan: 1, equipped: true }] });
   const caster = setup(charmer, avatar(12, 10), [], { weapon: { index: 0, type: 0x150, range: 7, loaded: true } });
   assert.equal(u6CreatureBlowRuntime(caster.store, caster.blow), null);
-  const thrower = setup(creature(U6_OBJ_GUARD, { x: 10 }), avatar(13, 10), [], { weapon: { index: 0, type: 0x026, range: 4, loaded: true } });
-  assert.equal(u6CreatureBlowRuntime(thrower.store, thrower.blow), null);
 }
 
 assert.deepEqual(u6ConsoleLinesRuntime("`guard grazed.\n`avatar killed!\n"), ["Guard grazed.", "Avatar killed!"]);

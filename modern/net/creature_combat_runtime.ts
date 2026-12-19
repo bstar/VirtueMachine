@@ -9,10 +9,11 @@
  * bolt used for each), at player characters and creatures; the graze, the
  * wound, death and poison; and the magic arrow, fireball, lightning,
  * sleep, poison, paralyze, charm, fire field, flame wind, web, explosion,
- * invisibility, fear and insect swarm a creature casts (OBJ_150), and the wisp's
- * teleport; the slug's acid and the gremlin's theft. Not ported (the blow
- * is not struck, as the caller is told before anything is rolled): the
- * other spells and OBJ_039, thrown weapons, wands, the glass sword, the
+ * invisibility, fear, insect swarm, explosion, energy wind and chain bolt a
+ * creature casts (OBJ_150), and the wisp's teleport; the slug's acid and the
+ * gremlin's theft; a thrown spear, axe or dagger, which lands where it
+ * falls. Not ported (the blow is not struck, as the caller is told before
+ * anything is rolled): the other spells and OBJ_039, wands, the glass sword, the
  * triple crossbow, the boomerang's return and the other missiles
  * `u6MissilePortedRuntime` leaves out; the corpser's drag under; and a
  * missile that comes down on a person (NPC) or an object it could strike.
@@ -41,7 +42,7 @@ import {
 } from "../common/u6_missiles.ts";
 import { u6CreatureCharmRuntime, u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureStopCharmRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import { u6DoHitCreatureRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime, type BlowMissileRuntime } from "./combat_runtime.ts";
-import { U6_OBJ_CREATURE_SPELL } from "../common/u6_creature_possessions.ts";
+import { U6_OBJ_CREATURE_SPELL, type U6PossessionRuntime } from "../common/u6_creature_possessions.ts";
 import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import { u6LooseHpRuntime, u6SeverityLineRuntime } from "./trap_runtime.ts";
@@ -135,6 +136,11 @@ export type CreatureBlowResultRuntime = {
   wind?: { from: { x: number; y: number }; to: { x: number; y: number }; tile: number };
   /** A chain bolt's later missiles (C_1944_1038), each from the one struck before, for drawing. */
   chain?: BlowMissileRuntime[];
+  /**
+   * A spear, axe or dagger thrown beyond reach (C_2337_0B99): taken from the
+   * thrower, and where it lands (D_EBFE), or null when it is lost on an actor.
+   */
+  thrown?: { type: number; frame: number; to: { x: number; y: number } | null };
   /** The player characters struck: their stats may have changed. */
   struckPlayers: string[];
   /** Objects a player character held that a slug dissolved or a gremlin stole (DeleteObj): their keys. */
@@ -330,8 +336,7 @@ export function u6CreatureBlowPortedRuntime(attacker: ServerCreatureRuntime, wea
   if (weapon.type === U6_OBJ_CREATURE_SPELL) return u6CreatureSpellPortedRuntime(attacker.possessions[weapon.index]?.qual ?? -1);
   if (UNPORTED_WEAPONS.has(weapon.type)) return false;
   if (!u6AttackIsMissileRuntime(weapon.type, dx, dy)) return true;
-  // A thrown weapon's landing waits on a creature's things being objects in the world.
-  return !u6IsThrownWeaponRuntime(weapon.type) && u6MissilePortedRuntime(weapon.type);
+  return u6MissilePortedRuntime(weapon.type);
 }
 
 function foeAt(foe: CreatureFoeRuntime): { x: number; y: number } {
@@ -387,6 +392,11 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
     if (struck.kind === "unported") return null;
     out.missile = { from: { x: attacker.x, y: attacker.y }, to: { x, y }, tile: blow.missile.tile, range: weapon.range };
     useAmmunition(attacker, weapon.type);
+    if (u6IsThrownWeaponRuntime(weapon.type) && (Math.abs(x - attacker.x) > 1 || Math.abs(y - attacker.y) > 1)) {
+      const item = throwItem(attacker, weapon);
+      const onActor = struck.kind === "player" || struck.kind === "creature" || struck.kind === "self";
+      out.thrown = { type: item.type, frame: item.frame, to: onActor ? null : { ...flight.entered[0] } };
+    }
     if (!tested) {
       // Tested again on what it came down on; the attacker tests against itself.
       if (struck.kind === "player" || struck.kind === "creature") hit = u6AttackTestRuntime(attackerCombatant, combatantOf(struck), weaponType, rand);
@@ -836,6 +846,15 @@ function ail(foe: CreatureFoeRuntime, ailment: SpellAilmentRuntime, alignment: n
 }
 
 /** C_2337_0B99: one arrow or bolt is used, from the first stack carried (SubQuan, or DeleteObj the last). */
+/**
+ * C_2337_0B99's thrown weapon: one of the type in the pack (INVEN), else
+ * the one readied, taken from the thrower's possessions.
+ */
+function throwItem(attacker: ServerCreatureRuntime, weapon: U6CreatureWeaponRuntime): U6PossessionRuntime {
+  const packed = attacker.possessions.findIndex((item) => !item.equipped && item.type === weapon.type);
+  return attacker.possessions.splice(packed >= 0 ? packed : weapon.index, 1)[0];
+}
+
 function useAmmunition(attacker: ServerCreatureRuntime, weaponType: number): void {
   const ammunition = u6AmmunitionForRuntime(weaponType);
   if (ammunition === null) return;
