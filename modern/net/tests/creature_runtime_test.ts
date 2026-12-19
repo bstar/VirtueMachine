@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { u6QuanTypeRuntime } from "../../common/u6_object_constants.ts";
 import {
   createCreatureStoreRuntime,
+  creatureBlockingCellsRuntime,
+  creatureCellsRuntime,
   creatureViewRuntime,
   refreshCreatureAreasRuntime,
   u6CreatureEggPortedRuntime,
@@ -119,3 +121,11 @@ function deps(players: CreaturePlayerRuntime[], eggs: CreatureEggRuntime[], over
 }
 
 console.log("creature_runtime_test: ok");
+
+// A dragon is struck on its body and its four parts, but keeps others from its body alone.
+{
+  const dragon = { type: 0x19b, frame: 2, x: 10, y: 10 };
+  assert.deepEqual(creatureCellsRuntime(dragon), [{ x: 10, y: 10 }, { x: 10, y: 9 }, { x: 11, y: 10 }, { x: 10, y: 11 }, { x: 9, y: 10 }]);
+  assert.deepEqual(creatureBlockingCellsRuntime(dragon), [{ x: 10, y: 10 }]);
+  assert.deepEqual(creatureBlockingCellsRuntime({ type: 0x1ae, frame: 6, x: 10, y: 10 }), [{ x: 10, y: 10 }, { x: 11, y: 10 }], "a horse's rear keeps others off");
+}

@@ -142,6 +142,7 @@ assert.equal(u6UndeadDamageRuntime(15, U6_OBJ_GUARD, MORNING_STAR), 15);
 }
 
 // SetTypeUnconscious: a guard leaves its body and bleeds; a horse its carcass; a slime nothing.
+assert.deepEqual(u6CreatureDeathRuntime(0x19b, 2), { remains: null, bleeds: false }, "a dragon (MONSTER_1000) fades away");
 assert.deepEqual(u6CreatureDeathRuntime(U6_OBJ_GUARD, 2), { remains: { type: 0x153, frame: 4 }, bleeds: true });
 assert.deepEqual(u6CreatureDeathRuntime(HORSE, 3), { remains: { type: 0x086, frame: 1 }, bleeds: true });
 assert.deepEqual(u6CreatureDeathRuntime(SLIME, 0), { remains: null, bleeds: false });

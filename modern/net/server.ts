@@ -89,7 +89,7 @@ const {
 const { u6ActorBlocksStepRuntime, u6CreatureCanStepRuntime }: typeof import("../common/u6_creature_step.ts") = require("../common/u6_creature_step.ts");
 const { u6CreaturePossessionsRuntime, u6PickWeaponRuntime }: typeof import("../common/u6_creature_possessions.ts") = require("../common/u6_creature_possessions.ts");
 const {
-  CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
+  CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureBlockingCellsRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
   creatureFormationRuntime, refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime,
   u6SlimeFramesRuntime, U6_OBJ_SLIME
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
@@ -2391,7 +2391,7 @@ function actorOccupies(x: number, y: number, z: number, self: ServerCreatureRunt
     if (p.z !== z) continue;
     if (characterCells(p.character.progress as AvatarProgressRuntime).some((cell) => cell.x === x && cell.y === y)) return true;
   }
-  return creatures.creatures.some((c) => c !== self && c.z === z && creatureCellsRuntime(c).some((cell) => cell.x === x && cell.y === y)
+  return creatures.creatures.some((c) => c !== self && c.z === z && creatureBlockingCellsRuntime(c).some((cell) => cell.x === x && cell.y === y)
     && (moverType === null || u6ActorBlocksStepRuntime(moverType, c.type)));
 }
 

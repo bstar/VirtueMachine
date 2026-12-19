@@ -6,6 +6,7 @@ import {
   creatureRowsFromJsonRuntime,
   isCreatureRemainsEntityRuntime,
   syncCreatureEntitiesRuntime,
+  u6DragonPartTilesRuntime,
   u6TwoPartHeadFrameOfTileRuntime,
   u6TwoPartRearTileRuntime
 } from "../sim/creature_entity_runtime.ts";
@@ -60,3 +61,15 @@ assert.deepEqual(u6TwoPartRearTileRuntime(0x630 + 6, 5, 5, baseTiles, true), { t
 }
 
 console.log("creature_entity_runtime_test: ok");
+
+// A dragon's body tile brings its head, tail and wings; a part's tile brings nothing.
+{
+  const tiles: number[] = [];
+  tiles[0x19b] = 0x700;
+  assert.deepEqual(u6DragonPartTilesRuntime(0x700 + 2, 5, 5, tiles), [
+    { tileId: 0x71a, x: 5, y: 4 }, { tileId: 0x70a, x: 6, y: 5 }, { tileId: 0x722, x: 5, y: 6 }, { tileId: 0x712, x: 4, y: 5 }
+  ], "facing east, the head east");
+  assert.deepEqual(u6DragonPartTilesRuntime(0x708, 5, 5, tiles), []);
+  const dragon = [{ id: 0x1009, type: 0x19b, frame: 0, x: 20, y: 20, z: 0, tileId: 0x700 } as U6EntityEntryRuntime];
+  assert.equal(creatureEntityAtCellRuntime(dragon, 21, 20, 0)?.id, 0x1009, "a wing finds the body");
+}

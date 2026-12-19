@@ -28,6 +28,8 @@ import {
   u6BornDirectionRuntime,
   u6TryTeleportRuntime,
   u6TwoPartRearRuntime,
+  u6DragonPartsRuntime,
+  U6_OBJ_DRAGON,
   type U6CreatureActorRuntime,
   type U6CreatureWorldRuntime,
   type U6EmbryoRuntime,
@@ -138,11 +140,27 @@ function closeEnough(d: number, a: { x: number; y: number }, x: number, y: numbe
   return Math.abs(a.x - x) <= d && Math.abs(a.y - y) <= d;
 }
 
-/** The cells a creature covers: its own, and a two-part animal's rear. */
+/**
+ * The cells a creature covers, where a blow or missile strikes it
+ * (COMBAT_getHead): its own, a two-part animal's rear, and a dragon's head,
+ * tail and wings.
+ */
 export function creatureCellsRuntime(creature: Pick<U6CreatureActorRuntime, "type" | "frame" | "x" | "y">): Array<{ x: number; y: number }> {
-  if (!u6IsTwoPartAnimalRuntime(creature.type)) return [{ x: creature.x, y: creature.y }];
+  const own = { x: creature.x, y: creature.y };
+  if ((creature.type & 0x3ff) === U6_OBJ_DRAGON) {
+    return [own, ...u6DragonPartsRuntime(creature.frame).map((part) => ({ x: creature.x + part.dx, y: creature.y + part.dy }))];
+  }
+  if (!u6IsTwoPartAnimalRuntime(creature.type)) return [own];
   const rear = u6TwoPartRearRuntime(creature.frame);
-  return [{ x: creature.x, y: creature.y }, { x: creature.x + rear.dx, y: creature.y + rear.dy }];
+  return [own, { x: creature.x + rear.dx, y: creature.y + rear.dy }];
+}
+
+/**
+ * The cells a creature keeps others from (C_1E0F_000F): those it covers,
+ * but for a dragon's parts, whose tiles neither block nor are kept to.
+ */
+export function creatureBlockingCellsRuntime(creature: Pick<U6CreatureActorRuntime, "type" | "frame" | "x" | "y">): Array<{ x: number; y: number }> {
+  return (creature.type & 0x3ff) === U6_OBJ_DRAGON ? [{ x: creature.x, y: creature.y }] : creatureCellsRuntime(creature);
 }
 
 export type CreatureHatchDepsRuntime = {
@@ -369,8 +387,8 @@ const PLAIN_BEASTS: ReadonlySet<number> = new Set([
   0x178, 0x179, 0x17b, 0x17c, 0x17d, 0x17f, 0x180, 0x181, 0x182, 0x183, 0x184
 ]);
 
-/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers, winged gargoyles and mages. */
-const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171, 0x159, 0x163, 0x15a, 0x175, 0x169, 0x160, 0x16f, 0x15b, 0x16a, 0x17a]);
+/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers, winged gargoyles, mages and dragons. */
+const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171, 0x159, 0x163, 0x15a, 0x175, 0x169, 0x160, 0x16f, 0x15b, 0x16a, 0x17a, U6_OBJ_DRAGON]);
 
 function u6PlainBeastRuntime(type: number): boolean {
   return PLAIN_BEASTS.has(type) || (CASTING_BEASTS.has(type) && u6ClassSpellsRuntime(type).every(u6CreatureSpellPortedRuntime));

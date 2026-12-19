@@ -19,6 +19,7 @@ import {
   u6TryMoveToRuntime,
   u6TryTeleportRuntime,
   u6TwoPartRearRuntime,
+  u6DragonPartsRuntime,
   u6TwoPartStepRuntime,
   u6WalkerStepFrameRuntime,
   u6CreatureTurnFrameRuntime,
@@ -258,7 +259,17 @@ assert.equal(u6RefillPointsRuntime(4, 27), 27);
   assert.deepEqual(turn(0x1a8, 0, 4), { frame: 7 + 16, walking: false, quake: 2 }, "a cyclops' pose flips 7, 3, and the ground shakes");
   assert.deepEqual(turn(0x1a8, 23, 4), { frame: 3 + 16, walking: false, quake: 2 });
   assert.equal(turn(0x175, 0, 2), null, "a wisp has one look");
+  // A dragon's body takes dir & 6, a diagonal its way before; its parts are left alone.
+  assert.deepEqual(turn(0x19b, 1, 3), { frame: 2, walking: false });
+  assert.deepEqual(turn(0x19b, 2, 7), { frame: 6, walking: false }, "no MACRO_A: north-west from east faces west");
+  assert.equal(turn(0x19b, 8, 2), null);
 }
+
+// A dragon's parts (D_17CE): north, east, south, west of the body, framed by its facing.
+assert.deepEqual(u6DragonPartsRuntime(0), [
+  { frame: 0x08, dx: 0, dy: -1 }, { frame: 0x20, dx: 1, dy: 0 }, { frame: 0x10, dx: 0, dy: 1 }, { frame: 0x18, dx: -1, dy: 0 }
+], "EGG_generate's head, right wing, tail and left wing for one born facing north");
+assert.deepEqual(u6DragonPartsRuntime(5).map((p) => p.frame), [0x14, 0x1c, 0x0c, 0x24], "facing south: the head is south");
 
 function guard(over: Partial<U6CreatureActorRuntime> = {}): U6CreatureActorRuntime {
   return horse({ type: U6_OBJ_GUARD, frame: 0, mode: U6_AI.AI_0F, direction: 2, ...over });

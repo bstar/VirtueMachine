@@ -547,7 +547,7 @@ import { U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER } from "../common/u6_creature.ts"
 import { u6ArrestAnswerRuntime } from "../common/u6_arrest.ts";
 import {
   creatureEntityAtCellRuntime, creatureRearBlockersRuntime, creatureRowsFromJsonRuntime, isCreatureEntityRuntime, isCreatureRemainsEntityRuntime,
-  syncCreatureEntitiesRuntime, u6TwoPartRearTileRuntime, CREATURE_MUTANT_STATUS
+  syncCreatureEntitiesRuntime, u6TwoPartRearTileRuntime, u6DragonPartTilesRuntime, CREATURE_MUTANT_STATUS
 } from "./sim/creature_entity_runtime.ts";
 import { u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime } from "../common/u6_move_points.ts";
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
@@ -8249,6 +8249,10 @@ function drawTileGrid(): void {
     // A horse's head brings its rear, a cell behind the way it faces (a second head for a two-headed animal).
     const rear = state.objectLayer?.baseTiles ? u6TwoPartRearTileRuntime(tileId, gx, gy, state.objectLayer.baseTiles, mutant) : null;
     if (rear) drawEntityTile(rear.tileId, rear.x, rear.y);
+    // A dragon's body brings its head, tail and wings, on the cells about it.
+    if (state.objectLayer?.baseTiles) {
+      for (const part of u6DragonPartTilesRuntime(tileId, gx, gy, state.objectLayer.baseTiles)) drawEntityTile(part.tileId, part.x, part.y);
+    }
     drawEntityTile(tileId, gx, gy);
     const tf = state.tileFlags ? (state.tileFlags[tileId & 0x7ff] ?? 0) : 0;
     if (tf & 0x80) {

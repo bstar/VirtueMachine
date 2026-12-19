@@ -166,6 +166,33 @@ export function u6TwoPartRearRuntime(frame: number, mutant = false): { frame: nu
   return { frame: mutant ? (frame & 7) ^ 4 : (frame & 7) + 8, dx: 0 - U6_DIR_INCR_X[facing << 1], dy: 0 - U6_DIR_INCR_Y[facing << 1] };
 }
 
+/** OBJ_19B: a dragon, a body (frames 0 to 7) with a head, tail and wings (frames 8 and up) on the cells about it. */
+export const U6_OBJ_DRAGON = 0x19b;
+
+/** D_17CE: a dragon part's frame by the body's facing (rows north, east, south, west) and its cell's way from the body (the same order). */
+const DRAGON_PART_FRAMES: readonly number[] = [
+  0x08, 0x20, 0x10, 0x18,
+  0x1a, 0x0a, 0x22, 0x12,
+  0x14, 0x1c, 0x0c, 0x24,
+  0x26, 0x16, 0x1e, 0x0e
+];
+
+/**
+ * A dragon's parts for its body's frame: one on each cell north, east,
+ * south and west of it (EGG_generate puts them there, C_1184_116D moves
+ * them with the body), each with frame D_17CE[way + facing * 4], which
+ * C_1E0F_0664 sets as the body turns. Their idle flapping (OtherAnimations)
+ * is not kept: the frames are still.
+ */
+export function u6DragonPartsRuntime(frame: number): Array<{ frame: number; dx: number; dy: number }> {
+  const facing = (frame & 6) >> 1;
+  return [0, 1, 2, 3].map((way) => ({
+    frame: DRAGON_PART_FRAMES[way + facing * 4],
+    dx: U6_DIR_INCR_X[way << 1],
+    dy: U6_DIR_INCR_Y[way << 1]
+  }));
+}
+
 /**
  * C_1E0F_0664 for a two-part animal that has stepped `dir` to (x, y): a
  * diagonal step past an obstacle at its side (C_1E0F_05D8) faces along the
@@ -452,7 +479,9 @@ const FACING_FRAME_TYPES: ReadonlySet<number> = new Set([0x162, 0x167, 0x19e, 0x
  * - OBJ_1A8 (a cyclops): eight frames a facing, its pose flipping between
  *   3 and 7; inside the area (as every creature this port keeps is), the
  *   ground shakes for OSI_rand(2, 4) (CyclopsFlag, which OtherAnimations
- *   hands to ShakeScreen).
+ *   hands to ShakeScreen);
+ * - OBJ_19B (a dragon): a body (frame below 8) takes frame dir & 6, without
+ *   MACRO_A, and its parts are framed anew for it.
  */
 export function u6CreatureTurnFrameRuntime(args: {
   type: number; frame: number; walking: boolean; dir: number; x: number; y: number;
@@ -498,6 +527,8 @@ export function u6CreatureTurnFrameRuntime(args: {
     const facing = u6TurnFacingRuntime(dir, frame >> 3);
     return { frame: (frame & 4 ? 3 : 7) + (facing << 3), walking, quake: args.rand(2, 4) };
   }
+  // A dragon's body faces the way it goes, a diagonal taken as the way before it; its parts follow (`u6DragonPartsRuntime`).
+  if (t === U6_OBJ_DRAGON) return frame < 8 ? { frame: dir & 6, walking } : null;
   return null;
 }
 
