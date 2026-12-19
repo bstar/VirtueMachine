@@ -38,6 +38,7 @@ import {
   U6_MONSTER_FLAG,
   U6_OBJ_BLOOD,
   U6_OBJ_GLASS_SWORD,
+  U6_OBJ_BOOMERANG,
   U6_OBJ_FLASK_OF_OIL,
   U6_OBJ_TRIPLE_CROSSBOW,
   U6_OBJ_ZU_YLEM,
@@ -94,6 +95,8 @@ export type PlayerBlowRuntime = {
     enters: (x: number, y: number, adjacent: boolean) => boolean;
     /** C_2337_08F1: what a missile coming down on the cell strikes. */
     at: (x: number, y: number) => MissileCellRuntime;
+    /** BaseTile: a type's first tile, for the boomerang's flight back. */
+    baseTileOf?: (type: number) => number;
   };
   /** An object broken: what else that does, as a trap inside it springing (C_27A1_28A3); its console text. */
   broken?: (object: U6ObjectTargetRuntime) => string;
@@ -117,9 +120,13 @@ export const U6_VINE_KILLED_TEXT = "Tangle vine killed!\n";
 /** What is struck on a cell: a creature, the attacker, nothing, or someone or something this port does not strike yet. */
 export type MissileCellRuntime = { kind: "creature"; creature: ServerCreatureRuntime } | { kind: "self" } | { kind: "none" } | U6ObjectTargetRuntime | { kind: "unported" };
 
-/** A missile's flight, for drawing: from the attacker to where it came down; the triple crossbow's other bolts to where they came down. */
+/**
+ * A missile's flight, for drawing: from the attacker to where it came down;
+ * the triple crossbow's other bolts to where they came down; the boomerang's
+ * flight `back` with its tile, after the blow.
+ */
 export type BlowMissileRuntime = {
-  from: { x: number; y: number }; to: { x: number; y: number }; tile: number; range: number; more?: { x: number; y: number }[];
+  from: { x: number; y: number }; to: { x: number; y: number }; tile: number; range: number; more?: { x: number; y: number }[]; back?: number;
 };
 
 export type PlayerBlowResultRuntime = {
@@ -235,6 +242,8 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
     bolts = lands.slice(1);
     if (struck.kind === "unported" || bolts.some((b) => missile.at(b.x, b.y).kind === "unported")) return null;
     out.missile = { from, to: { x, y }, tile: missile.tile, range, ...(bolts.length ? { more: bolts.map((b) => ({ ...b })) } : {}) };
+    // __TryHit's last: the boomerang flies back to the thrower (Missiles, range 100, attr 1), whatever it struck.
+    if (weaponType === U6_OBJ_BOOMERANG && missile.baseTileOf) out.missile.back = missile.baseTileOf(U6_OBJ_BOOMERANG);
     out.missileAt = text.length;
     if (ammunition !== null) {
       out.ammunitionUsed = ammunition;

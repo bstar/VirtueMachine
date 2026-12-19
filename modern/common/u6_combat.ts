@@ -103,6 +103,8 @@ export function u6AttackIsMissileRuntime(weaponType: number, dx: number, dy: num
 
 /** OBJ_032: the triple crossbow, three bolts at once. */
 export const U6_OBJ_TRIPLE_CROSSBOW = 0x032;
+/** OBJ_031: the boomerang, which flies back to the thrower. */
+export const U6_OBJ_BOOMERANG = 0x031;
 /** OBJ_053: a flask of oil, thrown, which lays a fire field (OBJ_13D) where it comes down. */
 export const U6_OBJ_FLASK_OF_OIL = 0x053;
 /** OBJ_05B: zu ylem, thrown, which puts the one it comes down on to sleep and does no harm. */

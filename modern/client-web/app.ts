@@ -5704,7 +5704,7 @@ async function netAttackAtCell(tx: number, ty: number): Promise<void> {
     // The missile flies after the target is named, before what it struck is printed.
     const split = missile ? Math.max(0, Math.min(text.length, Number(out.missile_at) | 0)) : text.length;
     printAttackText(text.slice(0, split));
-    if (missile) await showMissile(missile).catch(() => { /* A missed flight is only a missed picture. */ });
+    if (missile) await showMissile(missile, false).catch(() => { /* A missed flight is only a missed picture. */ });
     // A trap in what the blow broke: a bomb or gas explodes after its heading, before what it did.
     const blast = out.explosion && typeof out.explosion === "object" ? out.explosion as NetJsonBody : null;
     const blastAt = blast ? Math.max(split, Math.min(text.length, Number(blast.text_at) | 0)) : text.length;
@@ -5716,6 +5716,7 @@ async function netAttackAtCell(tx: number, ty: number): Promise<void> {
       await showExplosion({ x: Number(blastPlace.x) | 0, y: Number(blastPlace.y) | 0, z: Number(blastPlace.z) | 0 }, Number(blast.tile) | 0);
     }
     printAttackText(text.slice(blastAt));
+    if (missile) await showMissileBack(missile).catch(() => { /* A missed flight is only a missed picture. */ });
     // An object worn down, broken or spilled: the map's objects anew.
     if (out.objects_changed === true) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
     // A trap's acid, poison, bomb or gas: the attacker's hit points and status anew.
@@ -6435,10 +6436,20 @@ async function showExplosion(at: { x: number; y: number; z: number }, tile: numb
 }
 
 /** A missile struck in combat (COMBAT_Missile): from the attacker to where it came down. */
-async function showMissile(missile: WorldMissileRuntime): Promise<void> {
+async function showMissile(missile: WorldMissileRuntime, withBack = true): Promise<void> {
   if (missile.from.z !== (state.sim.world.map_z | 0)) return;
   await flyMissiles({
     from: missile.from, to: [missile.to, ...(missile.more ?? [])], maxRange: missile.range, tile: missile.tile, attr: 0,
+    enters: missileEntersOnClient(missile.from.z)
+  });
+  if (withBack) await showMissileBack(missile);
+}
+
+/** __TryHit's last Missiles: a boomerang flies back from where it came down to the thrower (range 100, attr 1). */
+async function showMissileBack(missile: WorldMissileRuntime): Promise<void> {
+  if (missile.back === undefined || missile.from.z !== (state.sim.world.map_z | 0)) return;
+  await flyMissiles({
+    from: missile.from, to: [missile.to], maxRange: 100, tile: missile.back, attr: U6_MISSILE_ATTR.REVERSE,
     enters: missileEntersOnClient(missile.from.z)
   });
 }

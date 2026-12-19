@@ -4401,7 +4401,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
           ? u6MissileTileRuntime(weapon.type, Number(weapon.obj.tile_id) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0)
           : 0,
         enters: (mx, my, adjacent) => missileEnters(mx, my, at.z, adjacent),
-        at: (mx, my) => missileCellAt(mx, my, at.z, character)
+        at: (mx, my) => missileCellAt(mx, my, at.z, character),
+        baseTileOf: (t) => worldBaseTiles()[t] ?? 0
       },
       broken: (struck) => {
         // FindInvType(OBJ_151, SPELL_16): the trap springs (C_27A1_28A3) on the one who broke it.

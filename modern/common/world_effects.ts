@@ -11,10 +11,12 @@ import { parseWorldCannonShotRuntime, type WorldCannonShotRuntime } from "./worl
 /**
  * A missile struck at something (C_2337_0B99): from the attacker to where it
  * came down, within `range`; with a triple crossbow, `more` bolts flying with
- * it to where they came down, on the same level.
+ * it to where they came down, on the same level; a boomerang flying `back`
+ * to the thrower with this tile once the blow is done (__TryHit's Missiles, attr 1).
  */
 export type WorldMissileRuntime = {
-  from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; tile: number; range: number; more?: { x: number; y: number }[];
+  from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; tile: number; range: number;
+  more?: { x: number; y: number }[]; back?: number;
 };
 
 export type WorldEffectBodyRuntime =
@@ -54,7 +56,7 @@ function parseCell(value: unknown): { x: number; y: number; z: number } | null {
 /** A missile row, as the server sends it in an effect or an Attack's answer; null when malformed. */
 export function parseWorldMissileRuntime(value: unknown): WorldMissileRuntime | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const row = value as { from?: unknown; to?: unknown; tile?: unknown; range?: unknown; more?: unknown };
+  const row = value as { from?: unknown; to?: unknown; tile?: unknown; range?: unknown; more?: unknown; back?: unknown };
   const from = parseCell(row.from);
   const to = parseCell(row.to);
   if (!from || !to || !Number.isInteger(row.tile) || !Number.isInteger(row.range)) return null;
@@ -64,7 +66,9 @@ export function parseWorldMissileRuntime(value: unknown): WorldMissileRuntime | 
       return c && Number.isInteger(c.x) && Number.isInteger(c.y) ? [{ x: Number(c.x), y: Number(c.y) }] : [];
     })
     : [];
-  return { from, to, tile: Number(row.tile), range: Number(row.range), ...(more.length ? { more } : {}) };
+  return {
+    from, to, tile: Number(row.tile), range: Number(row.range), ...(more.length ? { more } : {}), ...(Number.isInteger(row.back) ? { back: Number(row.back) } : {})
+  };
 }
 
 function parseEffect(value: unknown): WorldEffectRuntime | null {

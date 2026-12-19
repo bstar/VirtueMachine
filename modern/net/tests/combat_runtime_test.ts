@@ -406,4 +406,15 @@ const TRIPLE = { type: 0x032, name: "triple crossbow" };
   assert.equal(u6PlayerBlowRuntime(self.store, self.blow)?.attackerAsleep, true);
 }
 
+// A boomerang flies back to the thrower once the blow is struck, with its own first tile.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const { store, blow } = setup(guard, [17, 2], {
+    weapon: { type: 0x031, name: "boomerang" }, missile: { ...missileWorld(), baseTileOf: (t: number) => (t === 0x031 ? 0x1f3 : 0) }
+  });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.deepEqual(out?.missile, { from: { x: 10, y: 10 }, to: { x: 13, y: 10 }, tile: 0x1f0, range: 5, back: 0x1f3 });
+  assert.equal(out?.thrownTo, undefined, "it is not left where it fell");
+}
+
 console.log("combat_runtime_test: ok");

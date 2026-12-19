@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { unseenWorldEffectsRuntime, worldEffectPlaceRuntime } from "../world_effects.ts";
+import { parseWorldMissileRuntime, unseenWorldEffectsRuntime, worldEffectPlaceRuntime } from "../world_effects.ts";
 
 const shot = { from: { x: 1, y: 2, z: 0 }, aim: { x: 7, y: 2, z: 0 }, to: { x: 7, y: 2, z: 0 }, exploded: true };
 const rows = [
@@ -39,5 +39,13 @@ assert.deepEqual(worldEffectPlaceRuntime(quake), { x: 3, y: 4, z: 0 });
 // A web is read as a wind is.
 const web = { ...wind, kind: "web" as const, tile: 0x234 };
 assert.deepEqual(unseenWorldEffectsRuntime([{ seq: 9, by: null, ...web }], 9, 8, "me").effects, [{ seq: 9, by: null, ...web }]);
+
+// A missile row: a triple crossbow's other bolts and a boomerang's flight back come through; malformed cells are dropped.
+{
+  const base = { from: { x: 1, y: 2, z: 0 }, to: { x: 5, y: 2, z: 0 }, tile: 0x1f0, range: 7 };
+  assert.deepEqual(parseWorldMissileRuntime({ ...base, more: [{ x: 5, y: 1 }, { x: "a" }], back: 0x1f3 }), { ...base, more: [{ x: 5, y: 1 }], back: 0x1f3 });
+  assert.deepEqual(parseWorldMissileRuntime({ ...base, more: [], back: "x" }), base);
+  assert.equal(parseWorldMissileRuntime({ ...base, tile: null }), null);
+}
 
 console.log("world_effects_test: ok");
