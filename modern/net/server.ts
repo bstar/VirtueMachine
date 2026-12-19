@@ -107,7 +107,7 @@ import type { LegacyLookStringEntryRuntime } from "../client-web/assets/legacy_p
 import type { CreatureEggRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import type { MissileCellRuntime } from "./combat_runtime.ts";
 import type { U6CreatureWeaponRuntime, U6CreatureWorldRuntime, U6SeenActorRuntime } from "../common/u6_creature.ts";
-import type { CreatureFoePlayerRuntime, CreatureFoeRuntime, CreatureMissileCellRuntime, SweptActorRuntime } from "./creature_combat_runtime.ts";
+import type { ChainActorRuntime, CreatureFoePlayerRuntime, CreatureFoeRuntime, CreatureMissileCellRuntime, SweptActorRuntime } from "./creature_combat_runtime.ts";
 import type { U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 const { u6StatusMinuteRuntime }: typeof import("./status_minute_runtime.ts") = require("./status_minute_runtime.ts");
 const { clockRngSeedRuntime, createOsiRandRuntime, serverRngSeedFromEnvRuntime }: typeof import("./server_rng_runtime.ts") = require("./server_rng_runtime.ts");
@@ -2672,7 +2672,8 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
       enters: (x, y, adjacent) => missileEnters(x, y, z, adjacent),
       at: (x, y) => creatureMissileCellAt(actor, x, y, players),
       sweep: (x, y, adjacent) => creatureSweepCell(x, y, z, adjacent, players),
-      actorsOn: (x, y) => creatureActorsOn(x, y, z, players)
+      actorsOn: (x, y) => creatureActorsOn(x, y, z, players),
+      actors: () => creatureChainActors(z, players)
     }
   });
   if (!blow) return;
@@ -2681,6 +2682,9 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
   }
   if (blow.wind) {
     noteWorldEffect({ kind: "wind", from: { ...blow.wind.from, z }, to: { ...blow.wind.to, z }, tile: blow.wind.tile }, null);
+  }
+  for (const leap of blow.chain ?? []) {
+    noteWorldEffect({ kind: "missile", missile: { ...leap, from: { ...leap.from, z }, to: { ...leap.to, z } } }, null);
   }
   if (blow.web) noteWorldEffect({ kind: "web", from: { ...blow.web.from, z }, to: { ...blow.web.to, z }, tile: U6_TILE_WEB }, null);
   if (blow.explosion) {
@@ -2741,6 +2745,26 @@ function creatureActorsOn(x: number, y: number, z: number, players: readonly Cre
     ...creatures.creatures.filter((c) => c.z === z && !(c.type === 0x165 && c.frame === 0) && on(creatureCellsRuntime(c)))
       .map((c) => ({ order: 0x10000 + c.id, foe: { kind: "creature" as const, creature: c } })),
     ...(state.npcStates || []).filter((npc) => npc.z === z && npc.x === x && npc.y === y).map(() => ({ order: -1, foe: null }))
+  ];
+}
+
+/**
+ * The living actors on a level, in the order `creatureActorsOn` gives them,
+ * for C_1944_0F02: the players, the creatures (a closed corpser is not
+ * seen), then the people, whom this port does not strike yet.
+ */
+function creatureChainActors(z: number, players: readonly CreatureRoundPlayer[]): ChainActorRuntime[] {
+  return [
+    ...players.filter((p) => p.z === z && !u6IsDeadRuntime((p.character.progress as AvatarProgressRuntime).stats)).map((p) => ({
+      order: state.characters.indexOf(p.character), x: p.x, y: p.y,
+      invisible: !!(p.character.progress as AvatarProgressRuntime).stats.invisible, player: true, foe: playerFoe(p) as CreatureFoeRuntime
+    })),
+    ...creatures.creatures.filter((c) => c.z === z && !(c.type === 0x165 && c.frame === 0)).map((c) => ({
+      order: 0x10000 + c.id, x: c.x, y: c.y, invisible: !!c.invisible, player: false, foe: { kind: "creature" as const, creature: c }
+    })),
+    ...(state.npcStates || []).filter((npc) => npc.z === z).map((npc) => ({
+      order: -1, x: npc.x, y: npc.y, invisible: false, player: false, foe: null
+    }))
   ];
 }
 

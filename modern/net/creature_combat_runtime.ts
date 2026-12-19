@@ -69,6 +69,13 @@ export type CreatureFoeRuntime = CreatureFoePlayerRuntime | { kind: "creature"; 
 /** C_2337_08F1 for a creature's missile: who is struck on the cell, the attacker itself, nothing, or what this port does not strike yet. */
 export type CreatureMissileCellRuntime = CreatureFoeRuntime | { kind: "self" } | { kind: "none" } | { kind: "unported" };
 
+/**
+ * An actor C_1944_0F02 may chain a bolt to: alive, where it stands (its
+ * head), whether it is invisible (IsInvisible) or a player character
+ * (IsPlrControl), and the foe, or null for one this port does not strike yet.
+ */
+export type ChainActorRuntime = { order: number; x: number; y: number; invisible: boolean; player: boolean; foe: CreatureFoeRuntime | null };
+
 /** An actor a magic wind sweeps over: its place in the collision mask's order, and the foe, or null for one this port does not strike yet. */
 export type SweptActorRuntime = { order: number; foe: CreatureFoeRuntime | null };
 
@@ -100,6 +107,12 @@ export type CreatureBlowRuntime = {
     sweep: (x: number, y: number, adjacent: boolean) => { actors: readonly SweptActorRuntime[]; enters: boolean };
     /** FindLoc's actors on a cell, whatever its tile (Explosion's centre). */
     actorsOn: (x: number, y: number) => readonly SweptActorRuntime[];
+    /**
+     * The living actors on the attacker's level, in object order, that
+     * COMBAT_canSee does not rule out whoever looks (not dragged under, not
+     * a closed corpser, not IsTileIg): C_1944_0F02's candidates.
+     */
+    actors: () => readonly ChainActorRuntime[];
   };
 };
 
@@ -120,6 +133,8 @@ export type CreatureBlowResultRuntime = {
   explosion?: { x: number; y: number; tile: number };
   /** A magic wind blown at `to`, for drawing. */
   wind?: { from: { x: number; y: number }; to: { x: number; y: number }; tile: number };
+  /** A chain bolt's later missiles (C_1944_1038), each from the one struck before, for drawing. */
+  chain?: BlowMissileRuntime[];
   /** The player characters struck: their stats may have changed. */
   struckPlayers: string[];
   /** Objects a player character held that a slug dissolved or a gremlin stole (DeleteObj): their keys. */
@@ -173,6 +188,8 @@ const SPELL_PARALYZE = 0x45;
 const SPELL_CHARM = 0x50;
 const SPELL_FLAME_WIND = 0x53;
 const SPELL_WEB = 0x59;
+const SPELL_CHAIN_BOLT = 0x60;
+const SPELL_ENERGY_WIND = 0x62;
 const SPELL_FEAR = 0x63;
 const SPELL_INVISIBILITY = 0x80;
 /** OBJ_035, the web C_1944_35EC lays. */
@@ -220,6 +237,9 @@ type CreatureSpellRuntime = { tile: number } & ({
 } | {
   /** C_1944_2A15's fear: C_1944_29AA on the first object of each cell within seven of the centre of the screen. */
   kind: "fear";
+} | {
+  /** C_1944_1038: a bolt that strikes the opponent, then leaps to the nearest actor, up to six times. */
+  kind: "chain";
 } | {
   /**
    * A missile at the opponent, a magic wind (C_1944_3DB8) that strikes every
@@ -272,6 +292,9 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   // C_1944_3DB8: C_1944_1232 on each actor the wind sweeps over.
   [SPELL_WEB, { kind: "web", tile: U6_TILE_WEB }],
   [SPELL_FLAME_WIND, { kind: "wind", tile: 0x18d, damage: fireDamage, told: () => 1, weighFirst: false }],
+  // C_1944_3DB8: 1 to 30 to each actor the wind sweeps over, weighed before C_2337_1C1E.
+  [SPELL_ENERGY_WIND, { kind: "wind", tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }],
+  [SPELL_CHAIN_BOLT, { kind: "chain", tile: 0x188 }],
   [SPELL_LIGHTNING, { kind: "harm", tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }],
   // C_1944_0AD0: a class sleep takes, unless COMBAT_TestIntel lets it shrug it off.
   [SPELL_SLEEP, {
@@ -448,6 +471,7 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   }
   if (spell.kind === "fear") return castFear(store, blow, out);
   if (spell.kind === "swarm") return castSwarm(store, blow, out);
+  if (spell.kind === "chain" && chainUnported(blow)) return null;
   // Not a wisp, SPELL_81 goes to C_1944_43D5, which this port does not cast.
   if (spell.kind === "teleport") return attacker.type === OBJ_WISP ? teleport(blow, out) : null;
   const at = foeAt(blow.target);
@@ -464,6 +488,7 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   }
   if (!flight.reached) return out;
   const target = blow.target;
+  if (spell.kind === "chain") return chainBolt(store, blow, out);
   if (spell.kind === "ail") {
     const ailment = spell.ailment(attacker, spellTargetOf(target), rand);
     if (ailment) ail(target, ailment, attacker.alignment);
@@ -661,10 +686,93 @@ function castExplosion(
   return out;
 }
 
-/** A harmful spell striking `target`: LooseHP, then C_2337_1C1E and COMBAT_displaySeverity in the spell's order. */
+/** C_1944_1038's bolt: 1 to 30, C_2337_1C1E told 1 before COMBAT_displaySeverity (only the first it strikes is told). */
+const CHAIN_BOLT: HarmSpellRuntime = { kind: "harm", tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: false };
+/** C_1944_0F02 looks no further than four cells from the centre of the screen. */
+const CHAIN_REACH = 4;
+/** C_1944_1038 leaps up to six times. */
+const CHAIN_LEAPS = 6;
+
+function sameFoe(a: CreatureFoeRuntime, b: CreatureFoeRuntime): boolean {
+  if (a.kind === "player") return b.kind === "player" && a.key === b.key;
+  return b.kind === "creature" && a.creature === b.creature;
+}
+
+function nearCentre(blow: CreatureBlowRuntime, actor: { x: number; y: number }): boolean {
+  return Math.abs(actor.x - blow.centre.x) <= CHAIN_REACH && Math.abs(actor.y - blow.centre.y) <= CHAIN_REACH;
+}
+
+/** A chain bolt that could leap to a person (NPC) about the centre of the screen is not cast: nothing is rolled. */
+function chainUnported(blow: CreatureBlowRuntime): boolean {
+  return blow.missile.actors().some((actor) => !actor.foe && nearCentre(blow, actor));
+}
+
+/**
+ * C_1944_0F02: of the actors within four of the centre of the screen that
+ * `from` sees (COMBAT_canSee: not invisible, but that one player character
+ * sees another), other than it and not on its cell, the nearest; one as near
+ * as the nearest so far takes its place on a coin's toss.
+ */
+function chainNext(blow: CreatureBlowRuntime, from: CreatureFoeRuntime): CreatureFoeRuntime | null {
+  const at = foeAt(from);
+  let best = 0x7fff;
+  let next: CreatureFoeRuntime | null = null;
+  for (const actor of blow.missile.actors()) {
+    if (!actor.foe || sameFoe(actor.foe, from)) continue;
+    if (actor.invisible && !(from.kind === "player" && actor.player)) continue;
+    if (!nearCentre(blow, actor)) continue;
+    const dist = (actor.x - at.x) ** 2 + (actor.y - at.y) ** 2;
+    if (dist <= 0 || dist > best) continue;
+    if (dist === best) {
+      if (!blow.rand(0, 1)) next = actor.foe;
+    } else {
+      best = dist;
+      next = actor.foe;
+    }
+  }
+  return next;
+}
+
+/**
+ * C_1944_1038's chain bolt, once C_1944_12FC's missile (TIL_188) reaches
+ * the opponent: it strikes it for 1 to 30 (C_2337_1C1E told 1, then
+ * COMBAT_displaySeverity); then, up to six times, C_1944_0F02 picks the
+ * actor nearest the one last struck, and COMBAT_Missile flies TIL_188 from
+ * that one to it, up to eight cells: if it reaches, it strikes for 1 to 30
+ * and is weighed (no C_2337_1C1E), else the chain ends. The caster may be
+ * struck too.
+ */
+function chainBolt(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime {
+  let struck = blow.target;
+  harm(store, blow, CHAIN_BOLT, struck, out);
+  out.chain = [];
+  for (let leap = 0; leap < CHAIN_LEAPS; leap++) {
+    const next = chainNext(blow, struck);
+    if (!next) break;
+    const from = foeAt(struck);
+    const to = foeAt(next);
+    const flight = u6MissileFlightRuntime({
+      from: { x: from.x, y: from.y }, to: [{ x: to.x, y: to.y }], maxRange: SPELL_RANGE, tile: CHAIN_BOLT.tile, attr: 0,
+      enters: (tx, ty, adjacent) => blow.missile.enters(tx, ty, adjacent)
+    });
+    out.chain.push({
+      from: { x: from.x, y: from.y }, to: flight.reached ? { x: to.x, y: to.y } : flight.ends[0], tile: CHAIN_BOLT.tile, range: SPELL_RANGE
+    });
+    if (!flight.reached) break;
+    struck = next;
+    harm(store, blow, CHAIN_BOLT, struck, out, false);
+  }
+  return out;
+}
+
+/**
+ * A harmful spell striking `target`: LooseHP, then C_2337_1C1E and
+ * COMBAT_displaySeverity in the spell's order (C_2337_1C1E left out when
+ * not `told`).
+ */
 function harm(
   store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell: HarmSpellRuntime,
-  target: CreatureFoeRuntime, out: CreatureBlowResultRuntime
+  target: CreatureFoeRuntime, out: CreatureBlowResultRuntime, told = true
 ): void {
   const { attacker, rand } = blow;
   const damage = spell.damage(attacker, spellTargetOf(target), rand);
@@ -679,7 +787,7 @@ function harm(
   const name = blow.nameOf(creature.type, creature.frame);
   out.text += u6LooseHpCreatureRuntime(store, creature, damage, rand, blow.canStand).text;
   const caster = { key: `creature:${attacker.id}`, x: attacker.x, y: attacker.y, alignment: attacker.alignment, player: false };
-  const react = () => { u6StruckReactionRuntime(caster, creature, name, spell.told(damage), { karmaLoss: 0, hueAndCry: false }); };
+  const react = () => { if (told) u6StruckReactionRuntime(caster, creature, name, spell.told(damage), { karmaLoss: 0, hueAndCry: false }); };
   const weigh = () => { if (u6CreatureSeverityRuntime(name, creature).retreat) creature.mode = U6_AI.RETREAT; };
   if (spell.weighFirst) {
     weigh();

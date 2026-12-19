@@ -8,6 +8,7 @@ import {
   u6CreatureBlowRuntime,
   type CreatureBlowRuntime,
   type CreatureFoePlayerRuntime,
+  type ChainActorRuntime,
   type CreatureMissileCellRuntime,
   type SweptActorRuntime
 } from "../creature_combat_runtime.ts";
@@ -53,7 +54,7 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   const blow: CreatureBlowRuntime = {
     attacker, weapon: BARE, target, interfered: false, rand: r.rand,
     nameOf: (type) => NAMES[type] ?? "thing", canStand: () => true, centre: { x: 20, y: 20 },
-    missile: { tile: 0x1f0, enters: () => true, at: (): CreatureMissileCellRuntime => ({ kind: "none" }), sweep: () => ({ actors: [], enters: true }), actorsOn: () => [] },
+    missile: { tile: 0x1f0, enters: () => true, at: (): CreatureMissileCellRuntime => ({ kind: "none" }), sweep: () => ({ actors: [], enters: true }), actorsOn: () => [], actors: () => [] },
     ...fields
   };
   return { store, blow, r };
@@ -420,7 +421,8 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
         swept.push(`${x},${y}`);
         return { actors: x === 15 && y === 10 ? [{ order: 0x10007, foe: { kind: "creature", creature: troll } }] : [], enters: true };
       },
-      actorsOn: (x, y) => x === 14 && y === 10 ? [{ order: 0, foe }] : []
+      actorsOn: (x, y) => x === 14 && y === 10 ? [{ order: 0, foe }] : [],
+      actors: () => []
     }
   });
   boom.store.creatures.push(troll);
@@ -439,6 +441,65 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   // An explosion that would reach a person is not cast.
   const crowded = setup(blaster(), avatar(14, 10), [], { weapon: SPELL });
   crowded.blow.missile.actorsOn = () => [{ order: -1, foe: null }];
+  assert.equal(u6CreatureBlowRuntime(crowded.store, crowded.blow), null);
+}
+
+// SPELL_62 (C_1944_3DB8): energy wind, 1 to 30 to each actor it sweeps over.
+{
+  const troll = creature(0x15f, { id: 7, x: 13, y: 10, hp: 40 });
+  const SPELL: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  const caster = creature(0x176, { possessions: [{ type: 0x150, frame: 0, qual: 0x62, quan: 1, equipped: true, invisible: true as const }] });
+  const gust = setup(caster, avatar(14, 10), [12], { weapon: SPELL });
+  gust.blow.missile.sweep = (x, y) => ({ actors: x === 13 && y === 10 ? [{ order: 0x10007, foe: { kind: "creature", creature: troll } }] : [], enters: true });
+  gust.store.creatures.push(troll);
+  const out = u6CreatureBlowRuntime(gust.store, gust.blow);
+  assert.equal(out?.wind?.tile, 0x188);
+  assert.deepEqual([gust.r.asked, troll.hp], [[[1, 30]], 28]);
+}
+
+// SPELL_60 (C_1944_1038): the chain bolt strikes the opponent, then leaps six times to the actor
+// nearest the one last struck (within four of the centre); one as near takes its place on a coin's toss.
+{
+  const SPELL: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  const bolter = () => creature(0x176, { possessions: [{ type: 0x150, frame: 0, qual: 0x60, quan: 1, equipped: true, invisible: true as const }] });
+  const chained = (rolls: number[]) => {
+    const foe = avatar(14, 10);
+    const t1 = creature(0x15f, { id: 7, x: 15, y: 10, hp: 40 });
+    const t2 = creature(0x15f, { id: 8, x: 16, y: 10, hp: 40 });
+    const run = setup(bolter(), foe, rolls, { weapon: SPELL, centre: { x: 14, y: 10 } });
+    run.store.creatures.push(t1, t2);
+    const actors: ChainActorRuntime[] = [
+      { order: 0, x: 14, y: 10, invisible: false, player: true, foe },
+      { order: 0x10000, x: 11, y: 10, invisible: false, player: false, foe: { kind: "creature", creature: run.blow.attacker } },
+      { order: 0x10007, x: 15, y: 10, invisible: false, player: false, foe: { kind: "creature", creature: t1 } },
+      { order: 0x10008, x: 16, y: 10, invisible: false, player: false, foe: { kind: "creature", creature: t2 } }
+    ];
+    run.blow.missile.actors = () => actors;
+    return { ...run, foe, t1, t2, actors };
+  };
+  const full = chained([10, 5, 0, 6, 3, 1, 4, 2, 0, 1]);
+  const out = u6CreatureBlowRuntime(full.store, full.blow);
+  assert.ok(out);
+  assert.equal(full.r.left(), 0);
+  assert.deepEqual(out.missile, { from: { x: 11, y: 10 }, to: { x: 14, y: 10 }, tile: 0x188, range: 8 });
+  assert.deepEqual(out.chain?.map((m) => `${m.from.x}>${m.to.x}`), ["14>15", "15>16", "16>15", "15>14", "14>15", "15>16"]);
+  assert.deepEqual([full.foe.stats.hp, full.t1.hp, full.t2.hp], [U6_DEFAULT_ACTOR_STATS.hp - 14, 30, 33]);
+  // A leap stopped short ends the chain (a missile refused at its target cell still reaches it).
+  const short = chained([10]);
+  short.actors[2].invisible = true;
+  short.blow.missile.enters = (x) => x !== 15;
+  assert.deepEqual(u6CreatureBlowRuntime(short.store, short.blow)?.chain?.length, 1);
+  assert.equal(short.t2.hp, 40);
+  // The invisible are passed over.
+  const hidden = chained([10, 5, 1, 1, 1, 1, 1]);
+  hidden.actors[2].invisible = true;
+  hidden.actors.splice(1, 1);
+  hidden.actors.push({ order: 0x10009, x: 30, y: 10, invisible: false, player: false, foe: null });
+  const one = u6CreatureBlowRuntime(hidden.store, hidden.blow);
+  assert.deepEqual([one?.chain?.[0].to, hidden.t2.hp], [{ x: 16, y: 10 }, 33]);
+  // A person about the centre: not cast, nothing rolled.
+  const crowded = chained([]);
+  crowded.actors.push({ order: -1, x: 13, y: 12, invisible: false, player: false, foe: null });
   assert.equal(u6CreatureBlowRuntime(crowded.store, crowded.blow), null);
 }
 
