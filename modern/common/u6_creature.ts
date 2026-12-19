@@ -220,13 +220,18 @@ export function u6TryTeleportRuntime(args: {
   return null;
 }
 
+/** OBJ_16A and OBJ_16B, the winged gargoyle and the gargoyle. */
+export const U6_GARGOYLES: ReadonlySet<number> = new Set([0x16a, 0x16b]);
+
 /**
  * EGG_hatches for an egg not hatched yet whose hour has come: the egg's
  * quantity is the percent chance it hatches; each embryo gives 1 to its
  * quantity of creatures (exactly that many when the egg is sure, 100). The
  * first is born on the egg, the rest are teleported near it or lost. All
  * take the first embryo's quality as their mode, and the egg's alignment
- * when its quality gives one. `born` makes a creature (EGG_generate, which
+ * when its quality gives one; but once a gargoyle embryo (OBJ_16A, OBJ_16B)
+ * comes while the party is `submissive` (a gargoyle among it, or the
+ * Avatar holding the amulet of submission), the mode is AI_GRAZE. `born` makes a creature (EGG_generate, which
  * rolls its stats) on the egg, or for an object embryo the object
  * (AddMapObj), which takes no mode and is not settled; `teleport` moves it,
  * false when it is lost.
@@ -237,6 +242,8 @@ export function u6EggHatchRuntime<C>(args: {
   egg: U6EggRuntime;
   embryos: readonly U6EmbryoRuntime[];
   rand: U6RandRuntime;
+  /** forceGarglGraze. */
+  submissive?: boolean;
   born: (type: number) => C | null;
   teleport: (creature: C) => boolean;
   lost: (creature: C) => void;
@@ -250,6 +257,7 @@ export function u6EggHatchRuntime<C>(args: {
   for (const embryo of args.embryos) {
     let count = embryo.quan;
     if (egg.quan !== 100) count = rand(1, count);
+    if (args.submissive && U6_GARGOYLES.has(embryo.type)) mode = U6_AI.GRAZE;
     for (let i = 0; i < count; i += 1) {
       const creature = args.born(embryo.type);
       if (creature === null) continue;

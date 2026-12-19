@@ -21,6 +21,7 @@ import {
   u6CreatureModePortedRuntime,
   u6CreatureRoundRuntime,
   u6EggHatchRuntime,
+  U6_GARGOYLES,
   u6EggHatchesAtHourRuntime,
   u6EmbryoIsObjectRuntime,
   u6IsTwoPartAnimalRuntime,
@@ -152,6 +153,8 @@ export type CreatureHatchDepsRuntime = {
   ported: (embryo: U6EmbryoRuntime) => boolean;
   /** C_1E0F_000F for a new creature (or an object) of the type: whether it may stand on the cell. */
   canStand: (type: number, x: number, y: number, z: number) => boolean;
+  /** FindInvType(1, OBJ_04C, -1): the player holds the amulet of submission itself (forceGarglGraze). */
+  submissive: (player: CreaturePlayerRuntime) => boolean;
   /** AddMapObj(type, OK, amount, ...): an egg's objects, put on the map as temporary (LOCAL) objects. */
   place: (objects: readonly CreatureEggObjectRuntime[]) => void;
   /** C_1184_19AA: deletes the temporary objects on the map that `inSomeArea` is false for. */
@@ -205,14 +208,17 @@ export function refreshCreatureAreasRuntime(store: CreatureStoreRuntime, deps: C
       if (!egg.embryos.length || !egg.embryos.every((e) => deps.ported(e))) continue;
       const near = deps.players.some((p) => p.z === egg.z && closeEnough(8, p, egg.x, egg.y));
       if (!(forced || !near || egg.local)) continue;
-      changed = hatchEgg(store, egg, forced, deps) || changed;
+      changed = hatchEgg(store, egg, forced, deps.submissive(player), deps) || changed;
     }
   }
   return changed;
 }
 
-/** EGG_hatches, for one egg. */
-function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: boolean, deps: CreatureHatchDepsRuntime): boolean {
+/**
+ * EGG_hatches, for one egg. Multiplayer: the party whose submission makes
+ * gargoyles graze is the player whose area brought the egg in.
+ */
+function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: boolean, submissive: boolean, deps: CreatureHatchDepsRuntime): boolean {
   if (!u6EggHatchesAtHourRuntime(egg.qual, deps.hour)) return false;
   if (store.hatched.has(egg.key)) return false;
   store.hatched.set(egg.key, egg);
@@ -223,6 +229,7 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
     egg: { qual: egg.qual, quan: egg.quan },
     embryos: egg.embryos,
     rand: deps.rand,
+    submissive,
     born: (type) => {
       if (u6EmbryoIsObjectRuntime(type)) {
         const object: CreatureEggObjectRuntime = { type, amount: u6QuanTypeRuntime(type) ? 1 : 0, x: egg.x, y: egg.y, z: egg.z, egg_key: egg.key };
@@ -254,6 +261,12 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
       creature.comMode = mode;
       creature.direction = u6BornDirectionRuntime(mode, creature.direction);
       if (alignment !== null) creature.alignment = alignment;
+      // A berserk gargoyle has twice its strength, dexterity and intelligence (unsigned bytes); MovePts keeps the dexterity it was born with.
+      if (U6_GARGOYLES.has(creature.type) && mode === U6_AI.BERSEK) {
+        creature.str = (creature.str << 1) & 0xff;
+        creature.dex = (creature.dex << 1) & 0xff;
+        creature.int = (creature.int << 1) & 0xff;
+      }
     }
   });
   store.creatures.push(...born);
@@ -342,15 +355,15 @@ const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0
  * rabbits, mice, insects, rot worms, skeletons, headlesses, trolls,
  * mongbats, slimes (which divide as they are struck), gremlins (which rob),
  * slugs (whose acid dissolves), cyclopses (whose steps shake the ground),
- * and the two-part scorpions, ants, cows and alligators.
+ * gargoyles, and the two-part scorpions, ants, cows and alligators.
  */
 const PLAIN_BEASTS: ReadonlySet<number> = new Set([
   0x156, 0x157, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x161, 0x162, 0x164, 0x166, 0x167, 0x168,
-  0x16c, 0x170, 0x172, 0x173, 0x174, 0x177, 0x1a8, 0x1aa, 0x1ab, 0x1ac, 0x1ad
+  0x16b, 0x16c, 0x170, 0x172, 0x173, 0x174, 0x177, 0x1a8, 0x1aa, 0x1ab, 0x1ac, 0x1ad
 ]);
 
-/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons and reapers. */
-const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171, 0x159, 0x163, 0x15a, 0x175, 0x169, 0x160, 0x16f, 0x15b]);
+/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers and winged gargoyles. */
+const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171, 0x159, 0x163, 0x15a, 0x175, 0x169, 0x160, 0x16f, 0x15b, 0x16a]);
 
 function u6PlainBeastRuntime(type: number): boolean {
   return PLAIN_BEASTS.has(type) || (CASTING_BEASTS.has(type) && u6ClassSpellsRuntime(type).every(u6CreatureSpellPortedRuntime));

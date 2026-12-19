@@ -32,6 +32,7 @@ function deps(players: CreaturePlayerRuntime[], eggs: CreatureEggRuntime[], over
     rand: (lo) => lo,
     ported: u6CreatureEggPortedRuntime,
     canStand: () => true,
+    submissive: () => false,
     place: (objects) => { placed.push(...objects); },
     clearOutside: (inSomeArea) => { cleared.push(...temporaries.filter((t) => !inSomeArea(t.x, t.y, t.z))); },
     ...over
@@ -57,6 +58,24 @@ function deps(players: CreaturePlayerRuntime[], eggs: CreatureEggRuntime[], over
   assert.deepEqual(store.creatures.map((c) => [c.type, c.mode, c.x]), [[RAT, 0x08, 97]]);
   // C_1184_19AA: the temporary objects outside every area go as the area moves.
   assert.deepEqual(cleared, [{ x: 400, y: 400, z: 0 }]);
+}
+
+{
+  // EGG_hatches: a berserk gargoyle has twice its STR, DEX and INT (not its move points).
+  const GARGOYLE = 0x16b;
+  const plain = u6EggGenerateRuntime(createCreatureStoreRuntime(), GARGOYLE, { x: 100, y: 100, z: 0 }, "e", (lo) => lo);
+  const store = createCreatureStoreRuntime();
+  const egg: CreatureEggRuntime = { key: "egg-g", x: 100, y: 100, z: 0, qual: 0, quan: 100, local: false, embryos: [{ type: GARGOYLE, qual: 0x06, quan: 1 }] };
+  refreshCreatureAreasRuntime(store, deps([{ key: "p1", x: 104, y: 104, z: 0 }], [egg]).d);
+  assert.deepEqual(store.creatures.map((c) => [c.mode, c.str, c.dex, c.int, c.points]), [[0x06, plain.str * 2, plain.dex * 2, plain.int * 2, plain.dex]]);
+  // forceGarglGraze: once a gargoyle embryo comes while the player holds the amulet of submission, the mode is AI_GRAZE.
+  const meek = createCreatureStoreRuntime();
+  const mixed: CreatureEggRuntime = {
+    key: "egg-m", x: 100, y: 100, z: 0, qual: 0, quan: 100, local: false,
+    embryos: [{ type: RAT, qual: 0x08, quan: 1 }, { type: GARGOYLE, qual: 0x06, quan: 1 }, { type: RAT, qual: 0x08, quan: 1 }]
+  };
+  refreshCreatureAreasRuntime(meek, deps([{ key: "p1", x: 104, y: 104, z: 0 }], [mixed], { submissive: (p) => p.key === "p1" }).d);
+  assert.deepEqual(meek.creatures.map((c) => [c.type, c.mode, c.str]), [[RAT, 0x08, meek.creatures[0].str], [GARGOYLE, 0x0c, plain.str], [RAT, 0x0c, meek.creatures[2].str]]);
 }
 
 {

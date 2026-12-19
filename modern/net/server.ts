@@ -2492,6 +2492,7 @@ function hatchAndClearCreatures(): boolean {
     // The creatures ported so far, and objects: an egg with any other creature in it waits, unhatched.
     ported: u6CreatureEggPortedRuntime,
     canStand: (type, x, y, z) => creatureCanStand({ type, frame: u6IsTwoPartAnimalRuntime(type) ? U6_TWO_PART_BORN_FRAME : 0 }, x, y, z, null),
+    submissive: (player) => heldObjectsOf(player.key).some((obj) => (Number(obj.type) & 0x3ff) === U6_OBJ_AMULET_OF_SUBMISSION),
     place: (objects) => {
       for (const obj of objects) {
         eggObjectSeq += 1;
