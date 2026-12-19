@@ -266,6 +266,13 @@ assert.equal(u6RefillPointsRuntime(4, 27), 27);
   assert.equal(acted.size, 0);
 }
 {
+  // C_1E0F_4E0A: one following, out of the party (a cow's egg holds one), is passed over with its points.
+  const follower = horse({ points: 0, mode: U6_AI.FOLLOW, comMode: U6_AI.FOLLOW });
+  const acted = u6CreatureRoundRuntime([follower], world(() => 5), () => true);
+  assert.equal(acted.size, 0);
+  assert.equal(follower.points, follower.dex);
+}
+{
   // C_1E0F_0FA9: one dragged under spends its turn below unless regurgitated, then acts.
   const held = horse({ points: 0, draggedUnder: true });
   let rolls = 0;

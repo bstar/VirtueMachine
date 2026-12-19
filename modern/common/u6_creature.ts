@@ -1379,7 +1379,7 @@ export function u6CreatureModePortedRuntime(mode: number): boolean {
     || mode === U6_AI.AI_0F || mode === U6_AI.AI_10 || mode === U6_AI.ARREST || mode === U6_AI.FINDPATH
     || mode === U6_AI.ASSAULT || mode === U6_AI.VIGILANTE || mode === U6_AI.LIKE || mode === U6_AI.UNFRIENDLY
     || mode === U6_AI.BERSEK || mode === U6_AI.IMMOBILE || mode === U6_AI.FRONT || mode === U6_AI.REAR || mode === U6_AI.FLANK
-    || mode === U6_AI.TANGLE;
+    || mode === U6_AI.TANGLE || mode === U6_AI.FOLLOW;
 }
 
 /**
@@ -1460,7 +1460,8 @@ const STATUS_ASLEEP = 0x04;
  * what it overspent), then the one with the most points for its DEXTE acts,
  * one action at a time, until none has points left. `active` is whether a
  * creature may act (motionless ones never do; one out of every player's
- * area has its points taken). One dragged under spends its turn on
+ * area has its points taken; one following, as the party does, is passed
+ * over). One dragged under spends its turn on
  * C_1E0F_0FA9 (`world.underground`) until it is regurgitated. Returns the
  * creatures that acted.
  */
@@ -1482,6 +1483,8 @@ export function u6CreatureRoundRuntime(
         actor.points = 0;
         continue;
       }
+      // One following (only a party member should) keeps its points and never acts.
+      if (actor.mode === U6_AI.FOLLOW) continue;
       const lead = actor.points * mostDex - actor.dex * most;
       if (actor.points >= actor.dex || lead > 0 || (lead === 0 && actor.dex > mostDex)) {
         next = actor;
