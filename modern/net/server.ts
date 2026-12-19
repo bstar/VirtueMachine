@@ -87,6 +87,7 @@ const {
   U6_TWO_PART_BORN_FRAME, u6CreatureStatsRuntime, u6IsTwoPartAnimalRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
 }: typeof import("../common/u6_creature.ts") = require("../common/u6_creature.ts");
 const { u6ActorBlocksStepRuntime, u6CreatureCanStepRuntime }: typeof import("../common/u6_creature_step.ts") = require("../common/u6_creature_step.ts");
+import type { U6StepObjectRuntime } from "../common/u6_creature_step.ts";
 const { u6CreaturePossessionsRuntime, u6PickWeaponRuntime }: typeof import("../common/u6_creature_possessions.ts") = require("../common/u6_creature_possessions.ts");
 const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureBlockingCellsRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
@@ -2423,7 +2424,7 @@ function creatureCanStand(
     type: creature.type,
     big2x2: (tileFlags1(ownTile) & 0xc0) === 0xc0,
     ground: terrain(state.mapRuntime.tileAt(x, y, z)),
-    objects: objectTilesOverCell(state, x, y, z),
+    objects: [...serpentPiecesOn(x, y, z), ...objectTilesOverCell(state, x, y, z)],
     terrain, tileFlags1,
     tileFlags2: (tile) => objects.tileFlags2?.[tile & 0x7ff] ?? 0,
     // VarInt['Q' - 0x37] is not kept: the barrier stops creatures.
@@ -2432,11 +2433,26 @@ function creatureCanStand(
   }) && !actorOccupies(x, y, z, self, creature.type);
 }
 
-/** C_1E0F_05D8: the cell is impassable, by its ground or an object on it. */
+/** C_1E0F_05D8: the cell is impassable, by its ground or an object on it (a serpent's piece among them). */
 function cellImpassable(x: number, y: number, z: number): boolean {
   const terrainOf = (tile: number) => state.worldObjects.terrainType?.[tile & 0x7ff] ?? 0;
   return (terrainOf(state.mapRuntime?.tileAt(x, y, z) ?? 0) & 2) !== 0
+    || serpentPiecesOn(x, y, z).some((piece) => (terrainOf(piece.tile) & 2) !== 0)
     || findLocObjects(x, y, z).some((obj: WorldObject) => (terrainOf(Number(obj.tile_id)) & 2) !== 0);
+}
+
+/** The pieces of the serpents' bodies on a cell, as the map objects they are in the original (OBJ_19D, qual their place in the chain). */
+function serpentPiecesOn(x: number, y: number, z: number): U6StepObjectRuntime[] {
+  const out: U6StepObjectRuntime[] = [];
+  for (const c of creatures.creatures) {
+    if (c.z !== z || !c.body) continue;
+    c.body.forEach((piece, i) => {
+      if (piece.x === x && piece.y === y) {
+        out.push({ type: c.type, frame: piece.frame, tile: ((worldBaseTiles()[c.type] ?? 0) + piece.frame) & 0x7ff, anchored: true, qual: i + 1 });
+      }
+    });
+  }
+  return out;
 }
 
 /** The objects eggs put on the map: temporary (LOCAL), keyed by their egg. */

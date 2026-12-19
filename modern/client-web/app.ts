@@ -547,7 +547,7 @@ import { U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER } from "../common/u6_creature.ts"
 import { u6ArrestAnswerRuntime } from "../common/u6_arrest.ts";
 import {
   creatureEntityAtCellRuntime, creatureRearBlockersRuntime, creatureRowsFromJsonRuntime, isCreatureEntityRuntime, isCreatureRemainsEntityRuntime,
-  syncCreatureEntitiesRuntime, u6TwoPartRearTileRuntime, u6BodyPartTilesRuntime, CREATURE_MUTANT_STATUS
+  syncCreatureEntitiesRuntime, u6TwoPartRearTileRuntime, u6BodyPartTilesRuntime, u6SerpentPieceTilesRuntime, CREATURE_MUTANT_STATUS
 } from "./sim/creature_entity_runtime.ts";
 import { u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime } from "../common/u6_move_points.ts";
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
@@ -8337,6 +8337,15 @@ function drawTileGrid(): void {
     : [];
   if (state.tileSet && state.entityLayer) {
     for (const e of entities) {
+      // A serpent's body, each piece where it lies, the tail first so the neck is drawn over it.
+      if (e.segments && state.objectLayer?.baseTiles) {
+        for (const piece of u6SerpentPieceTilesRuntime(e, state.objectLayer.baseTiles).reverse()) {
+          const px = piece.x - startX;
+          const py = piece.y - startY;
+          if (px < 0 || py < 0 || px >= VIEW_W || py >= VIEW_H || (viewCtx && !viewCtx.visibleAtWorld(piece.x, piece.y))) continue;
+          drawEntityTile(piece.tileId, px, py);
+        }
+      }
       if (viewCtx && !viewCtx.visibleAtWorld(e.x, e.y)) {
         continue;
       }

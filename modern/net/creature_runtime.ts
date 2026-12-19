@@ -29,6 +29,9 @@ import {
   u6TryTeleportRuntime,
   u6TwoPartRearRuntime,
   u6BodyPartsRuntime,
+  u6SerpentBodyRuntime,
+  U6_OBJ_SILVER_SERPENT,
+  type U6SerpentSegmentRuntime,
   type U6CreatureActorRuntime,
   type U6CreatureWorldRuntime,
   type U6EmbryoRuntime,
@@ -142,11 +145,12 @@ function closeEnough(d: number, a: { x: number; y: number }, x: number, y: numbe
 
 /**
  * The cells a creature covers, where a blow or missile strikes it
- * (COMBAT_getHead): its own, a two-part animal's rear, and the parts of a
- * dragon or hydra (`u6BodyPartsRuntime`).
+ * (COMBAT_getHead): its own, a two-part animal's rear, the parts of a
+ * dragon or hydra (`u6BodyPartsRuntime`), and a serpent's body.
  */
-export function creatureCellsRuntime(creature: Pick<U6CreatureActorRuntime, "type" | "frame" | "x" | "y">): Array<{ x: number; y: number }> {
+export function creatureCellsRuntime(creature: Pick<U6CreatureActorRuntime, "type" | "frame" | "x" | "y" | "body">): Array<{ x: number; y: number }> {
   const own = { x: creature.x, y: creature.y };
+  if (creature.body) return [own, ...creature.body.map((piece) => ({ x: piece.x, y: piece.y }))];
   const parts = u6BodyPartsRuntime(creature.type, creature.frame);
   if (parts.length) return [own, ...parts.map((part) => ({ x: creature.x + part.dx, y: creature.y + part.dy }))];
   if (!u6IsTwoPartAnimalRuntime(creature.type)) return [own];
@@ -157,10 +161,12 @@ export function creatureCellsRuntime(creature: Pick<U6CreatureActorRuntime, "typ
 /**
  * The cells a creature keeps others from (C_1E0F_000F): those it covers,
  * but for a dragon's or hydra's parts, whose tiles neither block nor are
- * kept to.
+ * kept to, and a serpent's body, whose pieces are objects that block by
+ * their tiles (`creatureObjectsOn`).
  */
-export function creatureBlockingCellsRuntime(creature: Pick<U6CreatureActorRuntime, "type" | "frame" | "x" | "y">): Array<{ x: number; y: number }> {
-  return u6BodyPartsRuntime(creature.type, creature.frame).length ? [{ x: creature.x, y: creature.y }] : creatureCellsRuntime(creature);
+export function creatureBlockingCellsRuntime(creature: Pick<U6CreatureActorRuntime, "type" | "frame" | "x" | "y" | "body">): Array<{ x: number; y: number }> {
+  if (creature.body || u6BodyPartsRuntime(creature.type, creature.frame).length) return [{ x: creature.x, y: creature.y }];
+  return creatureCellsRuntime(creature);
 }
 
 export type CreatureHatchDepsRuntime = {
@@ -289,6 +295,12 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
         creature.dex = (creature.dex << 1) & 0xff;
         creature.int = (creature.int << 1) & 0xff;
       }
+    },
+    grow: (hatchling, embryo) => {
+      const creature = hatchling as ServerCreatureRuntime;
+      if (creature.type !== U6_OBJ_SILVER_SERPENT) return;
+      creature.frame = 0;
+      creature.body = u6SerpentBodyRuntime(creature.x, creature.y, embryo.quan);
     }
   });
   store.creatures.push(...born);
@@ -335,11 +347,19 @@ export function creatureFormationRuntime(
   });
 }
 
-export type CreatureViewRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; alignment: number; dead?: true; mutant?: true };
+export type CreatureViewRuntime = {
+  id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; alignment: number; dead?: true; mutant?: true;
+  /** A silver serpent's body, from the neck. */
+  body?: U6SerpentSegmentRuntime[];
+};
 
 /** What a client is sent of a creature. */
 export function creatureViewRuntime(c: ServerCreatureRuntime): CreatureViewRuntime {
-  return { id: c.id, type: c.type, frame: c.frame, x: c.x, y: c.y, z: c.z, mode: c.mode, alignment: c.alignment, ...(c.mutant ? { mutant: true as const } : {}) };
+  return {
+    id: c.id, type: c.type, frame: c.frame, x: c.x, y: c.y, z: c.z, mode: c.mode, alignment: c.alignment,
+    ...(c.mutant ? { mutant: true as const } : {}),
+    ...(c.body ? { body: c.body.map((piece) => ({ ...piece })) } : {})
+  };
 }
 
 /** OBJ_177, the slime. */
@@ -372,19 +392,20 @@ const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0
 
 /**
  * The beasts that are only their class, mode and blows: no spells, no blow
- * the port does not strike, no swarm at death and no body
- * of many parts. Rats, bats, sheep, dogs, deer, wolves, birds, snakes,
- * rabbits, mice, insects, rot worms, skeletons, headlesses, trolls,
- * mongbats, slimes (which divide as they are struck), gremlins (which rob),
- * slugs (whose acid dissolves), cyclopses (whose steps shake the ground),
- * gargoyles, the two-part scorpions, ants, cows, alligators and corpsers
- * (which drag their victims under); and the people that hatch: fighters, swashbucklers, villagers, merchants,
- * children, jesters, peasants, farmers, musicians, women, and cats.
+ * the port does not strike and no swarm at death. Rats, bats, sheep, dogs,
+ * deer, wolves, birds, snakes, rabbits, mice, insects, rot worms,
+ * skeletons, headlesses, trolls, mongbats, slimes (which divide as they are
+ * struck), gremlins (which rob), slugs (whose acid dissolves), cyclopses
+ * (whose steps shake the ground), gargoyles, the two-part scorpions, ants,
+ * cows, alligators, corpsers (which drag their victims under) and silver
+ * serpents (whose bodies follow their heads); and the people that hatch:
+ * fighters, swashbucklers, villagers, merchants, children, jesters,
+ * peasants, farmers, musicians, women, and cats.
  */
 const PLAIN_BEASTS: ReadonlySet<number> = new Set([
   0x156, 0x157, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x161, 0x162, 0x164, 0x166, 0x167, 0x168,
   0x16b, 0x16c, 0x170, 0x172, 0x173, 0x174, 0x177, 0x1a8, 0x1aa, 0x1ab, 0x1ac, 0x1ad,
-  0x178, 0x179, 0x17b, 0x17c, 0x17d, 0x17f, 0x180, 0x181, 0x182, 0x183, 0x184, 0x165
+  0x178, 0x179, 0x17b, 0x17c, 0x17d, 0x17f, 0x180, 0x181, 0x182, 0x183, 0x184, 0x165, 0x19d
 ]);
 
 /** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers, winged gargoyles, mages, dragons and hydras. */

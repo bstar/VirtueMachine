@@ -16,9 +16,26 @@ export const CREATURE_ENTITY_ID_FIRST = 0x1000;
 
 /**
  * `dead`: remains (a body or blood) left by a creature killed, drawn as a
- * dead actor. `mutant`: a two-headed two-part animal.
+ * dead actor. `mutant`: a two-headed two-part animal. `body`: a silver
+ * serpent's pieces, from the neck.
  */
-export type CreatureRowRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; dead?: boolean; mutant?: boolean };
+export type CreatureRowRuntime = {
+  id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; dead?: boolean; mutant?: boolean;
+  body?: Array<{ x: number; y: number; frame: number }>;
+};
+
+/** A serpent's pieces from a row; null unless every one is whole. */
+function bodyFromJson(raw: unknown): Array<{ x: number; y: number; frame: number }> | null {
+  if (!Array.isArray(raw)) return null;
+  const out: Array<{ x: number; y: number; frame: number }> = [];
+  for (const piece of raw) {
+    if (!piece || typeof piece !== "object") return null;
+    const { x, y, frame } = piece as Record<string, unknown>;
+    if (![x, y, frame].every((v) => typeof v === "number" && Number.isInteger(v))) return null;
+    out.push({ x: x as number, y: y as number, frame: frame as number });
+  }
+  return out;
+}
 
 /** ObjStatus's MUTANT bit, which the entity of a two-headed animal carries. */
 export const CREATURE_MUTANT_STATUS = 0x40;
@@ -37,7 +54,11 @@ export function creatureRowsFromJsonRuntime(raw: unknown): CreatureRowRuntime[] 
     if (!fields.every((v) => typeof v === "number" && Number.isInteger(v))) continue;
     const [id, type, frame, x, y, z, mode] = fields as number[];
     if (id < CREATURE_ENTITY_ID_FIRST) continue;
-    out.push({ id, type: type & 0x3ff, frame, x, y, z, mode, ...(r.dead === true ? { dead: true } : {}), ...(r.mutant === true ? { mutant: true } : {}) });
+    const body = bodyFromJson(r.body);
+    out.push({
+      id, type: type & 0x3ff, frame, x, y, z, mode,
+      ...(r.dead === true ? { dead: true } : {}), ...(r.mutant === true ? { mutant: true } : {}), ...(body ? { body } : {})
+    });
   }
   return out;
 }
@@ -69,7 +90,8 @@ export function syncCreatureEntitiesRuntime(
       id: row.id, type: row.type, frame: row.frame, x: row.x, y: row.y, z: row.z,
       baseTile, tileId: (baseTile + row.frame) & 0xffff,
       status: row.mutant ? CREATURE_MUTANT_STATUS : 0, npcStatus: row.dead ? CREATURE_DEAD_NPC_STATUS : 0, npcMode: row.mode, npcComMode: 0, npcFlag: 0, direction: 0, walkingFlag: false,
-      origType: row.type, origFrame: row.frame, order: 0
+      origType: row.type, origFrame: row.frame, order: 0,
+      ...(row.body ? { segments: row.body } : {})
     });
   }
 }
@@ -104,10 +126,19 @@ export function u6BodyPartTilesRuntime(
   return u6BodyPartsRuntime(type, frame).map((part) => ({ tileId: ((Number(baseTiles[part.type]) | 0) + part.frame) & 0xffff, x: x + part.dx, y: y + part.dy }));
 }
 
-/** The cells creatures' rears cover, as entities that only block (for the client's step check). */
+/** A silver serpent's pieces, drawn on their own cells: their tiles and world cells, none for any other creature. */
+export function u6SerpentPieceTilesRuntime(
+  entity: Pick<U6EntityEntryRuntime, "type" | "segments">, baseTiles: ArrayLike<number>
+): Array<{ tileId: number; x: number; y: number }> {
+  const base = Number(baseTiles[entity.type & 0x3ff]) | 0;
+  return (entity.segments ?? []).map((piece) => ({ tileId: (base + piece.frame) & 0xffff, x: piece.x, y: piece.y }));
+}
+
+/** The cells creatures' rears and serpents' pieces cover, as entities that only block (for the client's step check). */
 export function creatureRearBlockersRuntime(entries: readonly U6EntityEntryRuntime[]): Array<Pick<U6EntityEntryRuntime, "id" | "x" | "y" | "z">> {
   const out: Array<Pick<U6EntityEntryRuntime, "id" | "x" | "y" | "z">> = [];
   for (const e of entries) {
+    if (e.segments && isCreatureEntityRuntime(e)) for (const piece of e.segments) out.push({ id: e.id, x: piece.x, y: piece.y, z: e.z });
     if (!isCreatureEntityRuntime(e) || isCreatureRemainsEntityRuntime(e) || (e.type | 0) < U6_OBJ_TWO_PART_FIRST || (e.type | 0) > U6_OBJ_HORSE_WITH_RIDER) continue;
     const rear = u6TwoPartRearRuntime(e.frame);
     out.push({ id: e.id, x: e.x + rear.dx, y: e.y + rear.dy, z: e.z });
@@ -115,7 +146,7 @@ export function creatureRearBlockersRuntime(entries: readonly U6EntityEntryRunti
   return out;
 }
 
-/** The creature whose head, rear or (a dragon's or hydra's) part is on the cell, or null. */
+/** The creature whose head, rear, (a dragon's or hydra's) part or (a serpent's) piece is on the cell, or null. */
 export function creatureEntityAtCellRuntime(entries: readonly U6EntityEntryRuntime[], x: number, y: number, z: number): U6EntityEntryRuntime | null {
   for (const e of entries) {
     if (!isCreatureEntityRuntime(e) || isCreatureRemainsEntityRuntime(e) || e.z !== z) continue;
@@ -127,6 +158,7 @@ export function creatureEntityAtCellRuntime(entries: readonly U6EntityEntryRunti
   for (const e of entries) {
     if (!isCreatureEntityRuntime(e) || isCreatureRemainsEntityRuntime(e) || e.z !== z) continue;
     if (u6BodyPartsRuntime(e.type, e.frame).some((part) => e.x + part.dx === x && e.y + part.dy === y)) return e;
+    if (e.segments?.some((piece) => piece.x === x && piece.y === y)) return e;
   }
   return null;
 }

@@ -34,7 +34,14 @@ const SMALL_ACTORS: ReadonlySet<number> = new Set([0x164, 0x162, 0x157, 0x167, 0
 const BIG_TYPES: ReadonlySet<number> = new Set([0x16a, 0x1a8, 0x19b, 0x1a9]);
 
 /** An object's tile over the cell, top first (FindLoc), and whether the object is anchored there (D_0658 of 0). */
-export type U6StepObjectRuntime = { type: number; frame: number; tile: number; anchored: boolean };
+export type U6StepObjectRuntime = {
+  type: number; frame: number; tile: number; anchored: boolean;
+  /** GetQual: a serpent's piece's place in its chain (1 at the neck). */
+  qual?: number;
+};
+
+/** OBJ_19D, the silver serpent, whose head is refused only the neck of a serpent among the pieces. */
+const OBJ_SILVER_SERPENT = 0x19d;
 
 /**
  * D_3522_0242[GetMonsterClass(type)]. A type of no class (-1), as an object
@@ -69,10 +76,12 @@ export function u6CreatureMovesRuntime(type: number): U6CreatureMovesRuntime {
  * and the four big creatures are stopped by any tile with TERRAIN_FLAG_04.
  * A 2×2 creature is stopped by any object anchored there whose tile is 2×2.
  * The sacred quest's barrier (OBJ_1A0) stops it until the quest is taken.
+ * A silver serpent's head passes the pieces of serpents (OBJ_19D) but a
+ * neck (qual 1); to others they are tiles like any.
  *
- * Actors on the cell are the caller's (`u6ActorBlocksStepRuntime`); skiffs,
- * rafts and the silver serpent are not creatures here, and a two-part
- * creature's rear is not an object.
+ * Actors on the cell are the caller's (`u6ActorBlocksStepRuntime`); skiffs
+ * and rafts are not creatures here, and a two-part creature's rear is not
+ * an object.
  */
 export function u6CreatureCanStepRuntime(args: {
   type: number;
@@ -118,6 +127,11 @@ export function u6CreatureCanStepRuntime(args: {
     }
     const flags = args.terrain(tile);
     if ((flags & TERRAIN_FLAG_08) && args.moving) return false;
+    // A head's qual is 0: a piece of qual 1, any serpent's neck, stops it.
+    if (type === OBJ_SILVER_SERPENT && objType === OBJ_SILVER_SERPENT) {
+      if (obj.qual === 1) return false;
+      continue;
+    }
     let passes = false;
     if (moves.walks && !(flags & TERRAIN_FLAG_02)) passes = true;
     else if (moves.swims && (((flags & TERRAIN_FLAG_02) && (flags & TERRAIN_FLAG_01)) || (args.tileFlags2(tile) & TILE_FLAG2_IGNORE))) passes = true;

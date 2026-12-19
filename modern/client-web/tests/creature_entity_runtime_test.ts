@@ -7,6 +7,7 @@ import {
   isCreatureRemainsEntityRuntime,
   syncCreatureEntitiesRuntime,
   u6BodyPartTilesRuntime,
+  u6SerpentPieceTilesRuntime,
   u6TwoPartHeadFrameOfTileRuntime,
   u6TwoPartRearTileRuntime
 } from "../sim/creature_entity_runtime.ts";
@@ -74,4 +75,22 @@ console.log("creature_entity_runtime_test: ok");
   assert.deepEqual(u6BodyPartTilesRuntime(0x176, 0, 5, 5, tiles).slice(0, 2), [{ tileId: 0x780, x: 5, y: 4 }, { tileId: 0x784, x: 6, y: 4 }]);
   const dragon = [{ id: 0x1009, type: 0x19b, frame: 0, x: 20, y: 20, z: 0, tileId: 0x700 } as U6EntityEntryRuntime];
   assert.equal(creatureEntityAtCellRuntime(dragon, 21, 20, 0)?.id, 0x1009, "a wing finds the body");
+}
+
+// A serpent's body comes with its row, is drawn piece by piece, blocks, and finds the head.
+{
+  const tiles: number[] = [];
+  tiles[0x19d] = 0x740;
+  const serpentRows = creatureRowsFromJsonRuntime([
+    { id: 0x100a, type: 0x19d, frame: 0, x: 30, y: 30, z: 0, mode: 2, body: [{ x: 30, y: 31, frame: 8 }, { x: 30, y: 32, frame: 1 }] },
+    { id: 0x100b, type: 0x19d, frame: 0, x: 40, y: 40, z: 0, mode: 2, body: [{ x: 40, y: "41", frame: 8 }] }
+  ]);
+  assert.deepEqual(serpentRows[0].body, [{ x: 30, y: 31, frame: 8 }, { x: 30, y: 32, frame: 1 }]);
+  assert.equal("body" in serpentRows[1], false, "a broken body is dropped");
+  const layer: U6EntityEntryRuntime[] = [];
+  syncCreatureEntitiesRuntime(layer, serpentRows, tiles);
+  assert.deepEqual(u6SerpentPieceTilesRuntime(layer[0], tiles), [{ tileId: 0x748, x: 30, y: 31 }, { tileId: 0x741, x: 30, y: 32 }]);
+  assert.deepEqual(u6SerpentPieceTilesRuntime(layer[1], tiles), []);
+  assert.deepEqual(creatureRearBlockersRuntime(layer).map((b) => [b.x, b.y]), [[30, 31], [30, 32]]);
+  assert.equal(creatureEntityAtCellRuntime(layer, 30, 32, 0)?.id, 0x100a, "the tail finds the head");
 }

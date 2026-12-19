@@ -41,6 +41,8 @@ export type U6EntityEntryRuntime = {
   patrolPhase?: number;
   patrolRadius?: number;
   qual?: number;
+  /** A silver serpent's body, from the neck: the OBJ_19D pieces drawn after its head. */
+  segments?: ReadonlyArray<{ x: number; y: number; frame: number }>;
   status: number;
   tileId: number;
   type: number;

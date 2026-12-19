@@ -20,6 +20,9 @@ import {
   u6TryTeleportRuntime,
   u6TwoPartRearRuntime,
   u6DragonPartsRuntime,
+  u6SerpentBodyRuntime,
+  u6SerpentMayMoveRuntime,
+  u6SerpentMoveRuntime,
   u6TwoPartStepRuntime,
   u6WalkerStepFrameRuntime,
   u6CreatureTurnFrameRuntime,
@@ -158,6 +161,44 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
     actorAt: () => false,
     ...over
   };
+}
+
+// A silver serpent: EGG_generate coils its body on its cell and the three south and west; the last piece is a tail.
+{
+  const piece = (x: number, y: number, frame: number) => ({ x, y, frame });
+  const body = u6SerpentBodyRuntime(10, 10, 8);
+  assert.deepEqual(body, [
+    piece(10, 11, 0xd), piece(9, 11, 0xa), piece(9, 10, 0xb), piece(10, 10, 0xc),
+    piece(10, 11, 0xd), piece(9, 11, 0xa), piece(9, 10, 0xb), piece(10, 10, 0xc), piece(10, 11, 1)
+  ]);
+  // C_1184_0CBE: north, the tail comes to the old head's cell as a straight piece, the piece before it a tail.
+  const head = { x: 10, y: 9, frame: 0, body };
+  u6SerpentMoveRuntime(head, 10, 10);
+  assert.equal(head.frame, 0);
+  assert.deepEqual(head.body, [
+    piece(10, 10, 8), piece(10, 11, 0xd), piece(9, 11, 0xa), piece(9, 10, 0xb), piece(10, 10, 0xc),
+    piece(10, 11, 0xd), piece(9, 11, 0xa), piece(9, 10, 0xb), piece(10, 10, 7)
+  ]);
+  // Then east: it faces east, a curve joins its old cell to the neck, and the next tail faces south.
+  head.x = 11;
+  u6SerpentMoveRuntime(head, 10, 9);
+  assert.equal(head.frame, 2);
+  assert.deepEqual(head.body.slice(0, 2), [piece(10, 9, 0xb), piece(10, 10, 8)]);
+  assert.deepEqual(head.body[8], piece(9, 10, 5));
+  // One of a single piece: it follows as a tail facing the head.
+  const short = { x: 11, y: 10, frame: 0, body: u6SerpentBodyRuntime(10, 10, 0) };
+  assert.deepEqual(short.body, [piece(10, 11, 1)]);
+  u6SerpentMoveRuntime(short, 10, 10);
+  assert.deepEqual([short.frame, short.body], [2, [piece(10, 10, 3)]]);
+  // MoveObj: one cell straight, not back the way it faces.
+  assert.equal(u6SerpentMayMoveRuntime(0, 0, -1), true);
+  assert.equal(u6SerpentMayMoveRuntime(0, 1, 0), true);
+  assert.equal(u6SerpentMayMoveRuntime(0, 0, 1), false, "facing north, not south");
+  assert.equal(u6SerpentMayMoveRuntime(0, 1, -1), false);
+  // Grazing, it steps west from (10, 10): the tail follows.
+  const s = horse({ type: 0x19d, frame: 0, body: u6SerpentBodyRuntime(10, 10, 2) });
+  u6CreatureActRuntime(s, world(scripted([0, 3]).rand));
+  assert.deepEqual([s.x, s.y, s.frame, s.body?.[0]], [9, 10, 6, piece(10, 10, 0x0c)]);
 }
 
 // Grazing: one in eight it steps, paying for the cell it leaves.

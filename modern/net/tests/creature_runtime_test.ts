@@ -137,3 +137,18 @@ console.log("creature_runtime_test: ok");
   assert.deepEqual(creatureCellsRuntime(hydra)[2], { x: 11, y: 9 }, "north-east");
   assert.deepEqual(creatureBlockingCellsRuntime(hydra), [{ x: 10, y: 10 }]);
 }
+
+// A silver serpent: one of the embryo however many it holds (after the roll), its body coiled about it, struck for the head; the pieces block by their tiles, not as an actor.
+{
+  const store = createCreatureStoreRuntime();
+  const egg: CreatureEggRuntime = { key: "egg-s", x: 100, y: 100, z: 0, qual: 0, quan: 50, local: false, embryos: [{ type: 0x19d, qual: 0x0b, quan: 8 }] };
+  refreshCreatureAreasRuntime(store, deps([{ key: "p1", x: 104, y: 104, z: 0 }], [egg]).d);
+  const [serpent] = store.creatures;
+  assert.equal(store.creatures.length, 1);
+  assert.deepEqual([serpent.type, serpent.frame, serpent.x, serpent.y, serpent.body?.length], [0x19d, 0, 100, 100, 9]);
+  assert.deepEqual(creatureCellsRuntime(serpent).slice(0, 3), [{ x: 100, y: 100 }, { x: 100, y: 101 }, { x: 99, y: 101 }]);
+  assert.deepEqual(creatureBlockingCellsRuntime(serpent), [{ x: 100, y: 100 }]);
+  const view = creatureViewRuntime(serpent);
+  assert.deepEqual(view.body, serpent.body);
+  assert.notEqual(view.body, serpent.body, "the view is a copy");
+}

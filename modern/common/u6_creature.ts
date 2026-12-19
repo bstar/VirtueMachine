@@ -166,9 +166,10 @@ export function u6TwoPartRearRuntime(frame: number, mutant = false): { frame: nu
   return { frame: mutant ? (frame & 7) ^ 4 : (frame & 7) + 8, dx: 0 - U6_DIR_INCR_X[facing << 1], dy: 0 - U6_DIR_INCR_Y[facing << 1] };
 }
 
-/** OBJ_19B: a dragon, a body (frames 0 to 7) with a head, tail and wings (frames 8 and up) on the cells about it. */
 /** OBJ_165, a corpser: hidden below (frame 0) until it strikes. */
 export const U6_OBJ_CORPSER = 0x165;
+
+/** OBJ_19B: a dragon, a body (frames 0 to 7) with a head, tail and wings (frames 8 and up) on the cells about it. */
 export const U6_OBJ_DRAGON = 0x19b;
 
 /** D_17CE: a dragon part's frame by the body's facing (rows north, east, south, west) and its cell's way from the body (the same order). */
@@ -211,6 +212,138 @@ export function u6BodyPartsRuntime(type: number, frame: number): Array<{ type: n
   if (t === U6_OBJ_DRAGON) return frame < 8 ? u6DragonPartsRuntime(frame).map((part) => ({ type: t, ...part })) : [];
   if (t !== U6_OBJ_HYDRA) return [];
   return U6_DIR_INCR_X.map((dx, way) => ({ type: U6_OBJ_TENTACLE, frame: way << 2, dx, dy: U6_DIR_INCR_Y[way] }));
+}
+
+/**
+ * OBJ_19D: a silver serpent. Its head (frame 0, 2, 4 or 6, the way it
+ * faces) is the actor; its body is a chain of OBJ_19D map objects, each
+ * holding its place in the chain (qual, from 1 at the neck) and its head
+ * (quan): straight pieces and curves (frames 8 to 13) and a tail (1, 3, 5 or
+ * 7). Each piece's frame says which of its sides it joins.
+ */
+export const U6_OBJ_SILVER_SERPENT = 0x19d;
+
+/** A piece of a serpent's body, in the order of the chain from the neck. */
+export type U6SerpentSegmentRuntime = { x: number; y: number; frame: number };
+
+const LINK_N = 0x80;
+const LINK_E = 0x40;
+const LINK_S = 0x20;
+const LINK_W = 0x10;
+
+/**
+ * The sides each frame of OBJ_19D joins: TerrainType's high nibble
+ * (TERRAIN_FLAG_80 north, 40 east, 20 south, 10 west) for its tiles, as the
+ * game's tileflag gives it.
+ */
+const SERPENT_LINKS: readonly number[] = [
+  LINK_S, LINK_N, LINK_W, LINK_E, LINK_N, LINK_S, LINK_E, LINK_W,
+  LINK_N | LINK_S, LINK_E | LINK_W, LINK_N | LINK_E, LINK_E | LINK_S, LINK_S | LINK_W, LINK_N | LINK_W, LINK_S, LINK_W
+];
+
+/**
+ * D_0747, the mask that drops the side a chain is followed from (by
+ * direction, north to west), and D_074E, the piece that joins two sides (by
+ * their links >> 4), which lies after it: C_1184_0CBE reads D_0747 past its
+ * seven bytes for a tail it does not find, as the two run on here.
+ */
+const D_0747_074E: readonly number[] = [
+  ~LINK_N & 0xff, 0, ~LINK_E & 0xff, 0, ~LINK_S & 0xff, 0, ~LINK_W & 0xff,
+  0x00, 0x07, 0x05, 0x0c, 0x03, 0x09, 0x0b, 0x00, 0x01, 0x0d, 0x08, 0x00, 0x0a, 0x00, 0x00, 0x00
+];
+const JOINING_PIECE = (links: number) => D_0747_074E[7 + ((links >> 4) & 0xf)];
+
+/** D_28A9, D_28AD, D_28B1 and D_28B5: the coil EGG_generate lays, its curves and tails, and their cells from the head. */
+const COIL_CURVES = [0x0d, 0x0a, 0x0b, 0x0c];
+const COIL_TAILS = [0x01, 0x03, 0x05, 0x07];
+const COIL_DX = [0, -1, -1, 0];
+const COIL_DY = [1, 1, 0, 0];
+
+/**
+ * EGG_generate's body for a serpent hatched with its head (frame 0, facing
+ * north) at (x, y): the embryo's quantity and one more pieces, coiled on the
+ * head's cell and the three south and west of it, the last a tail.
+ * AddMapObj places each wherever it is.
+ */
+export function u6SerpentBodyRuntime(x: number, y: number, quan: number): U6SerpentSegmentRuntime[] {
+  const body: U6SerpentSegmentRuntime[] = [];
+  for (let i = 0; i <= quan; i += 1) {
+    body.push({ x: COIL_DX[i & 3] + x, y: COIL_DY[i & 3] + y, frame: i === quan ? COIL_TAILS[i & 3] : COIL_CURVES[i & 3] });
+  }
+  return body;
+}
+
+/** The way a link points, as C_1184_0CBE reads it (the first of north, east, south, west), reversed; null for none. */
+function chainWay(links: number): number | null {
+  if (links & LINK_N) return 4;
+  if (links & LINK_E) return 6;
+  if (links & LINK_S) return 0;
+  if (links & LINK_W) return 2;
+  return null;
+}
+
+/** The tail that joins the first of the sides north, east, south, west a link names: frame 1, 3, 5 or 7. */
+function tailFrame(links: number): number | null {
+  if (links & LINK_N) return 1;
+  if (links & LINK_E) return 3;
+  if (links & LINK_S) return 5;
+  if (links & LINK_W) return 7;
+  return null;
+}
+
+/**
+ * MoveObj's refusal for a serpent's head (C_1184_1DAF): it goes only one
+ * cell, north, east, south or west, and not back the way it faces.
+ */
+export function u6SerpentMayMoveRuntime(frame: number, dx: number, dy: number): boolean {
+  if ((dx && dy) || (!dx && !dy) || Math.abs(dx) > 1 || Math.abs(dy) > 1) return false;
+  return !(U6_DIR_INCR_X[frame & 7] === -dx && U6_DIR_INCR_Y[frame & 7] === -dy);
+}
+
+/**
+ * C_1184_0CBE, as a serpent's head has moved from (fromX, fromY): the head
+ * faces the way it went; the chain is followed from the neck by each
+ * piece's links to the tail, every piece one further from the head, and the
+ * tail is moved to where the head was, as the piece that joins the old neck
+ * to the head (or, next to the head, a tail facing it); the piece before it
+ * becomes the tail. A chain broken short ends where it breaks.
+ */
+export function u6SerpentMoveRuntime(head: { x: number; y: number; frame: number; body?: U6SerpentSegmentRuntime[] }, fromX: number, fromY: number): void {
+  const body = head.body ?? [];
+  let links = SERPENT_LINKS[head.frame & 0xf];
+  let way = chainWay(links) ?? 0;
+  let facing = way;
+  // The old head's cell joins its neck and the way the head went.
+  if (head.x > fromX) { facing = 2; links |= LINK_E; }
+  else if (head.x < fromX) { facing = 6; links |= LINK_W; }
+  else if (head.y > fromY) { facing = 4; links |= LINK_S; }
+  else if (head.y < fromY) { facing = 0; links |= LINK_N; }
+  head.frame = facing;
+  // Indexes into the body; -1 is the head.
+  let before = -1;
+  let last = -1;
+  let cx = fromX;
+  let cy = fromY;
+  for (;;) {
+    const next = body[last + 1];
+    if (!next || next.x !== cx - U6_DIR_INCR_X[way] || next.y !== cy - U6_DIR_INCR_Y[way]) break;
+    before = last;
+    last += 1;
+    cx = next.x;
+    cy = next.y;
+    way = chainWay(SERPENT_LINKS[next.frame & 0xf] & D_0747_074E[way]) ?? way;
+    if ((next.frame & 0xf) < 8) break;
+  }
+  if (before >= 0) {
+    const tail = tailFrame(SERPENT_LINKS[body[before].frame & 0xf] & D_0747_074E[(body[last].frame & 0xf) ^ 5]);
+    if (tail !== null) body[before].frame = tail;
+  }
+  if (last < 0) return;
+  const moved = body.splice(last, 1)[0];
+  moved.frame = before >= 0 ? JOINING_PIECE(links) : head.frame + 1;
+  moved.x = fromX;
+  moved.y = fromY;
+  body.unshift(moved);
 }
 
 /**
@@ -283,7 +416,8 @@ export const U6_GARGOYLES: ReadonlySet<number> = new Set([0x16a, 0x16b]);
  * Avatar holding the amulet of submission), the mode is AI_GRAZE. `born` makes a creature (EGG_generate, which
  * rolls its stats) on the egg, or for an object embryo the object
  * (AddMapObj), which takes no mode and is not settled; `teleport` moves it,
- * false when it is lost.
+ * false when it is lost; `grow` lays what comes with it. A silver serpent
+ * embryo gives one serpent, its quantity the pieces of its body.
  * Returns whether the hatch roll succeeded. The caller marks the egg hatched
  * either way.
  */
@@ -298,6 +432,8 @@ export function u6EggHatchRuntime<C>(args: {
   teleport: (creature: C) => boolean;
   lost: (creature: C) => void;
   settle: (creature: C, mode: number, alignment: number | null) => void;
+  /** What EGG_hatches lays about a creature it keeps: a silver serpent's body (`u6SerpentBodyRuntime`). */
+  grow?: (creature: C, embryo: U6EmbryoRuntime) => void;
 }): boolean {
   const { egg, rand } = args;
   if (rand(1, 100) > egg.quan) return false;
@@ -307,6 +443,8 @@ export function u6EggHatchRuntime<C>(args: {
   for (const embryo of args.embryos) {
     let count = embryo.quan;
     if (egg.quan !== 100) count = rand(1, count);
+    // One silver serpent, however many the embryo holds: they are its body.
+    if (embryo.type === U6_OBJ_SILVER_SERPENT) count = 1;
     if (args.submissive && U6_GARGOYLES.has(embryo.type)) mode = U6_AI.GRAZE;
     for (let i = 0; i < count; i += 1) {
       const creature = args.born(embryo.type, !!embryo.mutant);
@@ -321,7 +459,10 @@ export function u6EggHatchRuntime<C>(args: {
       if (u6EmbryoIsObjectRuntime(embryo.type)) continue;
       // The mode is taken from the embryo even when the creature was lost.
       if (mode === U6_AI.MOTIONLESS) mode = embryo.qual;
-      if (kept) args.settle(creature, mode, alignment);
+      if (kept) {
+        args.settle(creature, mode, alignment);
+        args.grow?.(creature, embryo);
+      }
     }
   }
   return true;
@@ -360,6 +501,8 @@ export type U6CreatureActorRuntime = {
   status?: number;
   /** IsDraggedUnder: dragged under by a corpser; its turns go to C_1E0F_0FA9 until it is regurgitated. */
   draggedUnder?: true;
+  /** A silver serpent's body, from the neck (`u6SerpentMoveRuntime`). */
+  body?: U6SerpentSegmentRuntime[];
 };
 
 /** An actor a creature sees, as COMBAT_pickOpponent weighs it. */
@@ -559,12 +702,19 @@ export function u6CreatureTurnFrameRuntime(args: {
   return null;
 }
 
-/** MoveObj (which closes a corpser, OBJ_165, to frame 0) and SetDirection, then C_1E0F_0664: a walker or a two-part animal turns and moves its legs. */
+/** MoveObj (which closes a corpser, OBJ_165, to frame 0, and draws a serpent's body after its head, refusing it a step back) and SetDirection, then C_1E0F_0664: a walker or a two-part animal turns and moves its legs. */
 function moveCreature(actor: U6CreatureActorRuntime, x: number, y: number, dir: number, world: U6CreatureWorldRuntime): void {
+  const type = actor.type & 0x3ff;
+  const from = { x: actor.x, y: actor.y };
+  if (type === U6_OBJ_SILVER_SERPENT && !u6SerpentMayMoveRuntime(actor.frame, x - from.x, y - from.y)) {
+    actor.direction = dir & 7;
+    return;
+  }
   world.doorway(actor, actor.x, actor.y, true);
   actor.x = x;
   actor.y = y;
-  if ((actor.type & 0x3ff) === U6_OBJ_CORPSER) actor.frame = 0;
+  if (type === U6_OBJ_CORPSER) actor.frame = 0;
+  if (type === U6_OBJ_SILVER_SERPENT) u6SerpentMoveRuntime(actor, from.x, from.y);
   turnCreature(actor, dir, world);
   world.doorway(actor, x, y, false);
 }

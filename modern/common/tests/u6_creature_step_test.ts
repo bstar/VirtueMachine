@@ -93,4 +93,14 @@ assert.equal(u6ActorBlocksStepRuntime(BAT, RABBIT), false);
 assert.equal(u6ActorBlocksStepRuntime(BAT, BIRD), true);
 assert.equal(u6ActorBlocksStepRuntime(SQUID, MOUSE), true);
 
+// A serpent's pieces (tiles with TERRAIN_FLAG_02): a serpent's head passes all but a neck; a walker is stopped, a bird flies over.
+{
+  const SERPENT = 0x19d;
+  assert.equal(canStep(SERPENT, 1, [obj(SERPENT, 7, { qual: 3 })]), true);
+  assert.equal(canStep(SERPENT, 1, [obj(SERPENT, 7, { qual: 1 })]), false, "any serpent's neck");
+  assert.equal(canStep(SERPENT, 2, [obj(SERPENT, 7, { qual: 3 })]), false, "the ground still counts");
+  assert.equal(canStep(HORSE, 1, [obj(SERPENT, 7, { qual: 3 })]), false);
+  assert.equal(canStep(BIRD, 1, [obj(SERPENT, 7, { qual: 3 })]), true);
+}
+
 console.log("u6_creature_step_test: ok");

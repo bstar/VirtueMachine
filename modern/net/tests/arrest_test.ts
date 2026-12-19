@@ -58,6 +58,7 @@ assert.equal(u6CreatureEggPortedRuntime({ type: 0x1a8, qual: U6_AI.ASSAULT, quan
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x19b, qual: U6_AI.ASSAULT, quan: 1 }), true, "a dragon casts its whole list");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x176, qual: U6_AI.ASSAULT, quan: 1 }), true, "a hydra and its tentacles");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x165, qual: U6_AI.ASSAULT, quan: 1 }), true, "a corpser drags its victims under");
+assert.equal(u6CreatureEggPortedRuntime({ type: 0x19d, qual: 0x0b, quan: 8 }), true, "a silver serpent and its body");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x17a, qual: U6_AI.GRAZE, quan: 1 }), true, "a mage casts its whole list");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x15f, qual: U6_AI.ASSAULT, quan: 3 }), true, "wolves that assault");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x1ab, qual: U6_AI.UNFRIENDLY, quan: 2 }), true, "ants");
