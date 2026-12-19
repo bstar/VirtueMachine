@@ -2607,7 +2607,7 @@ function creatureSeen(actor: ServerCreatureRuntime, players: readonly CreatureRo
     ...(state.npcStates || []).filter((npc) => npc.z === actor.z).map((npc, i) => ({
       key: `npc:${i}`, x: npc.x, y: npc.y, mode: U6_AI.MOTIONLESS, alignment: U6_ALIGNMENT.NEUTRAL, fightable: false, might: 0
     })),
-    ...creatures.creatures.filter((c) => c !== actor && c.z === actor.z && !(c.type === 0x165 && c.frame === 0)).map((c) => ({
+    ...creatures.creatures.filter((c) => c !== actor && c.z === actor.z && !c.invisible && !(c.type === 0x165 && c.frame === 0)).map((c) => ({
       key: `creature:${c.id}`, x: c.x, y: c.y, mode: c.mode, alignment: c.alignment, fightable: true, might: c.str + c.dex + c.int
     }))
   ];
@@ -2922,7 +2922,8 @@ function riddenTile(progress: AvatarProgressRuntime): number {
 function creaturesSeenFrom(position: { x: number; y: number; z: number } | undefined) {
   if (!position) return [];
   return creatures.creatures
-    .filter((c) => c.z === position.z && Math.max(Math.abs(c.x - position.x), Math.abs(c.y - position.y)) <= 24)
+    // The view (C_1184's pass over the objects) skips an invisible actor not under player control.
+    .filter((c) => c.z === position.z && !c.invisible && Math.max(Math.abs(c.x - position.x), Math.abs(c.y - position.y)) <= 24)
     .map(creatureViewRuntime)
     .concat(creatures.remains
       .filter((r) => r.z === position.z && Math.max(Math.abs(r.x - position.x), Math.abs(r.y - position.y)) <= 24)

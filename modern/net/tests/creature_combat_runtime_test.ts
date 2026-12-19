@@ -350,6 +350,35 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.deepEqual([stuck.blow.attacker.x, stuck.blow.attacker.y, stuck.r.left()], [11, 10, 0]);
 }
 
+// SPELL_80 (C_1944_4260): the caster turns invisible, unless it already is; nothing is rolled or said.
+{
+  const daemon = creature(0x16f, { possessions: [{ type: 0x150, frame: 0, qual: 0x80, quan: 1, equipped: true, invisible: true as const }] });
+  const SPELL: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  for (let cast = 0; cast < 2; cast++) {
+    const veil = setup(daemon, avatar(14, 10), [], { weapon: SPELL });
+    assert.deepEqual(u6CreatureBlowRuntime(veil.store, veil.blow), { text: "", missile: null, struckPlayers: [] });
+    assert.equal(daemon.invisible, true);
+  }
+}
+
+// SPELL_63 (C_1944_2A15): about the centre of the screen, column by column, each actor not GOOD
+// that COMBAT_TestIntel does not let shrug it off takes fright, unless its class is MONSTER_ID.
+{
+  const TROLL = 0x15f;
+  const ghost = creature(0x160, { possessions: [{ type: 0x150, frame: 0, qual: 0x63, quan: 1, equipped: true, invisible: true as const }] });
+  const SPELL: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  const fear = setup(ghost, avatar(13, 10), [10, 11, 11], { weapon: SPELL });
+  const shrugs = creature(TROLL, { id: 1, x: 15, y: 13, int: 10 });
+  const daemon = creature(0x16f, { id: 2, x: 15, y: 16, int: 10 });
+  const flees = creature(TROLL, { id: 3, x: 15, y: 20, int: 10 });
+  const good = creature(TROLL, { id: 4, x: 16, y: 20, alignment: U6_ALIGNMENT.GOOD });
+  const far = creature(TROLL, { id: 5, x: 28, y: 20 });
+  fear.store.creatures.push(flees, good, far, daemon, shrugs);
+  assert.deepEqual(u6CreatureBlowRuntime(fear.store, fear.blow), { text: "", missile: null, struckPlayers: [] });
+  assert.deepEqual(fear.r.asked, [[1, 30], [1, 30], [1, 30]]);
+  assert.deepEqual([shrugs, daemon, flees, good, far, ghost].map((c) => c.mode), [U6_AI.ASSAULT, U6_AI.ASSAULT, U6_AI.FEAR, U6_AI.ASSAULT, U6_AI.ASSAULT, U6_AI.ASSAULT]);
+}
+
 // Not ported: SPELL_81 but for a wisp, and a thrown spear at a distance; nothing is rolled.
 {
   const charmer = creature(U6_OBJ_GUARD, { possessions: [{ type: 0x150, frame: 0, qual: 0x81, quan: 1, equipped: true }] });

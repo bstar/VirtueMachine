@@ -8,13 +8,14 @@
  * Ported: melee blows and the missiles of bows and crossbows (an arrow or
  * bolt used for each), at player characters and creatures; the graze, the
  * wound, death and poison; and the magic arrow, fireball, lightning,
- * sleep, poison, paralyze and charm a creature casts (OBJ_150). Not
- * ported (the blow is not struck, as the caller is told before anything
- * is rolled): the other spells and OBJ_039, thrown
- * weapons, wands, the glass sword, the triple crossbow, the boomerang's
- * return and the other missiles `u6MissilePortedRuntime` leaves out; the
- * classes that drag under, dissolve or rob; and a missile that comes down on
- * a person (NPC) or an object it could strike.
+ * sleep, poison, paralyze, charm, fire field, flame wind, web,
+ * invisibility and fear a creature casts (OBJ_150), and the wisp's
+ * teleport; the slug's acid and the gremlin's theft. Not ported (the blow
+ * is not struck, as the caller is told before anything is rolled): the
+ * other spells and OBJ_039, thrown weapons, wands, the glass sword, the
+ * triple crossbow, the boomerang's return and the other missiles
+ * `u6MissilePortedRuntime` leaves out; the corpser's drag under; and a
+ * missile that comes down on a person (NPC) or an object it could strike.
  */
 
 import {
@@ -34,7 +35,7 @@ import {
   type U6CombatantRuntime
 } from "../common/u6_combat.ts";
 import { U6_NPC_STATUS, u6GetIntRuntime, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
-import { u6MonsterClassRuntime, U6_AI, type U6CreatureWeaponRuntime } from "../common/u6_creature.ts";
+import { u6MonsterClassRuntime, U6_AI, U6_ALIGNMENT, type U6CreatureWeaponRuntime } from "../common/u6_creature.ts";
 import {
   U6_MAGIC_WIND_ATTR, U6_MAGIC_WIND_RANGE, U6_TILE_WEB, U6_WEB_ATTR, U6_WEB_RANGE, u6MagicWindTargetsRuntime, u6MissileFlightRuntime, u6WebTargetsRuntime
 } from "../common/u6_missiles.ts";
@@ -80,7 +81,7 @@ export type CreatureBlowRuntime = {
   rand: U6CombatRandRuntime;
   /** GetObjectString of a creature: its look name. */
   nameOf: (type: number, frame: number) => string;
-  /** MapX, MapY: the centre of the screen, where a wisp teleports about; in multiplayer, the cell of the player nearest the attacker. */
+  /** MapX, MapY: the centre of the screen, where a wisp teleports about and fear is cast; in multiplayer, the cell of the player nearest the attacker. */
   centre: { x: number; y: number };
   /** C_1E0F_000F for a creature: whether it may stand on the cell (a slime divides, a wisp teleports). */
   canStand: (creature: ServerCreatureRuntime, x: number, y: number) => boolean;
@@ -165,6 +166,8 @@ const SPELL_PARALYZE = 0x45;
 const SPELL_CHARM = 0x50;
 const SPELL_FLAME_WIND = 0x53;
 const SPELL_WEB = 0x59;
+const SPELL_FEAR = 0x63;
+const SPELL_INVISIBILITY = 0x80;
 /** OBJ_035, the web C_1944_35EC lays. */
 const OBJ_WEB = 0x035;
 const SPELL_TELEPORT = 0x81;
@@ -174,6 +177,8 @@ const OBJ_WISP = 0x175;
 const TELEPORT_TEXT = "Wisp teleports!\n";
 /** MONSTER_IS: sleep does not take it. MONSTER_IP: nor poison. MONSTER_IF: fire does it no harm. MONSTER_DF: fire does it double. */
 const MONSTER_IS = 0x0001;
+/** MONSTER_ID (IsMonster_0002): fear does not take it. */
+const MONSTER_ID = 0x0002;
 const MONSTER_IP = 0x0004;
 const MONSTER_IF = 0x0008;
 const MONSTER_DF = 0x0010;
@@ -199,6 +204,12 @@ type CreatureSpellRuntime = { tile: number } & ({
 } | {
   /** C_1944_35EC: webs (OBJ_035) about the opponent, once all nine of C_2FC1_131E's missiles reach their cells. */
   kind: "web";
+} | {
+  /** C_1944_4260: the caster turns invisible (SetInvisible), unless it is already. */
+  kind: "invisibility";
+} | {
+  /** C_1944_2A15's fear: C_1944_29AA on the first object of each cell within seven of the centre of the screen. */
+  kind: "fear";
 } | {
   /** A missile at the opponent, or a magic wind (C_1944_3DB8) that strikes every actor it sweeps over. */
   kind: "harm" | "wind";
@@ -237,6 +248,8 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   // C_1944_1232: 1 to 20, twice that to a class fire burns double, nothing to one it does not harm.
   [SPELL_FIREBALL, { kind: "harm", tile: 0x17e, damage: fireDamage, told: () => 1, weighFirst: false }],
   [SPELL_TELEPORT, { kind: "teleport", tile: 0 }],
+  [SPELL_INVISIBILITY, { kind: "invisibility", tile: 0 }],
+  [SPELL_FEAR, { kind: "fear", tile: 0 }],
   // C_1944_27AF: a fire field (OBJ_13D).
   [SPELL_FIRE_FIELD, { kind: "field", tile: 0x17e, field: 0x13d }],
   // C_1944_3DB8: C_1944_1232 on each actor the wind sweeps over.
@@ -410,6 +423,12 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   const spell = CREATURE_SPELLS.get(spellNum) as CreatureSpellRuntime;
   if (spell.kind === "wind") return castWind(store, blow, spell, out);
   if (spell.kind === "web") return castWeb(blow, out);
+  if (spell.kind === "invisibility") {
+    // MagicalHalo's flash is not drawn by this port.
+    attacker.invisible = true;
+    return out;
+  }
+  if (spell.kind === "fear") return castFear(store, blow, out);
   // Not a wisp, SPELL_81 goes to C_1944_43D5, which this port does not cast.
   if (spell.kind === "teleport") return attacker.type === OBJ_WISP ? teleport(blow, out) : null;
   const at = foeAt(blow.target);
@@ -432,6 +451,29 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
     return out;
   }
   harm(store, blow, spell, target, out);
+  return out;
+}
+
+/**
+ * C_1944_2A15's fear, about the centre of the screen: on each cell from
+ * seven before it to seven past it (by column), the first object, if an
+ * actor (a creature here: it stands at its head), not GOOD, that
+ * COMBAT_TestIntel does not let shrug it off and whose class is not
+ * MONSTER_ID, takes fright (AI_FEAR). The caster is not spared. Its
+ * console line and sound 14 are lost with the console off and are not
+ * played by this port; people (NPCs) are not frightened until their
+ * combat is ported.
+ */
+function castFear(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime {
+  const { attacker, rand, centre } = blow;
+  for (let x = centre.x - 7; x <= centre.x + 7; x++) {
+    for (let y = centre.y - 7; y <= centre.y + 7; y++) {
+      const creature = store.creatures.find((c) => c.z === attacker.z && c.x === x && c.y === y);
+      if (!creature || creature.alignment === U6_ALIGNMENT.GOOD) continue;
+      if (testIntel(attacker, spellTargetOf({ kind: "creature", creature }), rand)) continue;
+      if (!(u6MonsterFlagsRuntime(creature.type) & MONSTER_ID)) creature.mode = U6_AI.FEAR;
+    }
+  }
   return out;
 }
 
