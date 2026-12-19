@@ -57,6 +57,8 @@ export type CreatureFoePlayerRuntime = {
   stats: U6ActorStatsRuntime;
   /** __GetProtection: its readied armour, cursed and protected. */
   armour: number;
+  /** FindInv: what it holds itself (not inside a container), in inventory order. */
+  inventory: readonly { key: string; type: number; frame: number }[];
 };
 
 /** Whom a creature's blow is aimed at, or strikes: a player character or a creature. */
@@ -114,10 +116,42 @@ export type CreatureBlowResultRuntime = {
   wind?: { from: { x: number; y: number }; to: { x: number; y: number }; tile: number };
   /** The player characters struck: their stats may have changed. */
   struckPlayers: string[];
+  /** Objects a player character held that a slug dissolved or a gremlin stole (DeleteObj): their keys. */
+  lost?: string[];
 };
 
-/** IsMonster_AC, IsMonster_DR, IsMonster_SF: the slug, the corpser and the gremlin, whose blows this port does not strike yet. */
-const UNPORTED_CLASSES: ReadonlySet<number> = new Set([0x00, 0x08, 0x17]);
+/** IsMonster_DR: the corpser, which drags under, whose blows this port does not strike yet. */
+const UNPORTED_CLASSES: ReadonlySet<number> = new Set([0x08]);
+/** IsMonster_AC: the slug's class, whose blow dissolves; IsMonster_SF: the gremlin's, whose blow robs. */
+const CLASS_ACID = 0x00;
+const CLASS_ROBS = 0x17;
+/** D_1B7A: what acid dissolves (armour and weapons). */
+const DISSOLVABLE: ReadonlySet<number> = new Set([
+  0x002, 0x003, 0x004, 0x005, 0x007, 0x00a, 0x00b, 0x00c, 0x00d, 0x00f, 0x013, 0x014, 0x015, 0x016, 0x023, 0x026, 0x02b, 0x071, 0x072
+]);
+/** D_1BA2: what a gremlin robs (food). */
+const ROBBABLE: ReadonlySet<number> = new Set([0x080, 0x081, 0x082, 0x083, 0x084, 0x085, 0x087, 0x0d1, 0x0d2, 0x0d3]);
+
+/**
+ * C_2337_1A99: of the objects the victim holds (FindInv) whose type is in
+ * the list, the first, each later one taking its place on a coin's toss.
+ * The index, or -1 for none.
+ */
+function pickHeld(held: readonly { type: number }[], types: ReadonlySet<number>, rand: U6CombatRandRuntime): number {
+  let picked = -1;
+  held.forEach((obj, i) => {
+    if (types.has(obj.type) && (picked < 0 || rand(0, 1))) picked = i;
+  });
+  return picked;
+}
+
+/** A victim of __DoHit's class effects: its name, what it holds, how it loses one, and how it is poisoned. */
+type AfflictedRuntime = {
+  name: string;
+  held: readonly { type: number; frame: number }[];
+  lose: (index: number) => void;
+  poisoned: () => void;
+};
 /** Spells, wands, the glass sword, the triple crossbow, the boomerang, and the weapons C_2337_0B99 takes from the attacker. */
 const UNPORTED_WEAPONS: ReadonlySet<number> = new Set([0x039, 0x150, 0x04f, 0x050, U6_OBJ_GLASS_SWORD, 0x032, 0x031, 0x053, 0x05b]);
 /** SPELL_11, SPELL_12, SPELL_14, SPELL_22, SPELL_33, SPELL_44, SPELL_45, SPELL_50, SPELL_53. */
@@ -311,10 +345,29 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
   if (attacker.type === OBJ_165 && attacker.frame === 0) attacker.frame = 1;
   const selected = struck === blow.target;
   const flags = u6MonsterFlagsRuntime(attacker.type);
-  const poison = (name: string, poisoned: () => void) => () => {
-    if (!(flags & U6_MONSTER_FLAG.POISONS) || rand(0, 3) !== 0) return "";
-    poisoned();
-    return `\`${name} poisoned!\n`;
+  const cls = u6MonsterClassRuntime(attacker.type);
+  /** __DoHit on a victim that lives: a slug's acid dissolves, a gremlin robs, and a poisonous blow may poison. */
+  const afflict = (victim: AfflictedRuntime) => () => {
+    let text = "";
+    if (cls === CLASS_ACID) {
+      const i = pickHeld(victim.held, DISSOLVABLE, rand);
+      if (i >= 0) {
+        text += `A slug dissolves ${victim.name}'s ${blow.nameOf(victim.held[i].type, victim.held[i].frame)}!\n`;
+        victim.lose(i);
+      }
+    }
+    if (cls === CLASS_ROBS) {
+      const i = pickHeld(victim.held, ROBBABLE, rand);
+      if (i >= 0) {
+        text += `\`${victim.name} has been robbed!\n`;
+        victim.lose(i);
+      }
+    }
+    if (flags & U6_MONSTER_FLAG.POISONS && rand(0, 3) === 0) {
+      victim.poisoned();
+      text += `\`${victim.name} poisoned!\n`;
+    }
+    return text;
   };
   if (struck.kind === "creature") {
     const victim = struck.creature;
@@ -323,12 +376,20 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
       attacker: { key: `creature:${attacker.id}`, x: attacker.x, y: attacker.y, alignment: attacker.alignment, player: false },
       creature: victim, name, damage: u6UndeadDamageRuntime(damage, victim.type, weaponType), selected,
       rand, canStand: blow.canStand,
-      effects: poison(name, () => { victim.status = (victim.status ?? 0) | U6_NPC_STATUS.POISONED; })
+      effects: afflict({
+        name, held: victim.possessions, lose: (i) => { victim.possessions.splice(i, 1); },
+        poisoned: () => { victim.status = (victim.status ?? 0) | U6_NPC_STATUS.POISONED; }
+      })
     }).text;
     return out;
   }
   out.struckPlayers.push(struck.key);
-  out.text += doHitPlayer(struck, u6UndeadDamageRuntime(damage, struck.combatant.type, weaponType), rand, poison);
+  const player = struck;
+  out.text += doHitPlayer(player, u6UndeadDamageRuntime(damage, player.combatant.type, weaponType), rand, afflict({
+    name: player.name, held: player.inventory,
+    lose: (i) => { (out.lost ??= []).push(player.inventory[i].key); },
+    poisoned: () => { player.stats.npc_status |= U6_NPC_STATUS.POISONED; }
+  }));
   return out;
 }
 
@@ -537,10 +598,7 @@ function useAmmunition(attacker: ServerCreatureRuntime, weaponType: number): voi
  * nothing to one under player control. A character killed wakes in Lord
  * British's castle at its next turn.
  */
-function doHitPlayer(
-  foe: CreatureFoePlayerRuntime, damage: number, rand: U6CombatRandRuntime,
-  poison: (name: string, poisoned: () => void) => () => string
-): string {
+function doHitPlayer(foe: CreatureFoePlayerRuntime, damage: number, rand: U6CombatRandRuntime, effects: () => string): string {
   const hitPts = u6HitPointsRollRuntime(damage, foe.armour, rand);
   if (hitPts <= 0) {
     foe.stats.npc_status &= ~U6_NPC_STATUS.ASLEEP; // COMBAT_showHit
@@ -548,7 +606,7 @@ function doHitPlayer(
   }
   u6LooseHpRuntime(foe.stats, hitPts);
   if (foe.stats.hp === 0) return `\`${foe.name} killed!\n`;
-  let text = poison(foe.name, () => { foe.stats.npc_status |= U6_NPC_STATUS.POISONED; })();
+  let text = effects();
   const severity = u6SeverityLineRuntime(foe.name, foe.stats);
   if (severity) text += `${severity}\n`;
   return text;

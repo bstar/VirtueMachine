@@ -337,14 +337,16 @@ const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0
 
 /**
  * The beasts that are only their class, mode and blows: no spells, no blow
- * the port does not strike (acid, dragging under, stealing), no swarm at
- * death and no body of many parts. Rats, bats, sheep, dogs, deer, wolves,
- * birds, snakes, rabbits, mice, insects, rot worms, skeletons, headlesses, trolls,
- * mongbats, and the two-part scorpions, ants, cows and alligators.
+ * the port does not strike (dragging under), no swarm at death and no body
+ * of many parts. Rats, bats, sheep, dogs, deer, wolves, birds, snakes,
+ * rabbits, mice, insects, rot worms, skeletons, headlesses, trolls,
+ * mongbats, slimes (which divide as they are struck), gremlins (which rob),
+ * slugs (whose acid dissolves), and the two-part scorpions, ants, cows and
+ * alligators.
  */
 const PLAIN_BEASTS: ReadonlySet<number> = new Set([
-  0x156, 0x157, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x162, 0x164, 0x166, 0x167, 0x168,
-  0x170, 0x172, 0x173, 0x174, 0x177, 0x1aa, 0x1ab, 0x1ac, 0x1ad
+  0x156, 0x157, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x161, 0x162, 0x164, 0x166, 0x167, 0x168,
+  0x16c, 0x170, 0x172, 0x173, 0x174, 0x177, 0x1aa, 0x1ab, 0x1ac, 0x1ad
 ]);
 
 /** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps and giant spiders. */

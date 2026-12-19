@@ -1986,6 +1986,11 @@ function useTorch(target: WorldObject, character: ServerCharacterRuntime, onMap:
   };
 }
 
+/** FindInv(actor): what a character holds itself, readied or not (not inside a container), in inventory order. */
+function heldObjectsOf(characterId: string): WorldObject[] {
+  return state.worldObjects.active.filter((obj) => heldByCharacter(obj, characterId)).sort(compareLegacyWorldObjectOrder);
+}
+
 /** What a character has readied, in inventory order (the order C_155D_07E0 fills the slots in). */
 function readiedObjectsOf(characterId: string): WorldObject[] {
   return state.worldObjects.active
@@ -2616,7 +2621,8 @@ function playerFoe(p: CreatureRoundPlayer): CreatureFoePlayerRuntime {
   return {
     kind: "player", key: p.key, name: String(p.character.name || ""), x: p.x, y: p.y, stats,
     combatant: { type: progress.horse ? U6_OBJ_HORSE_WITH_RIDER : U6_OBJ_AVATAR, str: u6GetStrRuntime(stats), dex: u6GetDexRuntime(stats) },
-    armour: u6ProtectionRuntime(readiedObjectsOf(p.key).map((obj) => Number(obj.type) & 0x3ff), stats.cursed, (stats.npc_status & U6_NPC_STATUS.PROTECTED) !== 0)
+    armour: u6ProtectionRuntime(readiedObjectsOf(p.key).map((obj) => Number(obj.type) & 0x3ff), stats.cursed, (stats.npc_status & U6_NPC_STATUS.PROTECTED) !== 0),
+    inventory: heldObjectsOf(p.key).map((obj) => ({ key: String(obj.object_key), type: Number(obj.type) & 0x3ff, frame: Number(obj.frame) | 0 }))
   };
 }
 
@@ -2666,6 +2672,14 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
   }
   if (blow.web) noteWorldEffect({ kind: "web", from: { ...blow.web.from, z }, to: { ...blow.web.to, z }, tile: U6_TILE_WEB }, null);
   if (blow.fields) layFields(blow.fields, z);
+  if (blow.lost) {
+    // DeleteObj: what a slug dissolved or a gremlin stole.
+    for (const key of blow.lost) {
+      const obj = state.worldObjects.active.find((o) => String(o.object_key) === key);
+      if (obj) deleteWorldObjectRuntime(state, obj);
+    }
+    refreshWorldObjectIndexes(state);
+  }
   const lines = u6ConsoleLinesRuntime(blow.text);
   if (!lines.length) return;
   for (const c of charactersSeeing({ x: actor.x, y: actor.y, z })) {

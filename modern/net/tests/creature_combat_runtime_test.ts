@@ -40,7 +40,7 @@ function creature(type: number, fields: Partial<ServerCreatureRuntime> = {}): Se
 
 function avatar(x: number, y: number, stats: Partial<U6ActorStatsRuntime> = {}, armour = 0): CreatureFoePlayerRuntime {
   const full = { ...U6_DEFAULT_ACTOR_STATS, ...stats };
-  return { kind: "player", key: "p1", name: "Avatar", x, y, stats: full, combatant: { type: U6_OBJ_AVATAR, str: full.str, dex: full.dex }, armour };
+  return { kind: "player", key: "p1", name: "Avatar", x, y, stats: full, combatant: { type: U6_OBJ_AVATAR, str: full.str, dex: full.dex }, armour, inventory: [] };
 }
 
 const BARE: U6CreatureWeaponRuntime = { index: -1, type: U6_OBJ_GUARD, range: 1, loaded: true };
@@ -102,6 +102,36 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   const other = setup(creature(POISONER), spared, [30, 2, 3], { weapon: { ...BARE, type: POISONER } });
   assert.equal(u6CreatureBlowRuntime(other.store, other.blow)?.text, "Avatar barely wounded.\n");
   assert.equal(spared.stats.npc_status & U6_NPC_STATUS.POISONED, 0);
+}
+
+// C_2337_1A99: a gremlin robs one of the foods held, each later one taking the place on a coin's toss.
+{
+  const foe = { ...avatar(12, 10), inventory: [
+    { key: "bread", type: 0x080, frame: 0 }, { key: "sword", type: 0x02b, frame: 0 }, { key: "ham", type: 0x081, frame: 0 }, { key: "cake", type: 0x082, frame: 0 }
+  ] };
+  const { store, blow, r } = setup(creature(0x161), foe, [30, 1, 0], { weapon: { ...BARE, type: 0x161 } });
+  const out = u6CreatureBlowRuntime(store, blow);
+  // A gremlin's one point of damage is not rolled.
+  assert.deepEqual(r.asked, [[1, 30], [0, 1], [0, 1]], "a toss for the ham and the cake, none for the sword");
+  assert.deepEqual(out?.lost, ["ham"]);
+  assert.match(out?.text ?? "", /^`Avatar has been robbed!\n/);
+  // A creature robbed loses it from its possessions.
+  const victim = creature(U6_OBJ_GUARD, { x: 12, possessions: [{ type: 0x087, frame: 0, qual: 0, quan: 1, equipped: false }] });
+  const robbed = setup(creature(0x161), { kind: "creature", creature: victim }, [30], { weapon: { ...BARE, type: 0x161 } });
+  assert.match(u6CreatureBlowRuntime(robbed.store, robbed.blow)?.text ?? "", /^`guard has been robbed!\n/);
+  assert.deepEqual(victim.possessions, []);
+}
+
+// A slug dissolves armour or a weapon held: "A slug dissolves %s's %s!".
+{
+  const foe = { ...avatar(12, 10), inventory: [{ key: "ham", type: 0x081, frame: 0 }, { key: "helm", type: 0x002, frame: 0 }] };
+  const { store, blow } = setup(creature(0x16c), foe, [30, 1], { weapon: { ...BARE, type: 0x16c }, nameOf: (type) => type === 0x002 ? "leather helm" : "slug" });
+  const out = u6CreatureBlowRuntime(store, blow);
+  assert.deepEqual(out?.lost, ["helm"]);
+  assert.match(out?.text ?? "", /^A slug dissolves Avatar's leather helm!\n/);
+  // Nothing to dissolve: nothing rolled, nothing lost.
+  const bare = setup(creature(0x16c), avatar(12, 10), [30, 1], { weapon: { ...BARE, type: 0x16c } });
+  assert.equal(u6CreatureBlowRuntime(bare.store, bare.blow)?.lost, undefined);
 }
 
 // A crossbow at five: the bolt flies and is used; the last bolt goes with it.
