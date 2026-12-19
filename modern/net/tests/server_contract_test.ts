@@ -497,14 +497,14 @@ async function main() {
     const otherCharacterId = String(otherCreated.body?.character_id || "");
     assert.ok(otherCharacterId);
     // Real castle regression: browser-only door state previously caused server snapback.
-    async function placeDoorTestActor(x: number, y: number, actorId = aliasCharacterId): Promise<void> {
+    async function placeDoorTestActor(x: number, y: number, actorId = aliasCharacterId, z = 0): Promise<void> {
       await stopServer();
       const db = openStateDatabaseRuntime(path.join(dataDir, "world.sqlite"));
       const row = db.prepare("SELECT json FROM records WHERE name='characters.json'").get();
       const characters = JSON.parse(String(row?.json)) as Array<{ character_id: string; progress: { position: { x: number; y: number; z: number }; movement_seq: number } }>;
       const actor = characters.find(c => c.character_id === actorId);
       assert.ok(actor);
-      actor.progress.position = { x, y, z: 0 };
+      actor.progress.position = { x, y, z };
       actor.progress.movement_seq = 0;
       db.prepare("UPDATE records SET json=? WHERE name='characters.json'").run(JSON.stringify(characters));
       db.close();
@@ -1244,6 +1244,30 @@ async function main() {
       assert.deepEqual([dismounted.status, dismounted.body?.changed, dismounted.body?.horse], [200, true, null], JSON.stringify(dismounted.body));
       const fresh = (await creaturesSeen())?.filter((c) => c.type === 0x1ae && Math.max(Math.abs(c.x - 409), Math.abs(c.y - 795)) === 1) ?? [];
       assert.equal(fresh.length, String(dismounted.body?.message_text) === "\nNo room!\n" ? 0 : 1, JSON.stringify(dismounted.body));
+    }
+
+    // The silver horn in the Gargoyle lands (C_27A1_5BCF): eggs on the screen's edges hatch serpents, and while one is about, "Not now!".
+    {
+      await placeDoorTestActor(72, 193, aliasCharacterId, 5);
+      const beat = await rawJsonFetch(baseUrl, "/api/world/presence/heartbeat", jsonPost(authHeaders, {
+        character_id: aliasCharacterId, session_id: "horn-session", map_x: 72, map_y: 193, map_z: 5, facing_dx: 0, facing_dy: 1, tick: 1, mode: "avatar"
+      }));
+      assert.equal(beat.status, 200, JSON.stringify(beat.body));
+      const useHorn = (requestId: string) => rawJsonFetch(baseUrl, "/api/world/objects/use", jsonPost(authHeaders, {
+        actor_id: aliasCharacterId, target_key: "a44i253", request_id: requestId
+      }));
+      const serpents = async () => ((await rawJsonFetch(baseUrl, "/api/world/clock", { headers: { ...authHeaders, "x-vm-character-id": aliasCharacterId } }))
+        .body?.creatures as Array<{ type: number; z: number; body?: unknown[] }> | undefined ?? []).filter((c) => c.type === 0x19d);
+      const sounded = await useHorn("horn-sounded");
+      assert.equal(sounded.status, 200, JSON.stringify(sounded.body));
+      if (String(sounded.body?.message_text) === "None generated!") {
+        assert.equal((await serpents()).length, 0);
+      } else {
+        assert.equal(sounded.body?.message_text, "Silver snakes are generated!", JSON.stringify(sounded.body));
+        const found = await serpents();
+        assert.ok(found.length >= 1 && found.length <= 3 && found.every((c) => c.z === 5 && (c.body?.length ?? 0) >= 5), JSON.stringify(found));
+        assert.equal((await useHorn("horn-again")).body?.message_text, "Not now!");
+      }
     }
 
     // Guards (`common/u6_arrest.ts`): the egg at 0x193,0x1a3 is sure to hatch a guard keeping watch north and

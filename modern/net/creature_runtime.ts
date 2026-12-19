@@ -241,6 +241,14 @@ export function refreshCreatureAreasRuntime(store: CreatureStoreRuntime, deps: C
 }
 
 /**
+ * EGG_hatches for an egg laid just now (the silver horn's), not forced:
+ * ForceHatching is set only as a game loads. Returns whether anything hatched.
+ */
+export function hatchEggNowRuntime(store: CreatureStoreRuntime, egg: CreatureEggRuntime, submissive: boolean, deps: CreatureHatchDepsRuntime): boolean {
+  return hatchEgg(store, egg, false, submissive, deps);
+}
+
+/**
  * EGG_hatches, for one egg. Multiplayer: the party whose submission makes
  * gargoyles graze is the player whose area brought the egg in.
  */

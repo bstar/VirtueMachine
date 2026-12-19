@@ -84,14 +84,14 @@ const {
 }: typeof import("../common/u6_move_points.ts") = require("../common/u6_move_points.ts");
 const {
   U6_AI, U6_ALIGNMENT, U6_OBJ_CHAIR, U6_OBJ_GUARD, u6CreatureTalkRefusalRuntime, U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER, U6_OBJ_SEAT_147,
-  U6_TWO_PART_BORN_FRAME, u6CreatureStatsRuntime, u6IsTwoPartAnimalRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
+  U6_OBJ_SILVER_SERPENT, U6_TWO_PART_BORN_FRAME, u6CreatureStatsRuntime, u6IsTwoPartAnimalRuntime, u6TwoPartRearRuntime, u6TwoPartStepRuntime
 }: typeof import("../common/u6_creature.ts") = require("../common/u6_creature.ts");
 const { u6ActorBlocksStepRuntime, u6CreatureCanStepRuntime }: typeof import("../common/u6_creature_step.ts") = require("../common/u6_creature_step.ts");
 import type { U6StepObjectRuntime } from "../common/u6_creature_step.ts";
 const { u6CreaturePossessionsRuntime, u6PickWeaponRuntime }: typeof import("../common/u6_creature_possessions.ts") = require("../common/u6_creature_possessions.ts");
 const {
   CREATURE_ID_FIRST, U6_AREA_SIZE, createCreatureStoreRuntime, creatureBlockingCellsRuntime, creatureCellsRuntime, creatureViewRuntime, nearestPlayerRuntime,
-  creatureFormationRuntime, refreshCreatureAreasRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime,
+  creatureFormationRuntime, hatchEggNowRuntime, refreshCreatureAreasRuntime, u6InPlayerAreaRuntime, remainsViewRuntime, runCreatureRoundRuntime, u6CreatureEggPortedRuntime, u6HueAndCryRuntime, u6ResistArrestRuntime,
   u6SlimeFramesRuntime, U6_OBJ_SLIME
 }: typeof import("./creature_runtime.ts") = require("./creature_runtime.ts");
 const { u6LooseHpCreatureRuntime, u6PlayerBlowRuntime }: typeof import("./combat_runtime.ts") = require("./combat_runtime.ts");
@@ -105,7 +105,7 @@ const { decompressU6LzwRuntime }: typeof import("../client-web/conversation/arch
 const { decodeLookLzdEntriesRuntime }: typeof import("../client-web/assets/legacy_pixmap_runtime.ts") = require("../client-web/assets/legacy_pixmap_runtime.ts");
 const { legacyLookupTileStringRuntime }: typeof import("../client-web/ui/legacy_text_runtime.ts") = require("../client-web/ui/legacy_text_runtime.ts");
 import type { LegacyLookStringEntryRuntime } from "../client-web/assets/legacy_pixmap_runtime.ts";
-import type { CreatureEggRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
+import type { CreatureEggRuntime, CreatureHatchDepsRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import type { MissileCellRuntime } from "./combat_runtime.ts";
 import type { U6CreatureWeaponRuntime, U6CreatureWorldRuntime, U6SeenActorRuntime } from "../common/u6_creature.ts";
 import type { ChainActorRuntime, CreatureFoePlayerRuntime, CreatureFoeRuntime, CreatureMissileCellRuntime, SweptActorRuntime } from "./creature_combat_runtime.ts";
@@ -171,6 +171,10 @@ const {
   U6_OBJ_STATUS_LIT, U6_TORCH_LIT_FRAME, isU6TorchTypeRuntime, u6LitTorchAmountRuntime, u6TorchUsePlanRuntime
 }: typeof import("./use_torch_runtime.ts") = require("./use_torch_runtime.ts");
 const { isU6PotionTypeRuntime, u6PotionUseRuntime, U6_POTION_PROMPT_TEXT }: typeof import("./use_potion_runtime.ts") = require("./use_potion_runtime.ts");
+const {
+  U6_OBJ_SILVER_HORN, U6_SILVER_HORN_DONE_TEXT, U6_SILVER_HORN_EGGS, U6_SILVER_HORN_EGG_QUAL, U6_SILVER_HORN_EGG_QUAN, U6_SILVER_HORN_EMBRYO_QUAL,
+  U6_SILVER_HORN_NONE_TEXT, U6_SILVER_HORN_NOT_NOW_TEXT, u6SilverHornEmbryoQuanRuntime, u6SilverHornSiteRuntime
+}: typeof import("../common/u6_silver_horn.ts") = require("../common/u6_silver_horn.ts");
 const { U6_OBJ_TELESCOPE, U6_TELESCOPE_DONE_TEXT, U6_TELESCOPE_PROMPT_TEXT }: typeof import("../common/u6_telescope.ts") = require("../common/u6_telescope.ts");
 const { U6_OBJ_ORB_OF_THE_MOONS, U6_ORB_SELECT_RANGE, U6_ORB_TALK_FLAG_INDEX, u6OrbUseRuntime }: typeof import("./use_orb_runtime.ts") = require("./use_orb_runtime.ts");
 const { isU6HouseholdUseTypeRuntime, u6HouseholdUseRuntime, U6_FOUNTAIN_WISH_MAX_CHARS, U6_OBJ_COW }: typeof import("./use_household_runtime.ts") = require("./use_household_runtime.ts");
@@ -1355,6 +1359,52 @@ function useTelescope(target: WorldObject, character: ServerCharacterRuntime, on
 }
 
 /**
+ * The silver horn (`common/u6_silver_horn.ts`, C_27A1_5BCF). On the map it
+ * must be within a step. Each egg it lays is a lasting one on the map, as in
+ * the original, and hatches at once. Multiplayer: a serpent in the user's
+ * area (the original's loaded creatures) makes it "Not now!", and the edges
+ * of the screen are about the user.
+ */
+function useSilverHorn(target: WorldObject, character: ServerCharacterRuntime, onMap: boolean) {
+  const actor = (character.progress as AvatarProgressRuntime).position;
+  const refused = useOutOfRange(target, actor, onMap);
+  if (refused) return refused;
+  const result = { ...idleUseResult(target), ok: true, message: WORLD_USE_MESSAGE.TEXT, object_revision: (stateCheckpoint?.seq || 0) + 1 };
+  if (creatures.creatures.some((c) => c.type === U6_OBJ_SILVER_SERPENT && u6InPlayerAreaRuntime(actor, c.x, c.y, c.z))) {
+    return { ...result, message_text: U6_SILVER_HORN_NOT_NOW_TEXT, changed: false };
+  }
+  const deps = creatureHatchDeps();
+  const submissive = deps.submissive({ key: String(character.character_id), ...actor });
+  let laid = 0;
+  for (let i = 0; i < U6_SILVER_HORN_EGGS; i++) {
+    // bp_0a: a serpent's head at (0, 0), standing in for those to come.
+    const site = u6SilverHornSiteRuntime(actor, osiRand, (x, y) => creatureCanStand({ type: U6_OBJ_SILVER_SERPENT, frame: 0 }, x, y, actor.z, null));
+    if (!site) continue;
+    eggObjectSeq += 1;
+    const key = `horn:${Date.now().toString(36)}:${eggObjectSeq}`;
+    const egg = spawnMapObjectRuntime(state, {
+      type: U6_OBJ_EGG, frame: 0, x: site.x, y: site.y, z: actor.z, amount: (U6_SILVER_HORN_EGG_QUAL << 8) | U6_SILVER_HORN_EGG_QUAN,
+      objectKey: key, baseTiles: worldBaseTiles()
+    });
+    const quan = u6SilverHornEmbryoQuanRuntime(osiRand);
+    const embryo = spawnMapObjectRuntime(state, {
+      type: U6_OBJ_SILVER_SERPENT, frame: 0, x: site.x, y: site.y, z: actor.z, amount: (U6_SILVER_HORN_EMBRYO_QUAL << 8) | quan,
+      objectKey: `${key}:embryo`, baseTiles: worldBaseTiles()
+    });
+    moveObjectIntoContainerRuntime(state, embryo, egg);
+    refreshWorldObjectIndexes(state);
+    creatureEggsByState.delete(state.worldObjects);
+    hatchEggNowRuntime(creatures, {
+      key, x: site.x, y: site.y, z: actor.z, qual: U6_SILVER_HORN_EGG_QUAL, quan: U6_SILVER_HORN_EGG_QUAN, local: false,
+      embryos: [{ type: U6_OBJ_SILVER_SERPENT, qual: U6_SILVER_HORN_EMBRYO_QUAL, quan, mutant: false }]
+    }, submissive, deps);
+    laid += 1;
+  }
+  if (!laid) return { ...result, message_text: U6_SILVER_HORN_NONE_TEXT, changed: false };
+  return { ...result, message_text: U6_SILVER_HORN_DONE_TEXT, changed: true };
+}
+
+/**
  * The crystal ball (`common/u6_crystal_ball.ts`, C_27A1_5935). On the map it
  * must be within a step. A user whose INTEL fails the roll loses 1 to 10 hit
  * points, and the result is the severity line. Otherwise the result is the
@@ -2504,7 +2554,12 @@ function hatchAndClearCreatures(): boolean {
     eggObjectsPurged = true;
     clearEggObjects(() => false);
   }
-  return refreshCreatureAreasRuntime(creatures, {
+  return refreshCreatureAreasRuntime(creatures, creatureHatchDeps());
+}
+
+/** What hatching needs of the world: the players, the eggs, the clock, the ground. */
+function creatureHatchDeps(): CreatureHatchDepsRuntime {
+  return {
     players: creaturePlayers(),
     eggsIn: (x, y, z) => creatureEggs().filter((egg) => egg.z === z
       && ((egg.x - x) & (z ? 0xff : 0x3ff)) < U6_AREA_SIZE && ((egg.y - y) & (z ? 0xff : 0x3ff)) < U6_AREA_SIZE),
@@ -2525,7 +2580,7 @@ function hatchAndClearCreatures(): boolean {
       refreshWorldObjectIndexes(state);
     },
     clearOutside: clearEggObjects
-  });
+  };
 }
 
 /** A round of creature turns, as a game minute passes. Its rolls come from the clock's stream. */
@@ -3870,6 +3925,12 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     }
     if ((Number(target.type) & 0x3ff) === U6_OBJ_PEER_GEM) {
       const payload = usePeerGem(target, character, onMap);
+      receipt.commit(payload);
+      if (payload.changed) persistState(state);
+      sendJson(res, 200, payload); return;
+    }
+    if ((Number(target.type) & 0x3ff) === U6_OBJ_SILVER_HORN) {
+      const payload = useSilverHorn(target, character, onMap);
       receipt.commit(payload);
       if (payload.changed) persistState(state);
       sendJson(res, 200, payload); return;

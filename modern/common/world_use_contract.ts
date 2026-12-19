@@ -91,6 +91,7 @@ export const WORLD_USE_PORTED_TYPES: ReadonlySet<number> = new Set([
   0x131, // ladder (C_101C_089E)
   0x057, // orb of the moons (C_27A1_5789)
   0x09a, // telescope (C_27A1_5A97)
+  0x139, // silver horn (C_27A1_5BCF)
   0x09b, // crystal ball (C_27A1_5935)
   0x04d, // peer gem (C_27A1_319F)
   0x10e, // balloon plans (C_27A1_47F3)
