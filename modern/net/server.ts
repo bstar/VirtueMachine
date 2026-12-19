@@ -2510,12 +2510,16 @@ const OBJ_STATUS_OK = 0x01;
 const OBJ_STATUS_LOCAL = 0x20;
 let eggObjectSeq = 0;
 
+/** The fields spells and blows lay (`layFields`, `layOilFire`); the LOCAL ones are cleared with the eggs' objects. */
+const FIELD_OBJECT_KEY_PREFIX = "field:";
+
 function isEggObjectOnMap(obj: WorldObject): boolean {
-  return String(obj.object_key || "").startsWith(EGG_OBJECT_KEY_PREFIX) && (Number(obj.status) & OBJ_STATUS_LOCAL) !== 0
+  const key = String(obj.object_key || "");
+  return (key.startsWith(EGG_OBJECT_KEY_PREFIX) || key.startsWith(FIELD_OBJECT_KEY_PREFIX)) && (Number(obj.status) & OBJ_STATUS_LOCAL) !== 0
     && coordUseOfStatus(obj.status) === OBJ_COORD_USE_LOCXYZ && (obj.holder_kind || "none") === "none";
 }
 
-/** C_1184_19AA: the temporary objects eggs left on the map are deleted where `keep` is false. */
+/** C_1184_19AA: the temporary (LOCAL) objects eggs and blows left on the map are deleted where `keep` is false. */
 function clearEggObjects(keep: (x: number, y: number, z: number) => boolean): void {
   const gone = state.worldObjects.active.filter((obj: WorldObject) => isEggObjectOnMap(obj) && !keep(Number(obj.x), Number(obj.y), Number(obj.z)));
   for (const obj of gone) {
@@ -3026,7 +3030,7 @@ function layOilFire(x: number, y: number, z: number): boolean {
   fieldObjectSeq += 1;
   spawnMapObjectRuntime(state, {
     type: U6_OBJ_FIRE_FIELD, frame: 0, x, y, z, amount: 0, status: OBJ_STATUS_LOCAL,
-    objectKey: `field:${Date.now().toString(36)}:${fieldObjectSeq}`, baseTiles: worldBaseTiles()
+    objectKey: `${FIELD_OBJECT_KEY_PREFIX}${Date.now().toString(36)}:${fieldObjectSeq}`, baseTiles: worldBaseTiles()
   });
   return true;
 }
@@ -3045,7 +3049,7 @@ function layFields(fields: readonly { type: number; x: number; y: number }[], z:
     fieldObjectSeq += 1;
     spawnMapObjectRuntime(state, {
       type, frame: 0, x, y, z, amount: 1, status: 0,
-      objectKey: `field:${Date.now().toString(36)}:${fieldObjectSeq}`, baseTiles: worldBaseTiles()
+      objectKey: `${FIELD_OBJECT_KEY_PREFIX}${Date.now().toString(36)}:${fieldObjectSeq}`, baseTiles: worldBaseTiles()
     });
     laid = true;
   }
