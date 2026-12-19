@@ -4505,6 +4505,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       missile: blow.missile ? { ...blow.missile, z: at.z } : null, missile_at: blow.missileAt,
       explosion: explosionOfTrap(trap, blow.text),
       objects_changed: objectsChanged, glass, trap_sprang: trap !== null, avatar_changed: trap !== null || blow.attackerAsleep === true,
+      // __TryHit's SetDirection: the Avatar turns to the mark (a ship's broadside is kept here).
+      turned_to: ship ? null : blow.turnedTo ?? null,
       creatures: creaturesSeenFrom(progress.position)
     });
     return;

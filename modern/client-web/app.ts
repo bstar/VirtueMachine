@@ -5720,6 +5720,12 @@ async function netAttackAtCell(tx: number, ty: number): Promise<void> {
     // An object worn down, broken or spilled: the map's objects anew.
     if (out.objects_changed === true) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
     // A trap's acid, poison, bomb or gas: the attacker's hit points and status anew.
+    if (typeof out.turned_to === "number") {
+      // __TryHit's SetDirection: N, E, S or W toward the mark.
+      const turned = [[0, -1], [1, 0], [0, 1], [-1, 0]][(out.turned_to >> 1) & 3];
+      state.avatarFacingDx = turned[0];
+      state.avatarFacingDy = turned[1];
+    }
     if (out.avatar_changed === true) await syncAuthoritativeAvatar();
     if (state.entityLayer && state.objectLayer?.baseTiles && Array.isArray(out.creatures)) {
       syncCreatureEntitiesRuntime(state.entityLayer.entries, creatureRowsFromJsonRuntime(out.creatures), state.objectLayer.baseTiles);
