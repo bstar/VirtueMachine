@@ -59,7 +59,7 @@ assert.equal(u6CreatureEggPortedRuntime({ type: 0x19b, qual: U6_AI.ASSAULT, quan
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x17a, qual: U6_AI.GRAZE, quan: 1 }), false);
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x15f, qual: U6_AI.ASSAULT, quan: 3 }), true, "wolves that assault");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x1ab, qual: U6_AI.UNFRIENDLY, quan: 2 }), true, "ants");
-assert.equal(u6CreatureEggPortedRuntime({ type: 0x1ab, qual: U6_AI.UNFRIENDLY, quan: 2, mutant: true }), false, "a two-headed ant waits");
+assert.equal(u6CreatureEggPortedRuntime({ type: 0x1ab, qual: U6_AI.UNFRIENDLY, quan: 2, mutant: true }), true, "two-headed ants");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x173, qual: U6_AI.FRONT, quan: 1 }), true, "trolls in the front line");
 
 function creature(over: Partial<ServerCreatureRuntime>): ServerCreatureRuntime {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+  CREATURE_MUTANT_STATUS,
   creatureEntityAtCellRuntime,
   creatureRearBlockersRuntime,
   creatureRowsFromJsonRuntime,
@@ -37,6 +38,14 @@ assert.equal(u6TwoPartHeadFrameOfTileRuntime(0x640 + 6, baseTiles), 6);
 assert.equal(u6TwoPartHeadFrameOfTileRuntime(0x640 + 14, baseTiles), null);
 assert.deepEqual(u6TwoPartRearTileRuntime(0x650 + 1, 5, 5, baseTiles), { tileId: 0x650 + 9, x: 5, y: 6 }, "a rider facing north has the rear south");
 assert.equal(u6TwoPartRearTileRuntime(0x100, 5, 5, baseTiles), null);
+assert.deepEqual(u6TwoPartRearTileRuntime(0x630 + 6, 5, 5, baseTiles, true), { tileId: 0x630 + 2, x: 6, y: 5 }, "a two-headed ant's rear is a head facing east");
+{
+  const mutants = creatureRowsFromJsonRuntime([{ id: 0x1002, type: 0x1ad, frame: 6, x: 1, y: 1, z: 0, mode: 8, mutant: true }]);
+  assert.equal(mutants[0].mutant, true);
+  const layer: U6EntityEntryRuntime[] = [];
+  syncCreatureEntitiesRuntime(layer, mutants, baseTiles);
+  assert.equal(layer[0].status, CREATURE_MUTANT_STATUS);
+}
 
 // Remains: a body sent as a dead creature carries NPCStatus DEAD; it neither blocks nor is found.
 {

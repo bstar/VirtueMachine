@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { u6QuanTypeRuntime } from "../../common/u6_object_constants.ts";
 import {
   createCreatureStoreRuntime,
+  creatureViewRuntime,
   refreshCreatureAreasRuntime,
   u6CreatureEggPortedRuntime,
   u6SlimeFramesRuntime,
@@ -76,6 +77,22 @@ function deps(players: CreaturePlayerRuntime[], eggs: CreatureEggRuntime[], over
   };
   refreshCreatureAreasRuntime(meek, deps([{ key: "p1", x: 104, y: 104, z: 0 }], [mixed], { submissive: (p) => p.key === "p1" }).d);
   assert.deepEqual(meek.creatures.map((c) => [c.type, c.mode, c.str]), [[RAT, 0x08, meek.creatures[0].str], [GARGOYLE, 0x0c, plain.str], [RAT, 0x0c, meek.creatures[2].str]]);
+}
+
+{
+  // EGG_generate: a two-headed (MUTANT) embryo of a two-part animal is born with a second head for its rear;
+  // the MUTANT bit means nothing to any other creature.
+  const ANT = 0x1ad;
+  assert.equal(u6CreatureEggPortedRuntime({ type: ANT, qual: 0x08, quan: 1, mutant: true }), true);
+  const store = createCreatureStoreRuntime();
+  const egg: CreatureEggRuntime = {
+    key: "egg-x", x: 100, y: 100, z: 0, qual: 0, quan: 100, local: false,
+    embryos: [{ type: ANT, qual: 0x08, quan: 1, mutant: true }, { type: RAT, qual: 0x08, quan: 1, mutant: true }, { type: ANT, qual: 0x08, quan: 1 }]
+  };
+  refreshCreatureAreasRuntime(store, deps([{ key: "p1", x: 104, y: 104, z: 0 }], [egg]).d);
+  assert.deepEqual(store.creatures.map((c) => [c.type, c.mutant ?? false]), [[ANT, true], [RAT, false], [ANT, false]]);
+  assert.equal(creatureViewRuntime(store.creatures[0]).mutant, true);
+  assert.equal("mutant" in creatureViewRuntime(store.creatures[2]), false);
 }
 
 {

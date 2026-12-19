@@ -65,6 +65,8 @@ export type ServerCreatureRuntime = U6CreatureActorRuntime & {
   cursed?: boolean;
   invisible?: boolean;
   charmed?: boolean;
+  /** A two-part animal born two-headed (EGG_generate's MUTANT): its rear is a second head. */
+  mutant?: true;
   /** The alignment it had before it was charmed (GetBKAlignment), which it returns to. */
   bk_alignment?: number;
   /** OrigShapeType while it lies asleep in its body's shape: what it wakes to. */
@@ -230,13 +232,15 @@ function hatchEgg(store: CreatureStoreRuntime, egg: CreatureEggRuntime, forced: 
     embryos: egg.embryos,
     rand: deps.rand,
     submissive,
-    born: (type) => {
+    born: (type, mutant) => {
       if (u6EmbryoIsObjectRuntime(type)) {
         const object: CreatureEggObjectRuntime = { type, amount: u6QuanTypeRuntime(type) ? 1 : 0, x: egg.x, y: egg.y, z: egg.z, egg_key: egg.key };
         placed.push(object);
         return object;
       }
       const creature = u6EggGenerateRuntime(store, type, egg, egg.key, deps.rand);
+      // EGG_generate gives only a two-part animal a second head.
+      if (mutant && u6IsTwoPartAnimalRuntime(type)) creature.mutant = true;
       born.push(creature);
       return creature;
     },
@@ -313,11 +317,11 @@ export function creatureFormationRuntime(
   });
 }
 
-export type CreatureViewRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; alignment: number; dead?: true };
+export type CreatureViewRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; alignment: number; dead?: true; mutant?: true };
 
 /** What a client is sent of a creature. */
 export function creatureViewRuntime(c: ServerCreatureRuntime): CreatureViewRuntime {
-  return { id: c.id, type: c.type, frame: c.frame, x: c.x, y: c.y, z: c.z, mode: c.mode, alignment: c.alignment };
+  return { id: c.id, type: c.type, frame: c.frame, x: c.x, y: c.y, z: c.z, mode: c.mode, alignment: c.alignment, ...(c.mutant ? { mutant: true as const } : {}) };
 }
 
 /** OBJ_177, the slime. */
@@ -373,11 +377,10 @@ function u6PlainBeastRuntime(type: number): boolean {
  * Whether the port makes an embryo's creatures yet: the reagents, nuggets
  * and other objects an egg puts on the map; horses; guards in a mode the
  * port has turns for; and the plain beasts in such a mode. A two-headed
- * (mutant) embryo waits for its second head.
+ * (mutant) embryo's animal has a second head for its rear.
  */
 export function u6CreatureEggPortedRuntime(embryo: U6EmbryoRuntime): boolean {
   if (u6EmbryoIsObjectRuntime(embryo.type)) return true;
-  if (embryo.mutant) return false;
   if (embryo.type === U6_OBJ_HORSE) return true;
   if (u6PlainBeastRuntime(embryo.type)) return u6CreatureModePortedRuntime(embryo.qual);
   return embryo.type === U6_OBJ_GUARD && GUARD_PORTED_MODES.has(embryo.qual);

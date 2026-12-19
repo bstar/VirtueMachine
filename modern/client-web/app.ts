@@ -547,7 +547,7 @@ import { U6_OBJ_HORSE, U6_OBJ_HORSE_WITH_RIDER } from "../common/u6_creature.ts"
 import { u6ArrestAnswerRuntime } from "../common/u6_arrest.ts";
 import {
   creatureEntityAtCellRuntime, creatureRearBlockersRuntime, creatureRowsFromJsonRuntime, isCreatureEntityRuntime, isCreatureRemainsEntityRuntime,
-  syncCreatureEntitiesRuntime, u6TwoPartRearTileRuntime
+  syncCreatureEntitiesRuntime, u6TwoPartRearTileRuntime, CREATURE_MUTANT_STATUS
 } from "./sim/creature_entity_runtime.ts";
 import { u6MoveReadyAfterStepRuntime, u6MoveWaitMsRuntime, u6StepPaceMsRuntime, u6StepPointsRuntime } from "../common/u6_move_points.ts";
 import { STORM_CLOAK_STATIC_COLOR, stormCloakStaticRuntime, wearsStormCloakRuntime } from "./ui/storm_cloak_static_runtime.ts";
@@ -8241,13 +8241,13 @@ function drawTileGrid(): void {
    * An actor's tile and, for a double-width or double-height tile, the parts
    * to its left and above; a ship's middle brings its bow and stern.
    */
-  const drawEntityFootprint = (tileId: number, gx: number, gy: number, withShip = true): void => {
+  const drawEntityFootprint = (tileId: number, gx: number, gy: number, withShip = true, mutant = false): void => {
     const shipFrame = shipBase === undefined ? -1 : (tileId & 0x7ff) - (Number(shipBase) | 0);
     if (withShip && shipFrame >= U6_SHIP_MIDDLE_FRAME_FIRST && shipFrame < U6_SHIP_STERN_FRAME_FIRST) {
       for (const part of u6ShipPartsRuntime(shipFrame)) drawEntityFootprint(tileId - shipFrame + part.frame, gx + part.dx, gy + part.dy, false);
     }
-    // A horse's head brings its rear, a cell behind the way it faces.
-    const rear = state.objectLayer?.baseTiles ? u6TwoPartRearTileRuntime(tileId, gx, gy, state.objectLayer.baseTiles) : null;
+    // A horse's head brings its rear, a cell behind the way it faces (a second head for a two-headed animal).
+    const rear = state.objectLayer?.baseTiles ? u6TwoPartRearTileRuntime(tileId, gx, gy, state.objectLayer.baseTiles, mutant) : null;
     if (rear) drawEntityTile(rear.tileId, rear.x, rear.y);
     drawEntityTile(tileId, gx, gy);
     const tf = state.tileFlags ? (state.tileFlags[tileId & 0x7ff] ?? 0) : 0;
@@ -8348,7 +8348,7 @@ function drawTileGrid(): void {
       if (gx < 0 || gy < 0 || gx >= VIEW_W || gy >= VIEW_H) {
         continue;
       }
-      drawEntityFootprint(entityRenderTileId(e), gx, gy);
+      drawEntityFootprint(entityRenderTileId(e), gx, gy, true, isCreatureEntityRuntime(e) && ((Number(e.status) | 0) & CREATURE_MUTANT_STATUS) !== 0);
       entityCount += 1;
     }
   }

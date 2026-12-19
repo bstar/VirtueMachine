@@ -117,6 +117,8 @@ assert.equal(u6TryTeleportRuntime({ at: { x: 0, y: 0 }, onScreenNotOk: false, ra
 // The rear: one behind the way the head faces.
 assert.deepEqual(u6TwoPartRearRuntime(6), { frame: 14, dx: 1, dy: 0 }, "a horse born facing west has its rear east");
 assert.deepEqual(u6TwoPartRearRuntime(1), { frame: 9, dx: 0, dy: 1 });
+assert.deepEqual(u6TwoPartRearRuntime(6, true), { frame: 2, dx: 1, dy: 0 }, "a two-headed one born facing west: EGG_generate's frame 2 east");
+assert.deepEqual(u6TwoPartRearRuntime(1, true), { frame: 5, dx: 0, dy: 1 }, "its second head faces back");
 
 // C_1E0F_0664: facing turns, legs alternate, the rear follows.
 const open = () => false;

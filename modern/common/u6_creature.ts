@@ -156,12 +156,14 @@ export const U6_TWO_PART_BORN_REAR = Object.freeze({ frame: 0x0e, dx: 1, dy: 0 }
 /**
  * Where the rear of a two-part animal is, and its frame, for the head's
  * frame: one step behind the way it faces (frame >> 1, north round to west),
- * with frame (frame & 7) + 8.
+ * with frame (frame & 7) + 8; a two-headed (mutant) one's rear is a second
+ * head facing back, (frame & 7) ^ 4 (EGG_generate's frame 2 for one born
+ * facing west, kept by C_1E0F_0664 as it steps).
  */
-export function u6TwoPartRearRuntime(frame: number): { frame: number; dx: number; dy: number } {
+export function u6TwoPartRearRuntime(frame: number, mutant = false): { frame: number; dx: number; dy: number } {
   const facing = (frame >> 1) & 3;
   // 0 - n rather than -n: a negative zero would not equal 0 where offsets are compared.
-  return { frame: (frame & 7) + 8, dx: 0 - U6_DIR_INCR_X[facing << 1], dy: 0 - U6_DIR_INCR_Y[facing << 1] };
+  return { frame: mutant ? (frame & 7) ^ 4 : (frame & 7) + 8, dx: 0 - U6_DIR_INCR_X[facing << 1], dy: 0 - U6_DIR_INCR_Y[facing << 1] };
 }
 
 /**
@@ -244,7 +246,8 @@ export function u6EggHatchRuntime<C>(args: {
   rand: U6RandRuntime;
   /** forceGarglGraze. */
   submissive?: boolean;
-  born: (type: number) => C | null;
+  /** EGG_generate, told whether the embryo is two-headed (MUTANT). */
+  born: (type: number, mutant: boolean) => C | null;
   teleport: (creature: C) => boolean;
   lost: (creature: C) => void;
   settle: (creature: C, mode: number, alignment: number | null) => void;
@@ -259,7 +262,7 @@ export function u6EggHatchRuntime<C>(args: {
     if (egg.quan !== 100) count = rand(1, count);
     if (args.submissive && U6_GARGOYLES.has(embryo.type)) mode = U6_AI.GRAZE;
     for (let i = 0; i < count; i += 1) {
-      const creature = args.born(embryo.type);
+      const creature = args.born(embryo.type, !!embryo.mutant);
       if (creature === null) continue;
       let kept = true;
       if (!firstBorn) {

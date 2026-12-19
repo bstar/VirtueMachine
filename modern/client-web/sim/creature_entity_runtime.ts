@@ -4,7 +4,8 @@
  *
  * The server sends each creature's head: its type, frame and cell. The rear
  * is never sent; it is one cell behind the way the head faces, with frame
- * (frame & 7) + 8 (`u6TwoPartRearRuntime`).
+ * (frame & 7) + 8, or a second head facing back for a two-headed (mutant)
+ * one (`u6TwoPartRearRuntime`).
  */
 
 import type { U6EntityEntryRuntime } from "./entity_layer_runtime.ts";
@@ -13,8 +14,14 @@ import { U6_OBJ_TWO_PART_FIRST, U6_OBJ_HORSE_WITH_RIDER, u6TwoPartRearRuntime } 
 /** Creature ids, as the server numbers them; any entity id from here on is a creature's. */
 export const CREATURE_ENTITY_ID_FIRST = 0x1000;
 
-/** `dead`: remains (a body or blood) left by a creature killed, drawn as a dead actor. */
-export type CreatureRowRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; dead?: boolean };
+/**
+ * `dead`: remains (a body or blood) left by a creature killed, drawn as a
+ * dead actor. `mutant`: a two-headed two-part animal.
+ */
+export type CreatureRowRuntime = { id: number; type: number; frame: number; x: number; y: number; z: number; mode: number; dead?: boolean; mutant?: boolean };
+
+/** ObjStatus's MUTANT bit, which the entity of a two-headed animal carries. */
+export const CREATURE_MUTANT_STATUS = 0x40;
 
 /** NPCStatus's DEAD bit, which the entity of remains carries. */
 export const CREATURE_DEAD_NPC_STATUS = 0x10;
@@ -30,7 +37,7 @@ export function creatureRowsFromJsonRuntime(raw: unknown): CreatureRowRuntime[] 
     if (!fields.every((v) => typeof v === "number" && Number.isInteger(v))) continue;
     const [id, type, frame, x, y, z, mode] = fields as number[];
     if (id < CREATURE_ENTITY_ID_FIRST) continue;
-    out.push({ id, type: type & 0x3ff, frame, x, y, z, mode, ...(r.dead === true ? { dead: true } : {}) });
+    out.push({ id, type: type & 0x3ff, frame, x, y, z, mode, ...(r.dead === true ? { dead: true } : {}), ...(r.mutant === true ? { mutant: true } : {}) });
   }
   return out;
 }
@@ -61,7 +68,7 @@ export function syncCreatureEntitiesRuntime(
     entries.push({
       id: row.id, type: row.type, frame: row.frame, x: row.x, y: row.y, z: row.z,
       baseTile, tileId: (baseTile + row.frame) & 0xffff,
-      status: 0, npcStatus: row.dead ? CREATURE_DEAD_NPC_STATUS : 0, npcMode: row.mode, npcComMode: 0, npcFlag: 0, direction: 0, walkingFlag: false,
+      status: row.mutant ? CREATURE_MUTANT_STATUS : 0, npcStatus: row.dead ? CREATURE_DEAD_NPC_STATUS : 0, npcMode: row.mode, npcComMode: 0, npcFlag: 0, direction: 0, walkingFlag: false,
       origType: row.type, origFrame: row.frame, order: 0
     });
   }
@@ -80,11 +87,13 @@ export function u6TwoPartHeadFrameOfTileRuntime(tileId: number, baseTiles: Array
   return null;
 }
 
-/** The rear drawn for a two-part animal's head tile drawn at (x, y): its tile and cell, or null. */
-export function u6TwoPartRearTileRuntime(tileId: number, x: number, y: number, baseTiles: ArrayLike<number>): { tileId: number; x: number; y: number } | null {
+/** The rear drawn for a two-part animal's head tile drawn at (x, y), two-headed or not: its tile and cell, or null. */
+export function u6TwoPartRearTileRuntime(
+  tileId: number, x: number, y: number, baseTiles: ArrayLike<number>, mutant = false
+): { tileId: number; x: number; y: number } | null {
   const frame = u6TwoPartHeadFrameOfTileRuntime(tileId, baseTiles);
   if (frame === null) return null;
-  const rear = u6TwoPartRearRuntime(frame);
+  const rear = u6TwoPartRearRuntime(frame, mutant);
   return { tileId: (tileId - frame + rear.frame) & 0xffff, x: x + rear.dx, y: y + rear.dy };
 }
 
