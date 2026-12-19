@@ -10,6 +10,7 @@ import {
   type CreatureHatchDepsRuntime,
   type CreaturePlayerRuntime
 } from "../creature_runtime.ts";
+import { u6EggGenerateRuntime } from "../creature_generate_runtime.ts";
 
 const NUGGET = 0x59;
 const NIGHTSHADE = 0x46;
@@ -56,6 +57,14 @@ function deps(players: CreaturePlayerRuntime[], eggs: CreatureEggRuntime[], over
   assert.deepEqual(store.creatures.map((c) => [c.type, c.mode, c.x]), [[RAT, 0x08, 97]]);
   // C_1184_19AA: the temporary objects outside every area go as the area moves.
   assert.deepEqual(cleared, [{ x: 400, y: 400, z: 0 }]);
+}
+
+{
+  // EGG_generate: a cyclops is born in frame 0x13, a rat in AddMonster's 0.
+  const store = createCreatureStoreRuntime();
+  const roll = (lo: number) => lo;
+  assert.equal(u6EggGenerateRuntime(store, 0x1a8, { x: 1, y: 1, z: 0 }, "e", roll).frame, 0x13);
+  assert.equal(u6EggGenerateRuntime(store, 0x15c, { x: 1, y: 1, z: 0 }, "e", roll).frame, 0);
 }
 
 {

@@ -54,6 +54,7 @@ assert.equal(u6CreatureEggPortedRuntime({ type: 0x177, qual: U6_AI.ASSAULT, quan
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x169, qual: U6_AI.ASSAULT, quan: 1 }), true, "a giant spider casts web");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x161, qual: U6_AI.ASSAULT, quan: 1 }), true, "a gremlin robs");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x16c, qual: U6_AI.ASSAULT, quan: 1 }), true, "a slug dissolves");
+assert.equal(u6CreatureEggPortedRuntime({ type: 0x1a8, qual: U6_AI.ASSAULT, quan: 1 }), true, "a cyclops shakes the ground");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x19b, qual: U6_AI.ASSAULT, quan: 1 }), false, "a dragon knows more");
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x17a, qual: U6_AI.GRAZE, quan: 1 }), false);
 assert.equal(u6CreatureEggPortedRuntime({ type: 0x15f, qual: U6_AI.ASSAULT, quan: 3 }), true, "wolves that assault");

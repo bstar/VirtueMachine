@@ -2511,6 +2511,8 @@ function runCreatureRound(): void {
   const players = creaturePlayers();
   // C_1E0F_4746 draws the battle lines once, before the turns: here once a round for each player's area.
   const formations = new Map<string, U6FormationRuntime<ServerCreatureRuntime>>();
+  /** CyclopsFlag: where the ground last shook this round, and for how long. */
+  const cyclops: { quake: { at: { x: number; y: number; z: number }; duration: number } | null } = { quake: null };
   const world: U6CreatureWorldRuntime = {
     rand: clockOsiRand,
     canStep: (actor, x, y) => creatureCanStand(actor, x, y, actor.z, actor as ServerCreatureRuntime, true),
@@ -2539,6 +2541,7 @@ function runCreatureRound(): void {
       enters: (tx, ty, adjacent) => missileEnters(tx, ty, actor.z, adjacent)
     }).reached,
     strike: (actor, opponent, weapon) => creatureStrike(actor as ServerCreatureRuntime, opponent, weapon, players),
+    quake: (actor, duration) => { cyclops.quake = { at: { x: actor.x, y: actor.y, z: actor.z }, duration }; },
     seatFacing: (x, y, z) => {
       for (const obj of findLocObjects(x, y, z)) {
         const type = Number(obj.type) & 0x3ff;
@@ -2572,6 +2575,8 @@ function runCreatureRound(): void {
   };
   runCreatureRoundRuntime(creatures, players, world);
   settleSlimes();
+  // OtherAnimations: the last cyclops to step shakes the ground (one CyclopsFlag for the whole round).
+  if (cyclops.quake) noteWorldEffect({ kind: "quake", ...cyclops.quake }, null);
 }
 
 type CreatureRoundPlayer = ReturnType<typeof creaturePlayers>[number];

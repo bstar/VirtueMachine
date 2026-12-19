@@ -243,8 +243,9 @@ function renderSpeakerSteps(freqs: readonly number[], samplesPerStep: number): F
  * MUS_0065's sound at one redraw of Missiles. Sound 5 (a missile, index the
  * pixel step) keeps a falling pitch around 2000 - 16 * index a quarter of the
  * time; sound 16 (an explosion) crackles below 1000 - 8 * index half the
- * time. Each runs 40 quarter delay units; a pitch of 19 or less leaves the
- * speaker as it was (sound 5) or silent (sound 16).
+ * time; sound 8 (a quake, ShakeScreen's) rumbles between 19 and 200. Each
+ * runs 40 quarter delay units; a pitch of 19 or less leaves the speaker as
+ * it was (sound 5) or silent (sound 16).
  */
 export function buildPcSpeakerMissileSoundRuntime(sound: number, index: number, seedValue = 0x6d2b79f5): PcSpeakerSample | null {
   const seed = { value: seedValue >>> 0 };
@@ -261,6 +262,8 @@ export function buildPcSpeakerMissileSoundRuntime(sound: number, index: number, 
       }
       freqs.push(freq);
     }
+  } else if (sound === 8) {
+    for (let i = 0; i < MISSILE_SOUND_STEPS; i++) freqs.push(osiRand(seed, 19, 200));
   } else if (sound === 16) {
     const di = 1000 - ((index | 0) << 3);
     for (let i = 0; i < MISSILE_SOUND_STEPS; i++) {

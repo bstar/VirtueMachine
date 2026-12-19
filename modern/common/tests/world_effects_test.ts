@@ -32,6 +32,10 @@ assert.deepEqual(worldEffectPlaceRuntime({ kind: "explosion", at: { x: 5, y: 6, 
 const wind = { kind: "wind" as const, from: { x: 1, y: 2, z: 0 }, to: { x: 4, y: 2, z: 0 }, tile: 0x18d };
 assert.deepEqual(unseenWorldEffectsRuntime([{ seq: 7, by: null, ...wind }, { seq: 8, by: null, ...wind, tile: "x" }], 8, 6, "me").effects, [{ seq: 7, by: null, ...wind }]);
 assert.deepEqual(worldEffectPlaceRuntime(wind), { x: 1, y: 2, z: 0 });
+// A cyclops' quake is seen about where it stepped.
+const quake = { kind: "quake" as const, at: { x: 3, y: 4, z: 0 }, duration: 3 };
+assert.deepEqual(unseenWorldEffectsRuntime([{ seq: 10, by: null, ...quake }, { seq: 11, by: null, ...quake, duration: 1.5 }], 11, 9, "me").effects, [{ seq: 10, by: null, ...quake }]);
+assert.deepEqual(worldEffectPlaceRuntime(quake), { x: 3, y: 4, z: 0 });
 // A web is read as a wind is.
 const web = { ...wind, kind: "web" as const, tile: 0x234 };
 assert.deepEqual(unseenWorldEffectsRuntime([{ seq: 9, by: null, ...web }], 9, 8, "me").effects, [{ seq: 9, by: null, ...web }]);

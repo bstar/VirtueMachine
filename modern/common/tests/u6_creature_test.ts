@@ -146,6 +146,7 @@ function world(rand: (lo: number, hi: number) => number, over: Partial<U6Creatur
     missileReaches: () => true,
     strike: () => assert.fail("no blow"),
     seatFacing: () => null,
+    quake: () => undefined,
     doorway: () => undefined,
     arrestee: () => null,
     caught: () => undefined,
@@ -252,8 +253,8 @@ assert.equal(u6RefillPointsRuntime(4, 27), 27);
   assert.deepEqual(poses, [19, 23, 19, 15]);
   assert.deepEqual(turn(0x164, 0, 4), { frame: 2, walking: false }, "a bird takes a random frame");
   assert.deepEqual(turn(0x162, 0, 6), { frame: 3, walking: false }, "a mouse's frame is its facing");
-  assert.deepEqual(turn(0x1a8, 0, 4), { frame: 7 + 16, walking: false }, "a cyclops' pose flips 7, 3");
-  assert.deepEqual(turn(0x1a8, 23, 4), { frame: 3 + 16, walking: false });
+  assert.deepEqual(turn(0x1a8, 0, 4), { frame: 7 + 16, walking: false, quake: 2 }, "a cyclops' pose flips 7, 3, and the ground shakes");
+  assert.deepEqual(turn(0x1a8, 23, 4), { frame: 3 + 16, walking: false, quake: 2 });
   assert.equal(turn(0x175, 0, 2), null, "a wisp has one look");
 }
 

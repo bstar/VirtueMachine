@@ -17,6 +17,7 @@ export type WorldEffectBodyRuntime =
   | { kind: "missile"; missile: WorldMissileRuntime }
   /** MagicWind's five missiles, from the caster fanned out about `to`. */
   | { kind: "wind"; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; tile: number }
+  | { kind: "quake"; at: { x: number; y: number; z: number }; duration: number }
   | { kind: "web"; from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; tile: number };
 
 export type WorldEffectRuntime = WorldEffectBodyRuntime & {
@@ -33,7 +34,7 @@ export const WORLD_EFFECT_SIGHT = 12;
 
 /** The cell an effect happens at, for who is near enough to see it. */
 export function worldEffectPlaceRuntime(effect: WorldEffectBodyRuntime): { x: number; y: number; z: number } {
-  if (effect.kind === "explosion") return effect.at;
+  if (effect.kind === "explosion" || effect.kind === "quake") return effect.at;
   if (effect.kind === "wind" || effect.kind === "web") return effect.from;
   return effect.kind === "shot" ? effect.shot.from : effect.missile.from;
 }
@@ -72,6 +73,11 @@ function parseEffect(value: unknown): WorldEffectRuntime | null {
     const a = parseCell(from);
     const b = parseCell(to);
     return a && b && Number.isInteger(tile) ? { ...head, kind: row.kind, from: a, to: b, tile: Number(tile) } : null;
+  }
+  if (row.kind === "quake") {
+    const { at, duration } = value as { at?: unknown; duration?: unknown };
+    const cell = parseCell(at);
+    return cell && Number.isInteger(duration) ? { ...head, kind: "quake", at: cell, duration: Number(duration) } : null;
   }
   if (row.kind === "explosion" && row.at && typeof row.at === "object" && Number.isInteger(row.tile)) {
     const { x, y, z } = row.at as { x?: unknown; y?: unknown; z?: unknown };

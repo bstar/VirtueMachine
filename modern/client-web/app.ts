@@ -4588,7 +4588,8 @@ function showWorldEffects(rows: unknown, latest: unknown): void {
       .then(() => effect.kind === "shot" ? showCannonShot(effect.shot)
         : effect.kind === "missile" ? showMissile(effect.missile)
         : effect.kind === "wind" ? showMagicWind(effect.from, effect.to, effect.tile)
-        : effect.kind === "web" ? showWeb(effect.from, effect.to) : showExplosion(effect.at, effect.tile))
+        : effect.kind === "web" ? showWeb(effect.from, effect.to)
+        : effect.kind === "quake" ? showQuake(effect.at, effect.duration) : showExplosion(effect.at, effect.tile))
       .catch(() => { /* A missed effect is only a missed picture. */ });
   }
 }
@@ -6435,6 +6436,36 @@ async function showMagicWind(from: { x: number; y: number; z: number }, to: { x:
     from, to: u6MagicWindTargetsRuntime(from, to), maxRange: U6_MAGIC_WIND_RANGE, tile, attr: U6_MAGIC_WIND_ATTR,
     enters: missileEntersOnClient(from.z)
   });
+}
+
+/** How far ShakeScreen has the view moved, in original pixels, while it shakes; null when still. */
+let quakeShift: { x: number; y: number } | null = null;
+
+/**
+ * ShakeScreen(duration, 1) for a cyclops' step: for each count the view is
+ * drawn up to a pixel off each way (GR_45 from OSI_rand(15, 17)) while
+ * sound 8 rumbles.
+ */
+async function showQuake(at: { x: number; y: number; z: number }, duration: number): Promise<void> {
+  if (at.z !== (state.sim.world.map_z | 0)) return;
+  const roll = () => 15 + Math.floor(Math.random() * 3);
+  try {
+    for (let i = 0; i < duration; i++) {
+      quakeShift = { x: 16 - roll(), y: 16 - roll() };
+      const audio = state.audio;
+      const ms = audio && state.sim?.world?.sound_enabled ? audio.playMissileSound(8, 0, (Math.random() * 0x100000000) >>> 0) : 0;
+      await new Promise((resolve) => setTimeout(resolve, Math.max(MISSILE_REDRAW_MIN_MS, ms)));
+    }
+  } finally {
+    quakeShift = null;
+  }
+}
+
+/** The view as ShakeScreen leaves it: the drawn map moved by the quake's shift. */
+function shakeView(): void {
+  if (!quakeShift) return;
+  const scale = TILE_SIZE / 16;
+  ctx.drawImage(canvas, quakeShift.x * scale, quakeShift.y * scale);
 }
 
 /** The web's missiles (C_2FC1_131E): nine, to the target and the eight cells about it. */
@@ -8797,6 +8828,7 @@ function tickLoop(ts: number): void {
     }
 
     drawTileGrid();
+    shakeView();
     if (state.sessionStarted) {
       composeLegacyViewportFromModernGrid();
       renderLegacyHudStubOnBackdrop();

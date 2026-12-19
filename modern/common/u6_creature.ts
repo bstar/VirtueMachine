@@ -363,6 +363,8 @@ export type U6CreatureWorldRuntime = {
    * it, 2 for OBJ_147 frame 2, or null when there is no seat.
    */
   seatFacing: (x: number, y: number, z: number) => number | null;
+  /** CyclopsFlag: a cyclops stepped, and the ground shakes for `duration` (ShakeScreen as the turn's animations end). */
+  quake: (actor: U6CreatureActorRuntime, duration: number) => void;
   /**
    * C_1E0F_39B3 for a guard arresting: the one it is after, and whether it
    * sees them (COMBAT_canSee); null when there is no one to go after.
@@ -436,12 +438,15 @@ const FACING_FRAME_TYPES: ReadonlySet<number> = new Set([0x162, 0x167, 0x19e, 0x
  * - a two-frame facer: a diagonal step past an obstacle at its side
  *   (C_1E0F_05D8) faces along the way it could go, and the pose flips;
  * - OBJ_162, OBJ_167, OBJ_19E, OBJ_184: the frame is the facing;
- * - OBJ_1A8: eight frames a facing, its pose flipping between 3 and 7.
+ * - OBJ_1A8 (a cyclops): eight frames a facing, its pose flipping between
+ *   3 and 7; inside the area (as every creature this port keeps is), the
+ *   ground shakes for OSI_rand(2, 4) (CyclopsFlag, which OtherAnimations
+ *   hands to ShakeScreen).
  */
 export function u6CreatureTurnFrameRuntime(args: {
   type: number; frame: number; walking: boolean; dir: number; x: number; y: number;
   rand: U6RandRuntime; sideBlocked: (x: number, y: number) => boolean;
-}): { frame: number; walking: boolean } | null {
+}): { frame: number; walking: boolean; quake?: number } | null {
   const t = args.type & 0x3ff;
   const frame = args.frame;
   let dir = args.dir & 7;
@@ -480,7 +485,7 @@ export function u6CreatureTurnFrameRuntime(args: {
   if (FACING_FRAME_TYPES.has(t)) return { frame: u6TurnFacingRuntime(dir, frame), walking };
   if (t === 0x1a8) {
     const facing = u6TurnFacingRuntime(dir, frame >> 3);
-    return { frame: (frame & 4 ? 3 : 7) + (facing << 3), walking };
+    return { frame: (frame & 4 ? 3 : 7) + (facing << 3), walking, quake: args.rand(2, 4) };
   }
   return null;
 }
@@ -512,6 +517,7 @@ function turnCreature(actor: U6CreatureActorRuntime, dir: number, world: U6Creat
     if (turned) {
       actor.frame = turned.frame;
       actor.walking = turned.walking;
+      if (turned.quake) world.quake(actor, turned.quake);
     }
     return;
   }
