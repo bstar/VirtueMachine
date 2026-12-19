@@ -2899,6 +2899,7 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
       tile: item ? u6MissileTileRuntime(item.type, ((worldBaseTiles()[item.type] ?? 0) + item.frame) & 0x7ff, (t) => worldBaseTiles()[t] ?? 0) : 0,
       enters: (x, y, adjacent) => missileEnters(x, y, z, adjacent),
       at: (x, y) => creatureMissileCellAt(actor, x, y, players),
+      trapped: (struck) => { const obj = objectByKey(struck.key); return !!obj && containerHasTrapRuntime(state, obj); },
       sweep: (x, y, adjacent) => creatureSweepCell(x, y, z, adjacent, players),
       actorsOn: (x, y) => creatureActorsOn(x, y, z, players),
       actors: () => creatureChainActors(z, players)
@@ -2931,6 +2932,14 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
     afterExplosion(place);
   }
   if (blow.fields) layFields(blow.fields, z);
+  for (const { key, loss } of blow.objects ?? []) {
+    // LooseHP on the object the missile came down on; a mirror's karma is no player's.
+    const obj = objectByKey(key);
+    if (!obj) continue;
+    if (loss.kind === "damaged") persistObjectAmountRuntime(state, obj, loss.amount);
+    else breakWorldObject(obj, loss.frame);
+    refreshWorldObjectIndexes(state);
+  }
   if (blow.lost) {
     // DeleteObj: what a slug dissolved or a gremlin stole.
     for (const key of blow.lost) {
@@ -2950,10 +2959,8 @@ function creatureMissileCellAt(actor: ServerCreatureRuntime, x: number, y: numbe
   const player = players.find((p) => p.z === actor.z && characterCells(p.character.progress as AvatarProgressRuntime).some((cell) => cell.x === x && cell.y === y));
   if (player) return playerSeen(player) ? playerFoe(player) : { kind: "none" };
   const here = (p: { x?: unknown; y?: unknown; z?: unknown } | null | undefined) => !!p && Number(p.x) === x && Number(p.y) === y && Number(p.z) === actor.z;
-  if ((state.npcStates || []).some(here) || creatures.remains.some(here)) return { kind: "unported" };
-  const flags2 = state.worldObjects.tileFlags2;
-  const seen = findLocObjects(x, y, actor.z).some((obj: WorldObject) => ((flags2?.[Number(obj.tile_id) & 0x7ff] ?? 0) & 0x10) === 0);
-  return seen ? { kind: "unported" } : { kind: "none" };
+  if ((state.npcStates || []).some(here)) return { kind: "unported" };
+  return struckObjectAt(x, y, actor.z) ?? { kind: "none" };
 }
 
 /**

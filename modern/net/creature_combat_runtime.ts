@@ -41,7 +41,10 @@ import {
   U6_EXPLOSION_OFFSETS, U6_EXPLOSION_RANGE, U6_MAGIC_WIND_ATTR, U6_MAGIC_WIND_RANGE, U6_MISSILE_ATTR, U6_TILE_WEB, U6_WEB_ATTR, U6_WEB_RANGE, u6MagicWindTargetsRuntime, u6MissileFlightRuntime, u6WebTargetsRuntime
 } from "../common/u6_missiles.ts";
 import { u6CreatureCharmRuntime, u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureStopCharmRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
-import { u6DoHitCreatureRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime, type BlowMissileRuntime } from "./combat_runtime.ts";
+import {
+  u6DoHitCreatureRuntime, u6DoHitObjectRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime,
+  type BlowMissileRuntime, type U6ObjectLossRuntime, type U6ObjectTargetRuntime
+} from "./combat_runtime.ts";
 import { U6_OBJ_CREATURE_SPELL, type U6PossessionRuntime } from "../common/u6_creature_possessions.ts";
 import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
@@ -67,8 +70,8 @@ export type CreatureFoePlayerRuntime = {
 /** Whom a creature's blow is aimed at, or strikes: a player character or a creature. */
 export type CreatureFoeRuntime = CreatureFoePlayerRuntime | { kind: "creature"; creature: ServerCreatureRuntime };
 
-/** C_2337_08F1 for a creature's missile: who is struck on the cell, the attacker itself, nothing, or what this port does not strike yet. */
-export type CreatureMissileCellRuntime = CreatureFoeRuntime | { kind: "self" } | { kind: "none" } | { kind: "unported" };
+/** C_2337_08F1 for a creature's missile: who is struck on the cell, the attacker itself, an object, nothing, or what this port does not strike yet. */
+export type CreatureMissileCellRuntime = CreatureFoeRuntime | { kind: "self" } | { kind: "none" } | U6ObjectTargetRuntime | { kind: "unported" };
 
 /**
  * An actor C_1944_0F02 may chain a bolt to: alive, where it stands (its
@@ -105,6 +108,12 @@ export type CreatureBlowRuntime = {
      * when its map tile stops missiles, a window only `adjacent` to the
      * source), and whether the missile enters it.
      */
+    /**
+     * Whether an object holds a trap (FindInvType OBJ_151 SPELL_16). Broken
+     * by a creature, it would spring on Party[Active], which multiplayer has
+     * no one answer for; this port does not strike such an object yet.
+     */
+    trapped?: (object: U6ObjectTargetRuntime) => boolean;
     sweep: (x: number, y: number, adjacent: boolean) => { actors: readonly SweptActorRuntime[]; enters: boolean };
     /** FindLoc's actors on a cell, whatever its tile (Explosion's centre). */
     actorsOn: (x: number, y: number) => readonly SweptActorRuntime[];
@@ -143,6 +152,8 @@ export type CreatureBlowResultRuntime = {
   thrown?: { type: number; frame: number; to: { x: number; y: number } | null };
   /** The player characters struck: their stats may have changed. */
   struckPlayers: string[];
+  /** LooseHP on an object a missile came down on: its quantity worn down, or it broke. A mirror's karma is no player's. */
+  objects?: U6ObjectLossRuntime[];
   /** Objects a player character held that a slug dissolved or a gremlin stole (DeleteObj): their keys. */
   lost?: string[];
 };
@@ -397,7 +408,7 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
       y = flight.ends[0].y;
       struck = blow.missile.at(x, y);
     }
-    if (struck.kind === "unported") return null;
+    if (struck.kind === "unported" || (struck.kind === "object" && blow.missile.trapped?.(struck))) return null;
     out.missile = { from: { x: attacker.x, y: attacker.y }, to: { x, y }, tile: blow.missile.tile, range: weapon.range };
     useAmmunition(attacker, weapon.type);
     if (u6IsThrownWeaponRuntime(weapon.type) && (Math.abs(x - attacker.x) > 1 || Math.abs(y - attacker.y) > 1)) {
@@ -411,6 +422,12 @@ export function u6CreatureBlowRuntime(store: CreatureStoreRuntime, blow: Creatur
       else if (struck.kind === "self") hit = u6AttackTestRuntime(attackerCombatant, attackerCombatant, weaponType, rand);
       else hit = true;
     }
+  }
+  if (hit && struck.kind === "object") {
+    const { text, lost } = u6DoHitObjectRuntime(store, { object: struck, name: blow.nameOf(struck.type, struck.frame), damage, weaponType, rand });
+    if (lost) out.objects = [lost];
+    out.text += text;
+    return out;
   }
   if (!hit || (struck.kind !== "player" && struck.kind !== "creature") || (struck.kind === "creature" && struck.creature === attacker)) return out;
   if (attacker.type === OBJ_165 && attacker.frame === 0) attacker.frame = 1;

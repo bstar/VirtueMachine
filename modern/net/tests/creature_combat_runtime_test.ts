@@ -177,6 +177,29 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.equal(miss?.text, "");
   assert.equal(stray.possessions[0].quan, 2);
 
+  // Strayed onto an object, it strikes it untested: LooseHP wears its quantity down, or it breaks.
+  const chest = { kind: "object" as const, key: "k", type: 0x062, frame: 0, amount: 0x0305, quanType: 0 };
+  const onObject = (rolls: number[], fields: Partial<CreatureBlowRuntime["missile"]> = {}) => {
+    const shooter = creature(U6_OBJ_GUARD, { x: 10, possessions: [
+      { type: BOLTS, frame: 0, qual: 0, quan: 3, equipped: false },
+      { type: CROSSBOW, frame: 0, qual: 0, quan: 0, equipped: true }
+    ] });
+    const set = setup(shooter, avatar(15, 10), rolls, { weapon });
+    set.blow.missile = { ...set.blow.missile, at: (x, y) => x === 16 && y === 9 ? chest : { kind: "none" }, ...fields };
+    return { ...set, shooter };
+  };
+  const worn = onObject([1, 2, 0, 4]);
+  const struck = u6CreatureBlowRuntime(worn.store, worn.blow);
+  assert.deepEqual(worn.r.asked, [[1, 30], [0, 2], [0, 2], [1, 12]]);
+  assert.deepEqual([struck?.text, struck?.objects], ["", [{ key: "k", loss: { kind: "damaged", amount: 0x0301 } }]]);
+  const smashed = onObject([1, 2, 0, 9]);
+  const broke = u6CreatureBlowRuntime(smashed.store, smashed.blow);
+  assert.deepEqual([broke?.text, broke?.objects], ["`thing broken!\n", [{ key: "k", loss: { kind: "broken", frame: null, karma: 0 } }]]);
+  // A trap inside would spring on no one this port can name: the blow is not struck, its bolt kept.
+  const trapped = onObject([1, 2, 0], { trapped: () => true });
+  assert.equal(u6CreatureBlowRuntime(trapped.store, trapped.blow), null);
+  assert.equal(trapped.shooter.possessions[0].quan, 3);
+
   // One struck from close by since its last action does not shoot.
   const held = setup(creature(U6_OBJ_GUARD, { x: 10, possessions: [...stray.possessions] }), avatar(15, 10), [], { weapon, interfered: true });
   assert.deepEqual(u6CreatureBlowRuntime(held.store, held.blow), { text: "", missile: null, struckPlayers: [] });

@@ -173,7 +173,7 @@ export type PlayerBlowResultRuntime = {
   /** Zu ylem come down on the attacker, who falls asleep (SetAsleep). */
   attackerAsleep?: boolean;
   /** LooseHP on each object struck (not a vine's piece), in turn: its quantity worn down, or it broke (a mirror to frame 2, anything else deleted). */
-  objects: { key: string; loss: ReturnType<typeof u6LooseObjectHpRuntime> }[];
+  objects: U6ObjectLossRuntime[];
 };
 
 /**
@@ -376,25 +376,40 @@ function boltObjectRuntime(object: U6ObjectTargetRuntime, out: PlayerBlowResultR
   return { kind: "none" };
 }
 
+/** An object's loss to a blow, for the server to make. */
+export type U6ObjectLossRuntime = { key: string; loss: { kind: "damaged"; amount: number } | { kind: "broken"; frame: number | null; karma: number } };
+
 /**
  * __DoHit on an object: no armour, so the blow rolls 1 to its damage; then
  * LooseHP (C_2337_12F5): a tangle vine's piece kills the end that left it; an
  * object whose quantity is its hit points loses them, and at no more than the
- * blow breaks ("`%s broken!"), a trap inside it springing (`blow.broken`).
+ * blow breaks ("`%s broken!"), a trap inside it springing (`broken`).
  * No experience comes of it; a mirror costs ten karma.
  */
+export function u6DoHitObjectRuntime(
+  store: CreatureStoreRuntime,
+  hit: { object: U6ObjectTargetRuntime; name: string; damage: number; weaponType: number | null; rand: U6CombatRandRuntime; broken?: (object: U6ObjectTargetRuntime) => string }
+): { text: string; lost: U6ObjectLossRuntime | null } {
+  const { object, name } = hit;
+  const hitPts = u6HitPointsRollRuntime(u6UndeadDamageRuntime(hit.damage, object.type, hit.weaponType), 0, hit.rand);
+  if (hitPts <= 0) return { text: `\`${name} grazed.\n`, lost: null };
+  if ((object.type & 0x3ff) === U6_OBJ_TANGLE_VINE) return { text: u6VinePieceStruckRuntime(store, object.grower ?? null), lost: null };
+  const loss = u6LooseObjectHpRuntime({ type: object.type, frame: object.frame, amount: object.amount, quanType: object.quanType, damage: hitPts });
+  if (loss.kind === "none") return { text: "", lost: null };
+  const lost = { key: object.key, loss };
+  if (loss.kind === "damaged") return { text: "", lost };
+  return { text: `\`${name} broken!\n${hit.broken?.(object) ?? ""}`, lost };
+}
+
 function objectStruckRuntime(
   store: CreatureStoreRuntime, blow: PlayerBlowRuntime, object: U6ObjectTargetRuntime, name: string, damage: number, out: PlayerBlowResultRuntime
 ): string {
-  const hitPts = u6HitPointsRollRuntime(u6UndeadDamageRuntime(damage, object.type, blow.weapon?.type ?? null), 0, blow.rand);
-  if (hitPts <= 0) return `\`${name} grazed.\n`;
-  if ((object.type & 0x3ff) === U6_OBJ_TANGLE_VINE) return u6VinePieceStruckRuntime(store, object.grower ?? null);
-  const loss = u6LooseObjectHpRuntime({ type: object.type, frame: object.frame, amount: object.amount, quanType: object.quanType, damage: hitPts });
-  if (loss.kind === "none") return "";
-  out.objects.push({ key: object.key, loss });
-  if (loss.kind === "damaged") return "";
-  out.karmaLoss += loss.karma;
-  return `\`${name} broken!\n${blow.broken?.(object) ?? ""}`;
+  const { text, lost } = u6DoHitObjectRuntime(store, { object, name, damage, weaponType: blow.weapon?.type ?? null, rand: blow.rand, broken: blow.broken });
+  if (lost) {
+    out.objects.push(lost);
+    if (lost.loss.kind === "broken") out.karmaLoss += lost.loss.karma;
+  }
+  return text;
 }
 
 /**
