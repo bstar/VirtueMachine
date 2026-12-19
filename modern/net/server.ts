@@ -105,6 +105,7 @@ const { decompressU6LzwRuntime }: typeof import("../client-web/conversation/arch
 const { decodeLookLzdEntriesRuntime }: typeof import("../client-web/assets/legacy_pixmap_runtime.ts") = require("../client-web/assets/legacy_pixmap_runtime.ts");
 const { legacyLookupTileStringRuntime }: typeof import("../client-web/ui/legacy_text_runtime.ts") = require("../client-web/ui/legacy_text_runtime.ts");
 import type { LegacyLookStringEntryRuntime } from "../client-web/assets/legacy_pixmap_runtime.ts";
+import type { U6VinePieceTargetRuntime } from "./combat_runtime.ts";
 import type { CreatureEggRuntime, CreatureHatchDepsRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import type { MissileCellRuntime } from "./combat_runtime.ts";
 import type { U6CreatureWeaponRuntime, U6CreatureWorldRuntime, U6SeenActorRuntime } from "../common/u6_creature.ts";
@@ -2532,6 +2533,14 @@ function clearEggObjects(keep: (x: number, y: number, z: number) => boolean): vo
  */
 const vinePieceGrowers = new Map<string, number>();
 
+/** The tangle vine's piece that is the first object on a cell, with the end that left it while it is about, or null. */
+function vinePieceTargetAt(x: number, y: number, z: number): U6VinePieceTargetRuntime | null {
+  const top = findLocObjects(x, y, z)[0];
+  if (!top || (Number(top.type) & 0x3ff) !== U6_OBJ_TANGLE_VINE) return null;
+  const id = vinePieceGrowers.get(String(top.object_key));
+  return { kind: "vine", frame: Number(top.frame) & 0x3f, grower: creatures.creatures.find((c) => c.id === id) ?? null };
+}
+
 /** AddMapObj(OBJ_16E, LOCAL, QualQuan(vine, 0), x, y, MapZ), with the frame __TryGrowVine gives it. */
 function layVinePiece(vine: ServerCreatureRuntime, x: number, y: number, frame: number): void {
   eggObjectSeq += 1;
@@ -4294,7 +4303,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const weapon = weapons[weaponIndex] ?? null;
     const self = characterCells(progress).some((cell) => cell.x === x && cell.y === y);
     const creature = self ? null : creatureAt(x, y, at.z);
-    if (!self && !creature) { sendError(res, 422, "attack_not_ported", "Attacking this target is not ported yet"); return; }
+    // C_2337_08F1: with no actor there, the first object on the cell; of those only a tangle vine's piece is struck yet.
+    const vine = self || creature ? null : vinePieceTargetAt(x, y, at.z);
+    if (!self && !creature && !vine) { sendError(res, 422, "attack_not_ported", "Attacking this target is not ported yet"); return; }
     const ammunition = weapon ? u6AmmunitionForRuntime(weapon.type) : null;
     const blow = u6PlayerBlowRuntime(creatures, {
       attacker: {
@@ -4304,7 +4315,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       weapon: weapon ? { type: weapon.type, name: objectLookName(weapon.type, Number(weapon.obj.frame)) } : null,
       hasAmmunition: ammunition !== null && held.some((obj) => (Number(obj.type) & 0x3ff) === ammunition),
       at: { x, y },
-      target: creature ? { kind: "creature", creature } : { kind: "self" },
+      target: creature ? { kind: "creature", creature } : vine ?? { kind: "self" },
       rand: osiRand,
       nameOf: objectLookName,
       canStand: (c, cx, cy) => creatureCanStand(c, cx, cy, c.z, null),

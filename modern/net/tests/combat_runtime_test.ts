@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { U6_OBJ_AVATAR, U6_OBJ_BLOOD } from "../../common/u6_combat.ts";
 import { U6_AI, U6_ALIGNMENT, U6_OBJ_GUARD } from "../../common/u6_creature.ts";
 import { createCreatureStoreRuntime, type ServerCreatureRuntime } from "../creature_runtime.ts";
-import { u6LooseHpCreatureRuntime, u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime } from "../combat_runtime.ts";
+import { U6_VINE_KILLED_TEXT, u6LooseHpCreatureRuntime, u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime } from "../combat_runtime.ts";
 
 /** A roll source that replays `values` and records each (lo, hi) asked. */
 function scripted(values: number[]) {
@@ -262,6 +262,30 @@ const BOW = { type: 0x029, name: "bow" };
   assert.equal(out?.text, "Attack with wand-guard.\n\nA wand has vanished!\n`guard yells for help!\n`guard barely wounded.\n");
   assert.deepEqual(r.asked, [[1, 30], [1, 100], [1, 30]]);
   assert.equal(out?.weaponBroke, true);
+}
+
+// A tangle vine's piece: no attack test, no armour; the end that left it is killed and lies inert.
+{
+  const end = creature(0x16e, { mode: U6_AI.TANGLE, comMode: U6_AI.TANGLE, x: 14, y: 12, frame: 3 });
+  const { store, blow, r } = setup(end, [2], { at: { x: 11, y: 10 }, target: { kind: "vine", frame: 5, grower: end } });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.ok(out);
+  assert.equal(out.text, `Attack with bare hands-thing.\n\n${U6_VINE_KILLED_TEXT}`);
+  assert.deepEqual(r.asked, [[1, 4]]);
+  assert.equal(out.exp, 0);
+  assert.equal(out.changed, true);
+  assert.equal(store.creatures.length, 0);
+  assert.deepEqual([end.hp, end.mode], [0, U6_AI.MOTIONLESS]);
+  assert.deepEqual(store.remains.map((x) => [x.type, x.x, x.y]), [[0x16e, 14, 12]]);
+  // With its grower gone already, a piece still says so.
+  const orphan = setup(creature(SLIME), [1], { at: { x: 11, y: 10 }, target: { kind: "vine", frame: 0, grower: null } });
+  assert.equal(u6PlayerBlowRuntime(orphan.store, orphan.blow)?.text, `Attack with bare hands-thing.\n\n${U6_VINE_KILLED_TEXT}`);
+  assert.equal(orphan.store.creatures.length, 1);
+  // A dagger thrown at a piece is not ported.
+  const thrown = setup(creature(SLIME), [], {
+    weapon: { type: 0x026, name: "dagger" }, missile: missileWorld(), at: { x: 12, y: 10 }, target: { kind: "vine", frame: 0, grower: null }
+  });
+  assert.equal(u6PlayerBlowRuntime(thrown.store, thrown.blow), null);
 }
 
 console.log("combat_runtime_test: ok");
