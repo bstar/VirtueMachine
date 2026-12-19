@@ -125,7 +125,7 @@ const {
   U6_CANNON_DAMAGE, U6_CANNON_FIRE_TEXT, U6_OBJ_CANNON, u6CannonShotRuntime, u6LooseObjectHpRuntime
 }: typeof import("./use_cannon_runtime.ts") = require("./use_cannon_runtime.ts");
 const {
-  U6_TILE_BOMB_EXPLOSION, U6_TILE_EXPLOSION, U6_TILE_GAS_EXPLOSION, u6MissileFlightRuntime
+  U6_TILE_BOMB_EXPLOSION, U6_TILE_EXPLOSION, U6_TILE_GAS_EXPLOSION, U6_TILE_WEB, u6MissileFlightRuntime
 }: typeof import("../common/u6_missiles.ts") = require("../common/u6_missiles.ts");
 const {
   WORLD_EFFECTS_KEPT, WORLD_EFFECT_SIGHT, worldEffectPlaceRuntime
@@ -2664,7 +2664,8 @@ function creatureStrike(actor: ServerCreatureRuntime, opponent: U6SeenActorRunti
   if (blow.wind) {
     noteWorldEffect({ kind: "wind", from: { ...blow.wind.from, z }, to: { ...blow.wind.to, z }, tile: blow.wind.tile }, null);
   }
-  if (blow.field) layField(blow.field.type, blow.field.x, blow.field.y, z);
+  if (blow.web) noteWorldEffect({ kind: "web", from: { ...blow.web.from, z }, to: { ...blow.web.to, z }, tile: U6_TILE_WEB }, null);
+  if (blow.fields) layFields(blow.fields, z);
   const lines = u6ConsoleLinesRuntime(blow.text);
   if (!lines.length) return;
   for (const c of charactersSeeing({ x: actor.x, y: actor.y, z })) {
@@ -2711,18 +2712,24 @@ function creatureSweepCell(x: number, y: number, z: number, adjacent: boolean, p
 let fieldObjectSeq = 0;
 
 /**
- * C_1944_27AF's field: AddObj (status 0, so it stays) where the missile came
- * down, deleted again unless C_1E0F_000F lets it stand there. An actor on
- * the cell, but for the small ones, refuses it.
+ * A spell's fields (C_1944_27AF's fire field, C_1944_35EC's webs): each is
+ * AddObj'd (status 0, so it stays) on its cell, deleted again unless
+ * C_1E0F_000F lets it stand there. An actor on the cell, but for the small
+ * ones, refuses it.
  */
-function layField(type: number, x: number, y: number, z: number): void {
-  if (!state.worldObjects || !creatureCanStand({ type, frame: 0 }, x, y, z, null)) return;
-  fieldObjectSeq += 1;
-  spawnMapObjectRuntime(state, {
-    type, frame: 0, x, y, z, amount: 1, status: 0,
-    objectKey: `field:${Date.now().toString(36)}:${fieldObjectSeq}`, baseTiles: worldBaseTiles()
-  });
-  refreshWorldObjectIndexes(state);
+function layFields(fields: readonly { type: number; x: number; y: number }[], z: number): void {
+  if (!state.worldObjects) return;
+  let laid = false;
+  for (const { type, x, y } of fields) {
+    if (!creatureCanStand({ type, frame: 0 }, x, y, z, null)) continue;
+    fieldObjectSeq += 1;
+    spawnMapObjectRuntime(state, {
+      type, frame: 0, x, y, z, amount: 1, status: 0,
+      objectKey: `field:${Date.now().toString(36)}:${fieldObjectSeq}`, baseTiles: worldBaseTiles()
+    });
+    laid = true;
+  }
+  if (laid) refreshWorldObjectIndexes(state);
 }
 
 /** Offenders a guard has caught, waiting on their answer (C_1E0F_3B60's CON_getch): the guard's id, by character id. */

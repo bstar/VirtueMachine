@@ -131,6 +131,16 @@ export function u6MagicWindTargetsRuntime(from: { x: number; y: number }, to: { 
   ];
 }
 
+/** The web's (C_2FC1_131E) Missiles range and attr, and its tile (BaseTile[OBJ_035]). */
+export const U6_WEB_RANGE = 7;
+export const U6_WEB_ATTR = U6_MISSILE_ATTR.NO_ROTATION | U6_MISSILE_ATTR.EXPLOSION_SOUND;
+export const U6_TILE_WEB = 0x234;
+
+/** C_2FC1_131E: the nine cells the web's missiles fly to, the eight about the target in DirIncr's order, then the target. */
+export function u6WebTargetsRuntime(to: { x: number; y: number }): { x: number; y: number }[] {
+  return [...DIR_INCR_X.map((dx, dir) => ({ x: to.x + dx, y: to.y + DIR_INCR_Y[dir] })), { x: to.x, y: to.y }];
+}
+
 /** D_196C at a tile dx, dy from the source, or Infinity beyond its 7 by 7. */
 export function u6MissileRangeRuntime(dx: number, dy: number): number {
   const ax = Math.abs(dx);

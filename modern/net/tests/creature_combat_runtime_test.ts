@@ -274,11 +274,28 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   const fire = (qual: number) => creature(SERPENT, { possessions: [{ type: 0x150, frame: 0, qual, quan: 1, equipped: true, invisible: true as const }] });
   const field = setup(fire(0x33), avatar(14, 10), [], { weapon: WIND });
   assert.deepEqual(u6CreatureBlowRuntime(field.store, field.blow), {
-    text: "", missile: { from: { x: 11, y: 10 }, to: { x: 14, y: 10 }, tile: 0x17e, range: 8 }, struckPlayers: [], field: { type: 0x13d, x: 14, y: 10 }
+    text: "", missile: { from: { x: 11, y: 10 }, to: { x: 14, y: 10 }, tile: 0x17e, range: 8 }, struckPlayers: [], fields: [{ type: 0x13d, x: 14, y: 10 }]
   });
   const walled = setup(fire(0x33), avatar(14, 10), [], { weapon: WIND });
   walled.blow.missile.enters = (x) => x < 13;
-  assert.deepEqual(u6CreatureBlowRuntime(walled.store, walled.blow)?.field, { type: 0x13d, x: 13, y: 10 });
+  assert.deepEqual(u6CreatureBlowRuntime(walled.store, walled.blow)?.fields, [{ type: 0x13d, x: 13, y: 10 }]);
+
+  // A web (C_1944_35EC): nine missiles about the Avatar, then a web on each cell of the three by three, by column.
+  const webs = setup(fire(0x59), avatar(14, 10), [], { weapon: WIND });
+  const entered = new Set<string>();
+  webs.blow.missile.enters = (x, y) => { entered.add(`${x},${y}`); return true; };
+  const cells = [[13, 9], [13, 10], [13, 11], [14, 9], [14, 10], [14, 11], [15, 9], [15, 10], [15, 11]];
+  assert.deepEqual(u6CreatureBlowRuntime(webs.store, webs.blow), {
+    text: "", missile: null, struckPlayers: [], web: { from: { x: 11, y: 10 }, to: { x: 14, y: 10 } },
+    fields: cells.map(([x, y]) => ({ type: 0x035, x, y }))
+  });
+  assert.ok(cells.every(([x, y]) => entered.has(`${x},${y}`)), "every missile reaches its cell");
+  // A missile stopped short of its cell: no web is laid.
+  const torn = setup(fire(0x59), avatar(14, 10), [], { weapon: WIND });
+  torn.blow.missile.enters = (x, y) => !(x === 12 && y === 10);
+  assert.deepEqual(u6CreatureBlowRuntime(torn.store, torn.blow), {
+    text: "", missile: null, struckPlayers: [], web: { from: { x: 11, y: 10 }, to: { x: 14, y: 10 } }
+  });
 
   // Someone this port does not strike yet in its path: nothing is cast or rolled.
   const held = setup(serpent(), avatar(14, 10), [], { weapon: WIND });

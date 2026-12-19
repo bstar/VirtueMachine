@@ -565,6 +565,10 @@ import {
   U6_TILE_EXPLOSION,
   U6_TILE_GAS_EXPLOSION,
   u6MagicWindTargetsRuntime,
+  u6WebTargetsRuntime,
+  U6_TILE_WEB,
+  U6_WEB_ATTR,
+  U6_WEB_RANGE,
   u6MissileFlightRuntime,
   type MissileFlightInputRuntime,
   type MissileFlightRuntime,
@@ -4583,7 +4587,8 @@ function showWorldEffects(rows: unknown, latest: unknown): void {
     worldEffectsShown = worldEffectsShown
       .then(() => effect.kind === "shot" ? showCannonShot(effect.shot)
         : effect.kind === "missile" ? showMissile(effect.missile)
-        : effect.kind === "wind" ? showMagicWind(effect.from, effect.to, effect.tile) : showExplosion(effect.at, effect.tile))
+        : effect.kind === "wind" ? showMagicWind(effect.from, effect.to, effect.tile)
+        : effect.kind === "web" ? showWeb(effect.from, effect.to) : showExplosion(effect.at, effect.tile))
       .catch(() => { /* A missed effect is only a missed picture. */ });
   }
 }
@@ -6428,6 +6433,15 @@ async function showMagicWind(from: { x: number; y: number; z: number }, to: { x:
   if (from.z !== (state.sim.world.map_z | 0)) return;
   await flyMissiles({
     from, to: u6MagicWindTargetsRuntime(from, to), maxRange: U6_MAGIC_WIND_RANGE, tile, attr: U6_MAGIC_WIND_ATTR,
+    enters: missileEntersOnClient(from.z)
+  });
+}
+
+/** The web's missiles (C_2FC1_131E): nine, to the target and the eight cells about it. */
+async function showWeb(from: { x: number; y: number; z: number }, to: { x: number; y: number }): Promise<void> {
+  if (from.z !== (state.sim.world.map_z | 0)) return;
+  await flyMissiles({
+    from, to: u6WebTargetsRuntime(to), maxRange: U6_WEB_RANGE, tile: U6_TILE_WEB, attr: U6_WEB_ATTR,
     enters: missileEntersOnClient(from.z)
   });
 }

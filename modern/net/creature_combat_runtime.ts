@@ -35,7 +35,9 @@ import {
 } from "../common/u6_combat.ts";
 import { U6_NPC_STATUS, u6GetIntRuntime, type U6ActorStatsRuntime } from "../common/u6_actor_stats.ts";
 import { u6MonsterClassRuntime, U6_AI, type U6CreatureWeaponRuntime } from "../common/u6_creature.ts";
-import { U6_MAGIC_WIND_ATTR, U6_MAGIC_WIND_RANGE, u6MagicWindTargetsRuntime, u6MissileFlightRuntime } from "../common/u6_missiles.ts";
+import {
+  U6_MAGIC_WIND_ATTR, U6_MAGIC_WIND_RANGE, U6_TILE_WEB, U6_WEB_ATTR, U6_WEB_RANGE, u6MagicWindTargetsRuntime, u6MissileFlightRuntime, u6WebTargetsRuntime
+} from "../common/u6_missiles.ts";
 import { u6CreatureCharmRuntime, u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureStopCharmRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import { u6DoHitCreatureRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime, type BlowMissileRuntime } from "./combat_runtime.ts";
 import { U6_OBJ_CREATURE_SPELL } from "../common/u6_creature_possessions.ts";
@@ -101,10 +103,13 @@ export type CreatureBlowResultRuntime = {
   /** The missile flown, for drawing. */
   missile: BlowMissileRuntime | null;
   /**
-   * A field (C_1944_27AF) laid where the missile came down: AddObj, kept
-   * only if C_1E0F_000F lets it stand on the cell, else deleted.
+   * Fields laid: a fire field (C_1944_27AF) where the missile came down, or
+   * webs (C_1944_35EC) about the opponent. Each is AddObj'd, kept only if
+   * C_1E0F_000F lets it stand on its cell, else deleted.
    */
-  field?: { type: number; x: number; y: number };
+  fields?: { type: number; x: number; y: number }[];
+  /** The web's nine missiles flown at `to`, for drawing. */
+  web?: { from: { x: number; y: number }; to: { x: number; y: number } };
   /** A magic wind blown at `to`, for drawing. */
   wind?: { from: { x: number; y: number }; to: { x: number; y: number }; tile: number };
   /** The player characters struck: their stats may have changed. */
@@ -125,6 +130,9 @@ const SPELL_LIGHTNING = 0x44;
 const SPELL_PARALYZE = 0x45;
 const SPELL_CHARM = 0x50;
 const SPELL_FLAME_WIND = 0x53;
+const SPELL_WEB = 0x59;
+/** OBJ_035, the web C_1944_35EC lays. */
+const OBJ_WEB = 0x035;
 const SPELL_TELEPORT = 0x81;
 /** OBJ_175, the wisp: the one creature __TryHit teleports for SPELL_81. */
 const OBJ_WISP = 0x175;
@@ -154,6 +162,9 @@ type CreatureSpellRuntime = { tile: number } & ({
   /** A field laid where the missile comes down (C_1944_27AF): the field's type. */
   kind: "field";
   field: number;
+} | {
+  /** C_1944_35EC: webs (OBJ_035) about the opponent, once all nine of C_2FC1_131E's missiles reach their cells. */
+  kind: "web";
 } | {
   /** A missile at the opponent, or a magic wind (C_1944_3DB8) that strikes every actor it sweeps over. */
   kind: "harm" | "wind";
@@ -195,6 +206,7 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   // C_1944_27AF: a fire field (OBJ_13D).
   [SPELL_FIRE_FIELD, { kind: "field", tile: 0x17e, field: 0x13d }],
   // C_1944_3DB8: C_1944_1232 on each actor the wind sweeps over.
+  [SPELL_WEB, { kind: "web", tile: U6_TILE_WEB }],
   [SPELL_FLAME_WIND, { kind: "wind", tile: 0x18d, damage: fireDamage, told: () => 1, weighFirst: false }],
   [SPELL_LIGHTNING, { kind: "harm", tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }],
   // C_1944_0AD0: a class sleep takes, unless COMBAT_TestIntel lets it shrug it off.
@@ -336,6 +348,7 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   const { attacker, rand } = blow;
   const spell = CREATURE_SPELLS.get(spellNum) as CreatureSpellRuntime;
   if (spell.kind === "wind") return castWind(store, blow, spell, out);
+  if (spell.kind === "web") return castWeb(blow, out);
   // Not a wisp, SPELL_81 goes to C_1944_43D5, which this port does not cast.
   if (spell.kind === "teleport") return attacker.type === OBJ_WISP ? teleport(blow, out) : null;
   const at = foeAt(blow.target);
@@ -346,7 +359,7 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   });
   out.missile = { from, to: flight.reached ? { x: at.x, y: at.y } : flight.ends[0], tile: spell.tile, range: SPELL_RANGE };
   if (spell.kind === "field") {
-    out.field = { type: spell.field, ...out.missile.to };
+    out.fields = [{ type: spell.field, ...out.missile.to }];
     return out;
   }
   if (!flight.reached) return out;
@@ -384,6 +397,29 @@ function teleport(blow: CreatureBlowRuntime, out: CreatureBlowResultRuntime): Cr
   }
   attacker.x = back.x;
   attacker.y = back.y;
+  return out;
+}
+
+/**
+ * C_1944_35EC cast at the opponent's cell: C_2FC1_131E flies nine missiles,
+ * to the eight cells about it and to it, up to seven cells; when every one
+ * reaches its cell, a web is laid on each cell of the three by three, by
+ * column, where C_1E0F_000F lets it stand. The console is off.
+ */
+function castWeb(blow: CreatureBlowRuntime, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime {
+  const from = { x: blow.attacker.x, y: blow.attacker.y };
+  const at = foeAt(blow.target);
+  const to = { x: at.x, y: at.y };
+  const flight = u6MissileFlightRuntime({
+    from, to: u6WebTargetsRuntime(to), maxRange: U6_WEB_RANGE, tile: U6_TILE_WEB, attr: U6_WEB_ATTR,
+    enters: (tx, ty, adjacent) => blow.missile.enters(tx, ty, adjacent)
+  });
+  out.web = { from, to };
+  if (!flight.reached) return out;
+  out.fields = [];
+  for (let x = to.x - 1; x <= to.x + 1; x++) {
+    for (let y = to.y - 1; y <= to.y + 1; y++) out.fields.push({ type: OBJ_WEB, x, y });
+  }
   return out;
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   u6MagicWindTargetsRuntime,
+  u6WebTargetsRuntime,
   U6_EXPLOSION_OFFSETS,
   U6_EXPLOSION_RANGE,
   U6_MISSILE_ATTR,
@@ -100,6 +101,11 @@ assert.equal(u6MissileRangeRuntime(8, 0), Infinity);
   assert.equal(lastBlocked.px, lastFree.px - 1);
   assert.equal(blocked.redraws.some((r) => r.sprites.some((s) => s.dst === 0 && r.step >= 9)), false);
 }
+
+// C_2FC1_131E: the web's missiles go about the target clockwise from north, then to it.
+assert.deepEqual(u6WebTargetsRuntime({ x: 5, y: 5 }), [
+  { x: 5, y: 4 }, { x: 6, y: 4 }, { x: 6, y: 5 }, { x: 6, y: 6 }, { x: 5, y: 6 }, { x: 4, y: 6 }, { x: 4, y: 5 }, { x: 4, y: 4 }, { x: 5, y: 5 }
+]);
 
 // MagicWind (D_19AC): three east fans north and south; two north-east fans west and south; a cell south-west, east and north.
 assert.deepEqual(u6MagicWindTargetsRuntime({ x: 10, y: 10 }, { x: 13, y: 10 }), [
