@@ -503,6 +503,29 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.equal(u6CreatureBlowRuntime(crowded.store, crowded.blow), null);
 }
 
+// C_1944_2BFD: conjure (SPELL_31) rolls its creature (OSI_rand(0, 15)) and makes it about the centre, on the
+// caster's side; summon (SPELL_77) makes a daemon, hostile (CHAOTIC) when COMBAT_TestIntel lets it shrug the caster off.
+{
+  const caster = (spell: number) => creature(0x17a, { alignment: U6_ALIGNMENT.EVIL, int: 9, possessions: [{ type: 0x150, frame: 0, qual: spell, quan: 1, equipped: true, invisible: true as const }] });
+  const SPELL: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  const lowest = (lo: number) => lo;
+  const conjure = setup(caster(0x31), avatar(14, 10), [], { weapon: SPELL, rand: lowest });
+  assert.ok(u6CreatureBlowRuntime(conjure.store, conjure.blow));
+  const troll = conjure.store.creatures[1];
+  assert.deepEqual([troll.type, troll.x, troll.y, troll.alignment, troll.mode], [0x173, 15, 15, U6_ALIGNMENT.EVIL, U6_AI.ASSAULT]);
+  const asked: Array<[number, number]> = [];
+  const summon = setup(caster(0x77), avatar(14, 10), [], { weapon: SPELL, rand: (lo, hi) => { asked.push([lo, hi]); return lo; } });
+  u6CreatureBlowRuntime(summon.store, summon.blow);
+  assert.deepEqual(asked[0], [0, 15], "the conjured creature is rolled even for summon");
+  const daemon = summon.store.creatures[1];
+  assert.deepEqual([daemon.type, daemon.alignment, daemon.mode], [0x16f, U6_ALIGNMENT.CHAOTIC, U6_AI.ASSAULT]);
+  assert.deepEqual(asked.at(-1), [1, 30], "COMBAT_TestIntel after the cell is found");
+  // No cell to stand on: nothing is made.
+  const walled = setup(caster(0x31), avatar(14, 10), [], { weapon: SPELL, rand: lowest, canStand: () => false });
+  u6CreatureBlowRuntime(walled.store, walled.blow);
+  assert.equal(walled.store.creatures.length, 1);
+}
+
 // C_2337_0B99: a spear thrown beyond reach is taken from the thrower (one in the pack before the one readied);
 // it is lost on an actor it comes down on, else lands where it falls.
 {

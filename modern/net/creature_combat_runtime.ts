@@ -194,6 +194,8 @@ const SPELL_PARALYZE = 0x45;
 const SPELL_CHARM = 0x50;
 const SPELL_FLAME_WIND = 0x53;
 const SPELL_WEB = 0x59;
+const SPELL_CONJURE = 0x31;
+const SPELL_SUMMON = 0x77;
 const SPELL_CHAIN_BOLT = 0x60;
 const SPELL_ENERGY_WIND = 0x62;
 const SPELL_FEAR = 0x63;
@@ -237,6 +239,9 @@ type CreatureSpellRuntime = { tile: number } & ({
 } | {
   /** C_1944_34CF: eight swarms of insects (OBJ_157) about the centre of the screen, on the caster's side. */
   kind: "swarm";
+} | {
+  /** C_1944_2BFD: a creature conjured (SPELL_31) or a daemon summoned (SPELL_77) about the centre of the screen. */
+  kind: "summon";
 } | {
   /** C_1944_4260: the caster turns invisible (SetInvisible), unless it is already. */
   kind: "invisibility";
@@ -301,6 +306,8 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   // C_1944_3DB8: 1 to 30 to each actor the wind sweeps over, weighed before C_2337_1C1E.
   [SPELL_ENERGY_WIND, { kind: "wind", tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }],
   [SPELL_CHAIN_BOLT, { kind: "chain", tile: 0x188 }],
+  [SPELL_CONJURE, { kind: "summon", tile: 0 }],
+  [SPELL_SUMMON, { kind: "summon", tile: 0 }],
   [SPELL_LIGHTNING, { kind: "harm", tile: 0x188, damage: (_caster, _target, rand) => rand(1, 30), told: () => 1, weighFirst: true }],
   // C_1944_0AD0: a class sleep takes, unless COMBAT_TestIntel lets it shrug it off.
   [SPELL_SLEEP, {
@@ -481,6 +488,7 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
   }
   if (spell.kind === "fear") return castFear(store, blow, out);
   if (spell.kind === "swarm") return castSwarm(store, blow, out);
+  if (spell.kind === "summon") return castSummon(store, blow, spellNum, out);
   if (spell.kind === "chain" && chainUnported(blow)) return null;
   // Not a wisp, SPELL_81 goes to C_1944_43D5, which this port does not cast.
   if (spell.kind === "teleport") return attacker.type === OBJ_WISP ? teleport(blow, out) : null;
@@ -558,6 +566,48 @@ function castSwarm(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, out: 
       store.creatures.push(insects);
       break;
     }
+  }
+  return out;
+}
+
+/** OBJ_16F, the daemon SPELL_77 summons. */
+const OBJ_DAEMON = 0x16f;
+
+/** C_1944_2BFD's conjured creature for OSI_rand(0, 15): OBJ_173 to 3, OBJ_156 to 6, OBJ_169 to 9, OBJ_158 to 12, else OBJ_166. */
+function conjuredType(roll: number): number {
+  if (roll <= 3) return 0x173;
+  if (roll <= 6) return 0x156;
+  if (roll <= 9) return 0x169;
+  if (roll <= 12) return 0x158;
+  return 0x166;
+}
+
+/**
+ * C_1944_2BFD's conjure and summon: the creature conjured is rolled
+ * (OSI_rand(0, 15)) even for summon, which makes a daemon (OBJ_16F);
+ * EGG_generate makes it at the centre of the screen, and up to eight cells
+ * within five each way (OSI_rand(0, 10) - 5, x then y) are tried. On the
+ * first C_1E0F_000F lets it stand on, it goes there and assaults, on the
+ * caster's side, but for a summoned daemon that COMBAT_TestIntel lets
+ * shrug the caster off: it is CHAOTIC ("Hostile daemon summoned."). With no
+ * cell, it is deleted. The circle, halo, console and sound are not played.
+ */
+function castSummon(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spellNum: number, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime {
+  const { attacker, rand, centre } = blow;
+  const conjured = conjuredType(rand(0, 15));
+  const type = spellNum === SPELL_SUMMON ? OBJ_DAEMON : conjured;
+  const made = u6EggGenerateRuntime(store, type, { x: centre.x, y: centre.y, z: attacker.z }, attacker.egg_key, rand);
+  for (let i = 0; i < 8; i++) {
+    const x = centre.x + rand(0, 10) - 5;
+    const y = centre.y + rand(0, 10) - 5;
+    if (!blow.canStand(made, x, y)) continue;
+    made.x = x;
+    made.y = y;
+    const hostile = spellNum === SPELL_SUMMON && testIntel(attacker, spellTargetOf({ kind: "creature", creature: made }), rand);
+    made.alignment = hostile ? U6_ALIGNMENT.CHAOTIC : attacker.alignment;
+    made.mode = U6_AI.ASSAULT;
+    store.creatures.push(made);
+    return out;
   }
   return out;
 }

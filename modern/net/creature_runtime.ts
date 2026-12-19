@@ -359,15 +359,18 @@ const GUARD_PORTED_MODES: ReadonlySet<number> = new Set([U6_AI.GRAZE, U6_AI.AI_0
  * rabbits, mice, insects, rot worms, skeletons, headlesses, trolls,
  * mongbats, slimes (which divide as they are struck), gremlins (which rob),
  * slugs (whose acid dissolves), cyclopses (whose steps shake the ground),
- * gargoyles, and the two-part scorpions, ants, cows and alligators.
+ * gargoyles, the two-part scorpions, ants, cows and alligators; and the
+ * people that hatch: fighters, swashbucklers, villagers, merchants,
+ * children, jesters, peasants, farmers, musicians, women, and cats.
  */
 const PLAIN_BEASTS: ReadonlySet<number> = new Set([
   0x156, 0x157, 0x158, 0x15c, 0x15d, 0x15e, 0x15f, 0x161, 0x162, 0x164, 0x166, 0x167, 0x168,
-  0x16b, 0x16c, 0x170, 0x172, 0x173, 0x174, 0x177, 0x1a8, 0x1aa, 0x1ab, 0x1ac, 0x1ad
+  0x16b, 0x16c, 0x170, 0x172, 0x173, 0x174, 0x177, 0x1a8, 0x1aa, 0x1ab, 0x1ac, 0x1ad,
+  0x178, 0x179, 0x17b, 0x17c, 0x17d, 0x17f, 0x180, 0x181, 0x182, 0x183, 0x184
 ]);
 
-/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers and winged gargoyles. */
-const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171, 0x159, 0x163, 0x15a, 0x175, 0x169, 0x160, 0x16f, 0x15b, 0x16a]);
+/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers, winged gargoyles and mages. */
+const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171, 0x159, 0x163, 0x15a, 0x175, 0x169, 0x160, 0x16f, 0x15b, 0x16a, 0x17a]);
 
 function u6PlainBeastRuntime(type: number): boolean {
   return PLAIN_BEASTS.has(type) || (CASTING_BEASTS.has(type) && u6ClassSpellsRuntime(type).every(u6CreatureSpellPortedRuntime));
