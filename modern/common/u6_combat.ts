@@ -99,8 +99,11 @@ export function u6AttackIsMissileRuntime(weaponType: number, dx: number, dy: num
   return Math.abs(dx) > 1 || Math.abs(dy) > 1 || MISSILE_WEAPONS.has(t);
 }
 
-/** Missiles this port does not fly yet: the triple crossbow's three bolts, OBJ_053's fire, OBJ_05B, and spells cast by OBJ_039 and OBJ_150. */
-const UNPORTED_MISSILE_WEAPONS: ReadonlySet<number> = new Set([0x032, 0x053, 0x05b, 0x039, 0x150]);
+/** OBJ_032: the triple crossbow, three bolts at once. */
+export const U6_OBJ_TRIPLE_CROSSBOW = 0x032;
+
+/** Missiles this port does not fly yet: OBJ_053's fire, OBJ_05B, and spells cast by OBJ_039 and OBJ_150. */
+const UNPORTED_MISSILE_WEAPONS: ReadonlySet<number> = new Set([0x053, 0x05b, 0x039, 0x150]);
 
 export function u6MissilePortedRuntime(weaponType: number): boolean {
   return !UNPORTED_MISSILE_WEAPONS.has(weaponType & 0x3ff);

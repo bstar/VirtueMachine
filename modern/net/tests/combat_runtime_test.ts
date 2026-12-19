@@ -276,7 +276,7 @@ const piece = (grower: ServerCreatureRuntime | null): U6ObjectTargetRuntime =>
   assert.deepEqual(r.asked, [[1, 4]]);
   assert.equal(out.exp, 0);
   assert.equal(out.changed, true);
-  assert.equal(out.object, null);
+  assert.deepEqual(out.objects, []);
   assert.equal(store.creatures.length, 0);
   assert.deepEqual([end.hp, end.mode], [0, U6_AI.MOTIONLESS]);
   assert.deepEqual(store.remains.map((x) => [x.type, x.x, x.y]), [[0x16e, 14, 12]]);
@@ -300,23 +300,23 @@ const thing = (fields: Partial<U6ObjectTargetRuntime> = {}): U6ObjectTargetRunti
   const worn = setup(creature(SLIME), [3], { at: { x: 11, y: 10 }, target: thing() });
   const out = u6PlayerBlowRuntime(worn.store, worn.blow);
   assert.equal(out?.text, "Attack with bare hands-thing.\n\n");
-  assert.deepEqual(out?.object, { key: "k", loss: { kind: "damaged", amount: 0x0302 } });
+  assert.deepEqual(out?.objects, [{ key: "k", loss: { kind: "damaged", amount: 0x0302 } }]);
   assert.deepEqual(worn.r.asked, [[1, 4]]);
   // Broken: BrokenMsg, then a trap inside springing.
   const broke = setup(creature(SLIME), [3], { at: { x: 11, y: 10 }, target: thing({ amount: 0x0303 }), broken: () => "Acid!\n" });
   const gone = u6PlayerBlowRuntime(broke.store, broke.blow);
   assert.equal(gone?.text, "Attack with bare hands-thing.\n\n`thing broken!\nAcid!\n");
-  assert.deepEqual(gone?.object, { key: "k", loss: { kind: "broken", frame: null, karma: 0 } });
+  assert.deepEqual(gone?.objects, [{ key: "k", loss: { kind: "broken", frame: null, karma: 0 } }]);
   // A mirror turns to its broken frame, and costs ten karma.
   const mirror = setup(creature(SLIME), [1], { at: { x: 11, y: 10 }, target: thing({ type: 0x07b, amount: 1 }) });
   const glass = u6PlayerBlowRuntime(mirror.store, mirror.blow);
   assert.equal(glass?.text, "Attack with bare hands-mirror.\n\n`mirror broken!\n");
-  assert.deepEqual([glass?.object?.loss, glass?.karmaLoss], [{ kind: "broken", frame: 2, karma: 10 }, 10]);
+  assert.deepEqual([glass?.objects[0]?.loss, glass?.karmaLoss], [{ kind: "broken", frame: 2, karma: 10 }, 10]);
   // A counted stack (QuanType) is untouched; the glass sword shatters on it all the same.
   const coins = setup(creature(SLIME), [4], { at: { x: 11, y: 10 }, target: thing({ quanType: 2 }), weapon: { type: 0x030, name: "glass sword" } });
   const struck = u6PlayerBlowRuntime(coins.store, coins.blow);
   assert.equal(struck?.text, "Attack with glass sword-thing.\n\nThy sword hath shattered!\n");
-  assert.deepEqual([struck?.object, struck?.weaponBroke], [null, true]);
+  assert.deepEqual([struck?.objects, struck?.weaponBroke], [[], true]);
 }
 
 // An empty cell: named by its tile, or "nothing!" in the void; nothing is struck and nothing rolled.
@@ -340,8 +340,33 @@ const thing = (fields: Partial<U6ObjectTargetRuntime> = {}): U6ObjectTargetRunti
   const out = u6PlayerBlowRuntime(store, blow);
   assert.deepEqual(r.asked, [[1, 30], [1, 10]]);
   assert.equal(out?.text, "Attack with bow-guard.\n\n");
-  assert.deepEqual(out?.object, { key: "k", loss: { kind: "damaged", amount: 0x0302 } });
+  assert.deepEqual(out?.objects, [{ key: "k", loss: { kind: "damaged", amount: 0x0302 } }]);
   assert.equal(guard.hp, 100);
+}
+
+// The triple crossbow: three bolts fanned about the mark (D_19AC: north and south of a mark due east), three bolts taken.
+// The first is tested and strikes as a bow's does; each other strikes what it came down on, tested as it comes, the empty cell too.
+const TRIPLE = { type: 0x032, name: "triple crossbow" };
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const other = creature(U6_OBJ_GUARD, { id: 0x1001, x: 13, y: 9 });
+  const { store, blow, r } = setup(guard, [17, 4, 20, 5, 9], {
+    weapon: TRIPLE, hasAmmunition: true, ammunitionCount: 7,
+    missile: missileWorld({ "13,9": { kind: "creature", creature: other } })
+  });
+  store.creatures.push(other);
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.deepEqual(out?.missile?.more, [{ x: 13, y: 9 }, { x: 13, y: 11 }]);
+  assert.deepEqual(r.asked, [[1, 30], [1, 12], [1, 30], [1, 12], [1, 30]]);
+  assert.equal(out?.text, "Attack with triple crossbow-guard.\n\n`guard yells for help!\n`guard barely wounded.\n`guard barely wounded.\n");
+  assert.deepEqual([guard.hp, other.hp], [96, 95]);
+  assert.deepEqual([out?.ammunitionUsed, out?.ammunitionTaken], [0x038, 3]);
+  // Two bolts carried: two fly, and three are still taken (C_2337_0B99 takes three, or the stack).
+  const few = setup(creature(U6_OBJ_GUARD, { x: 13 }), [3, 1, 1, 9], { weapon: TRIPLE, hasAmmunition: true, ammunitionCount: 2, missile: missileWorld() });
+  const two = u6PlayerBlowRuntime(few.store, few.blow);
+  assert.deepEqual(few.r.asked, [[1, 30], [0, 2], [0, 2], [1, 30]], "a miss goes astray about the mark, then the second bolt's empty cell is rolled for");
+  assert.equal(two?.missile?.more?.length, 1);
+  assert.equal(two?.ammunitionTaken, 3);
 }
 
 console.log("combat_runtime_test: ok");

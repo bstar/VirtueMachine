@@ -37,10 +37,11 @@ import {
   U6_MONSTER_FLAG,
   U6_OBJ_BLOOD,
   U6_OBJ_GLASS_SWORD,
+  U6_OBJ_TRIPLE_CROSSBOW,
   type U6CombatRandRuntime
 } from "../common/u6_combat.ts";
 import { U6_AI, U6_ALIGNMENT, U6_OBJ_TANGLE_VINE, u6MonsterClassRuntime } from "../common/u6_creature.ts";
-import { u6MissileFlightRuntime } from "../common/u6_missiles.ts";
+import { u6MissileFlightRuntime, u6TripleCrossbowTargetsRuntime } from "../common/u6_missiles.ts";
 import { u6CreatureDexRuntime, u6CreatureProtectionAdjustRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
@@ -70,6 +71,8 @@ export type PlayerBlowRuntime = {
   weapon: { type: number; name: string } | null;
   /** For a bow or crossbow: whether its arrows or bolts are carried (FindInvType). */
   hasAmmunition: boolean;
+  /** For the triple crossbow: how many bolts are carried, all stacks together (TestObj); 1 if left out. */
+  ammunitionCount?: number;
   /** The selected cell, and what is there (C_2337_08F1): the attacker itself, a creature (on its head or rear), an object, or nothing. */
   at: { x: number; y: number };
   target: { kind: "self" } | { kind: "creature"; creature: ServerCreatureRuntime } | U6ObjectTargetRuntime | U6EmptyCellTargetRuntime;
@@ -108,8 +111,10 @@ export const U6_VINE_KILLED_TEXT = "Tangle vine killed!\n";
 /** What is struck on a cell: a creature, the attacker, nothing, or someone or something this port does not strike yet. */
 export type MissileCellRuntime = { kind: "creature"; creature: ServerCreatureRuntime } | { kind: "self" } | { kind: "none" } | U6ObjectTargetRuntime | { kind: "unported" };
 
-/** A missile's flight, for drawing: from the attacker to where it came down. */
-export type BlowMissileRuntime = { from: { x: number; y: number }; to: { x: number; y: number }; tile: number; range: number };
+/** A missile's flight, for drawing: from the attacker to where it came down; the triple crossbow's other bolts to where they came down. */
+export type BlowMissileRuntime = {
+  from: { x: number; y: number }; to: { x: number; y: number }; tile: number; range: number; more?: { x: number; y: number }[];
+};
 
 export type PlayerBlowResultRuntime = {
   /** Console text: '`' marks a capital, as the main console prints it. */
@@ -125,14 +130,15 @@ export type PlayerBlowResultRuntime = {
   /** The missile flown, and where in `text` it flies (after the target's name). */
   missile: BlowMissileRuntime | null;
   missileAt: number;
-  /** Arrows or bolts used: one of this type is taken. */
+  /** Arrows or bolts used: `ammunitionTaken` of this type are taken from its first stack, which goes when it has no more than that. */
   ammunitionUsed: number | null;
+  ammunitionTaken: number;
   /** A thrown weapon: where it lands (D_EBFE), or null when it is lost on an actor. Undefined when nothing was thrown. */
   thrownTo?: { x: number; y: number } | null;
   /** Whether a creature changed or one was added or removed. */
   changed: boolean;
-  /** LooseHP on an object (not a vine's piece): its quantity worn down, or it broke (a mirror to frame 2, anything else deleted). */
-  object: { key: string; loss: ReturnType<typeof u6LooseObjectHpRuntime> } | null;
+  /** LooseHP on each object struck (not a vine's piece), in turn: its quantity worn down, or it broke (a mirror to frame 2, anything else deleted). */
+  objects: { key: string; loss: ReturnType<typeof u6LooseObjectHpRuntime> }[];
 };
 
 /**
@@ -143,7 +149,7 @@ export type PlayerBlowResultRuntime = {
 export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlowRuntime): PlayerBlowResultRuntime | null {
   const out: PlayerBlowResultRuntime = {
     text: "", exp: 0, karmaLoss: 0, hueAndCry: false, weaponBroke: false, changed: false, missile: null, missileAt: 0, ammunitionUsed: null,
-    object: null
+    ammunitionTaken: 0, objects: []
   };
   const { attacker, rand } = blow;
   const weaponType = blow.weapon?.type ?? null;
@@ -180,6 +186,8 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
   let struck: MissileCellRuntime = aimed.kind === "creature" ? { kind: "creature", creature: aimed.creature } : aimed.kind === "object" ? aimed : { kind: "none" };
   // __AttackTest is asked only of an actor; any object is hit.
   let hit = selected ? u6AttackTestRuntime(attacker, defender(selected), weaponType, rand) : true;
+  /** The triple crossbow's other bolts: where each came down (D_EC02, D_EC08). */
+  let bolts: { x: number; y: number }[] = [];
   if (isMissile && blow.missile) {
     const missile = blow.missile;
     let x = blow.at.x;
@@ -192,20 +200,33 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
       y += rand(0, 2) - 1;
       struck = missile.at(x, y);
     }
+    const from = { x: attacker.x, y: attacker.y };
+    // C_2337_0B99: the triple crossbow flies as many bolts as are carried, up to three, fanned about the mark.
+    const aims = weaponType === U6_OBJ_TRIPLE_CROSSBOW
+      ? u6TripleCrossbowTargetsRuntime(from, { x, y }).slice(0, Math.max(1, Math.min(3, blow.ammunitionCount ?? 1)))
+      : [{ x, y }];
     const flight = u6MissileFlightRuntime({
-      from: { x: attacker.x, y: attacker.y }, to: [{ x, y }], maxRange: range, tile: missile.tile, attr: 0,
+      from, to: aims, maxRange: range, tile: missile.tile, attr: 0,
       enters: (tx, ty, adjacent) => missile.enters(tx, ty, adjacent)
     });
-    if (!flight.reached) {
+    const lands = aims.map((aim, i) => {
+      const end = flight.ends[i] ?? aim;
+      return end.x === aim.x && end.y === aim.y ? aim : { x: end.x, y: end.y };
+    });
+    if (lands[0] !== aims[0]) {
       // Stopped short, Missiles takes what it came down on (D_EC9E); the test already made stands, C_2337_0B99 returning 1.
-      x = flight.ends[0].x;
-      y = flight.ends[0].y;
+      x = lands[0].x;
+      y = lands[0].y;
       struck = missile.at(x, y);
     }
-    if (struck.kind === "unported") return null;
-    out.missile = { from: { x: attacker.x, y: attacker.y }, to: { x, y }, tile: missile.tile, range };
+    bolts = lands.slice(1);
+    if (struck.kind === "unported" || bolts.some((b) => missile.at(b.x, b.y).kind === "unported")) return null;
+    out.missile = { from, to: { x, y }, tile: missile.tile, range, ...(bolts.length ? { more: bolts.map((b) => ({ ...b })) } : {}) };
     out.missileAt = text.length;
-    if (ammunition !== null) out.ammunitionUsed = ammunition;
+    if (ammunition !== null) {
+      out.ammunitionUsed = ammunition;
+      out.ammunitionTaken = weaponType === U6_OBJ_TRIPLE_CROSSBOW ? 3 : 1;
+    }
     if (weaponType !== null && u6IsThrownWeaponRuntime(weaponType)
       && (Math.abs(x - attacker.x) > 1 || Math.abs(y - attacker.y) > 1)) {
       out.thrownTo = struck.kind === "creature" || struck.kind === "self" ? null : { ...flight.entered[0] };
@@ -222,32 +243,66 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
     }
   }
   out.changed = true;
-  if (hit && struck.kind === "object") {
-    text += objectStruckRuntime(store, blow, struck, struck === aimed ? name ?? "" : blow.nameOf(struck.type, struck.frame), damage, out);
-    if (weaponType === U6_OBJ_GLASS_SWORD) {
-      text += "Thy sword hath shattered!\n";
-      out.weaponBroke = true;
-    }
+  text += strikeRuntime(store, blow, struck, hit, struck.kind === "creature" && struck.creature === selected || struck === aimed ? name : null, selected, damage, out);
+  if (hit && (struck.kind === "object" || struck.kind === "creature") && weaponType === U6_OBJ_GLASS_SWORD) {
+    text += "Thy sword hath shattered!\n";
+    out.weaponBroke = true;
   }
-  if (hit && struck.kind === "creature") {
-    const target = struck.creature;
-    const hitOut = u6DoHitCreatureRuntime(store, {
-      attacker: { key: attacker.key, x: attacker.x, y: attacker.y, alignment: attacker.alignment, player: true },
-      creature: target, name: target === selected && name !== null ? name : blow.nameOf(target.type, target.frame),
-      damage: u6UndeadDamageRuntime(damage, target.type, weaponType), selected: target === selected,
-      rand, canStand: blow.canStand
-    });
-    text += hitOut.text;
-    out.exp += hitOut.exp;
-    out.karmaLoss += hitOut.karmaLoss;
-    out.hueAndCry ||= hitOut.hueAndCry;
-    if (weaponType === U6_OBJ_GLASS_SWORD) {
-      text += "Thy sword hath shattered!\n";
-      out.weaponBroke = true;
-    }
+  for (const bolt of bolts) {
+    // Each further bolt strikes what it came down on (C_2337_08F1), tested as it comes: an actor, the attacker or an empty cell is rolled for.
+    const cell = blow.missile?.at(bolt.x, bolt.y) ?? { kind: "none" };
+    const on: MissileCellRuntime = cell.kind === "object" ? boltObjectRuntime(cell, out) : cell.kind === "unported" ? { kind: "none" } : cell;
+    const boltHit = on.kind === "creature" ? u6AttackTestRuntime(attacker, defender(on.creature), weaponType, rand)
+      : on.kind === "self" ? u6AttackTestRuntime(attacker, attacker, weaponType, rand)
+      : on.kind === "none" ? u6AttackTestRuntime(attacker, U6_NOBODY, weaponType, rand)
+      : true;
+    text += strikeRuntime(store, blow, on, boltHit, null, selected, damage, out);
   }
   out.text = text;
   return out;
+}
+
+/** __AttackTest against no one (an empty cell): it rolls all the same, against nothing's dexterity, and what it says is not used. */
+const U6_NOBODY = { type: 0, str: 0, dex: 0 };
+
+/**
+ * A blow come down on a cell (`hit` its __AttackTest): __DoHit on the
+ * creature or object there; nothing on the attacker itself or an empty cell.
+ * `name` is the selection's, taken before the blow; others are named as struck.
+ */
+function strikeRuntime(
+  store: CreatureStoreRuntime, blow: PlayerBlowRuntime, struck: MissileCellRuntime, hit: boolean, name: string | null,
+  selected: ServerCreatureRuntime | null, damage: number, out: PlayerBlowResultRuntime
+): string {
+  if (!hit) return "";
+  const weaponType = blow.weapon?.type ?? null;
+  if (struck.kind === "object") return objectStruckRuntime(store, blow, struck, name ?? blow.nameOf(struck.type, struck.frame), damage, out);
+  if (struck.kind !== "creature") return "";
+  const { attacker, rand } = blow;
+  const target = struck.creature;
+  const hitOut = u6DoHitCreatureRuntime(store, {
+    attacker: { key: attacker.key, x: attacker.x, y: attacker.y, alignment: attacker.alignment, player: true },
+    creature: target, name: name ?? blow.nameOf(target.type, target.frame),
+    damage: u6UndeadDamageRuntime(damage, target.type, weaponType), selected: target === selected,
+    rand, canStand: blow.canStand
+  });
+  out.exp += hitOut.exp;
+  out.karmaLoss += hitOut.karmaLoss;
+  out.hueAndCry ||= hitOut.hueAndCry;
+  return hitOut.text;
+}
+
+/**
+ * An object a later bolt comes down on, as an earlier one left it: worn down,
+ * or, broken, gone (a mirror stays, at frame 2). What lay under a broken one
+ * is not looked for again; the cell is taken as empty.
+ */
+function boltObjectRuntime(object: U6ObjectTargetRuntime, out: PlayerBlowResultRuntime): MissileCellRuntime {
+  const before = out.objects.filter((o) => o.key === object.key).pop();
+  if (!before) return object;
+  if (before.loss.kind === "damaged") return { ...object, amount: before.loss.amount };
+  if (before.loss.kind === "broken" && before.loss.frame !== null) return { ...object, frame: before.loss.frame };
+  return { kind: "none" };
 }
 
 /**
@@ -265,7 +320,7 @@ function objectStruckRuntime(
   if ((object.type & 0x3ff) === U6_OBJ_TANGLE_VINE) return u6VinePieceStruckRuntime(store, object.grower ?? null);
   const loss = u6LooseObjectHpRuntime({ type: object.type, frame: object.frame, amount: object.amount, quanType: object.quanType, damage: hitPts });
   if (loss.kind === "none") return "";
-  out.object = { key: object.key, loss };
+  out.objects.push({ key: object.key, loss });
   if (loss.kind === "damaged") return "";
   out.karmaLoss += loss.karma;
   return `\`${name} broken!\n${blow.broken?.(object) ?? ""}`;

@@ -4370,6 +4370,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       },
       weapon: weapon ? { type: weapon.type, name: objectLookName(weapon.type, Number(weapon.obj.frame)) } : null,
       hasAmmunition: ammunition !== null && held.some((obj) => (Number(obj.type) & 0x3ff) === ammunition),
+      // TestObj: every bolt carried, all stacks together (GetQuan of each).
+      ammunitionCount: ammunition === null ? 0
+        : held.filter((obj) => (Number(obj.type) & 0x3ff) === ammunition).reduce((n, obj) => n + (Number(obj.amount) | 0), 0),
       at: { x, y },
       target: self ? { kind: "self" } : creature ? { kind: "creature", creature } : object ?? emptyCellTarget(x, y, at.z),
       rand: osiRand,
@@ -4397,10 +4400,11 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     if (blow.hueAndCry) hueAndCry(character);
     let inventoryChanged = blow.weaponBroke;
     if (blow.ammunitionUsed !== null) {
-      // FindInvType: the first stack of arrows or bolts; SubQuan by one, or DeleteObj the last.
+      // FindInvType: the first stack of arrows or bolts; SubQuan by those taken, or DeleteObj it when it has no more.
       const stack = held.sort(compareLegacyWorldObjectOrder).find((obj) => (Number(obj.type) & 0x3ff) === blow.ammunitionUsed);
       if (stack) {
-        if ((Number(stack.amount) | 0) > 1) persistObjectAmountRuntime(state, stack, (Number(stack.amount) | 0) - 1);
+        const left = (Number(stack.amount) | 0) - blow.ammunitionTaken;
+        if (left > 0) persistObjectAmountRuntime(state, stack, left);
         else deleteWorldObjectRuntime(state, stack);
         inventoryChanged = true;
       }
@@ -4416,11 +4420,16 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       inventoryChanged = true;
     }
     if (blow.weaponBroke && weapon) deleteWorldObjectRuntime(state, weapon.obj);
-    const struckObject = blow.object ? objectByKey(blow.object.key) : null;
     let glass = false;
-    if (struckObject && blow.object?.loss.kind === "damaged") persistObjectAmountRuntime(state, struckObject, blow.object.loss.amount);
-    if (struckObject && blow.object?.loss.kind === "broken") glass = breakWorldObject(struckObject, blow.object.loss.frame);
-    const objectsChanged = !!struckObject || trap !== null;
+    let struckObjects = false;
+    for (const { key, loss } of blow.objects) {
+      const struckObject = objectByKey(key);
+      if (!struckObject) continue;
+      struckObjects = true;
+      if (loss.kind === "damaged") persistObjectAmountRuntime(state, struckObject, loss.amount);
+      if (loss.kind === "broken") glass = breakWorldObject(struckObject, loss.frame) || glass;
+    }
+    const objectsChanged = struckObjects || trap !== null;
     if (inventoryChanged || objectsChanged) refreshWorldObjectIndexes(state);
     if (blow.missile) {
       noteWorldEffect({ kind: "missile", missile: { ...blow.missile, from: { ...blow.missile.from, z: at.z }, to: { ...blow.missile.to, z: at.z } } }, character);

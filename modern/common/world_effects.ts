@@ -8,8 +8,14 @@
 
 import { parseWorldCannonShotRuntime, type WorldCannonShotRuntime } from "./world_use_contract.ts";
 
-/** A missile struck at something (C_2337_0B99): from the attacker to where it came down, within `range`. */
-export type WorldMissileRuntime = { from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; tile: number; range: number };
+/**
+ * A missile struck at something (C_2337_0B99): from the attacker to where it
+ * came down, within `range`; with a triple crossbow, `more` bolts flying with
+ * it to where they came down, on the same level.
+ */
+export type WorldMissileRuntime = {
+  from: { x: number; y: number; z: number }; to: { x: number; y: number; z: number }; tile: number; range: number; more?: { x: number; y: number }[];
+};
 
 export type WorldEffectBodyRuntime =
   | { kind: "explosion"; at: { x: number; y: number; z: number }; tile: number }
@@ -48,11 +54,17 @@ function parseCell(value: unknown): { x: number; y: number; z: number } | null {
 /** A missile row, as the server sends it in an effect or an Attack's answer; null when malformed. */
 export function parseWorldMissileRuntime(value: unknown): WorldMissileRuntime | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  const row = value as { from?: unknown; to?: unknown; tile?: unknown; range?: unknown };
+  const row = value as { from?: unknown; to?: unknown; tile?: unknown; range?: unknown; more?: unknown };
   const from = parseCell(row.from);
   const to = parseCell(row.to);
   if (!from || !to || !Number.isInteger(row.tile) || !Number.isInteger(row.range)) return null;
-  return { from, to, tile: Number(row.tile), range: Number(row.range) };
+  const more = Array.isArray(row.more)
+    ? row.more.flatMap((cell: unknown) => {
+      const c = cell as { x?: unknown; y?: unknown } | null;
+      return c && Number.isInteger(c.x) && Number.isInteger(c.y) ? [{ x: Number(c.x), y: Number(c.y) }] : [];
+    })
+    : [];
+  return { from, to, tile: Number(row.tile), range: Number(row.range), ...(more.length ? { more } : {}) };
 }
 
 function parseEffect(value: unknown): WorldEffectRuntime | null {

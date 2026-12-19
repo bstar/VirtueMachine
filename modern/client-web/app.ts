@@ -6438,7 +6438,7 @@ async function showExplosion(at: { x: number; y: number; z: number }, tile: numb
 async function showMissile(missile: WorldMissileRuntime): Promise<void> {
   if (missile.from.z !== (state.sim.world.map_z | 0)) return;
   await flyMissiles({
-    from: missile.from, to: [missile.to], maxRange: missile.range, tile: missile.tile, attr: 0,
+    from: missile.from, to: [missile.to, ...(missile.more ?? [])], maxRange: missile.range, tile: missile.tile, attr: 0,
     enters: missileEntersOnClient(missile.from.z)
   });
 }

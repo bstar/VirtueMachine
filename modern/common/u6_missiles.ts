@@ -131,6 +131,15 @@ export function u6MagicWindTargetsRuntime(from: { x: number; y: number }, to: { 
   ];
 }
 
+/**
+ * C_2337_0B99's three bolts of the triple crossbow (D_EC02, D_EC08): the
+ * target, then a cell either side of it along D_19AC's two directions, as a
+ * magic wind's first three.
+ */
+export function u6TripleCrossbowTargetsRuntime(from: { x: number; y: number }, to: { x: number; y: number }): { x: number; y: number }[] {
+  return u6MagicWindTargetsRuntime(from, to).slice(0, 3);
+}
+
 /** The web's (C_2FC1_131E) Missiles range and attr, and its tile (BaseTile[OBJ_035]). */
 export const U6_WEB_RANGE = 7;
 export const U6_WEB_ATTR = U6_MISSILE_ATTR.NO_ROTATION | U6_MISSILE_ATTR.EXPLOSION_SOUND;
