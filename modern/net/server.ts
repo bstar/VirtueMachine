@@ -2745,14 +2745,16 @@ function creatureSweepCell(x: number, y: number, z: number, adjacent: boolean, p
   return { actors: creatureActorsOn(x, y, z, players), enters: missileEnters(x, y, z, adjacent) };
 }
 
-/** The actors on a cell, as `creatureSweepCell` collects them, whatever its tile. */
+/**
+ * The actors on a cell, as `creatureSweepCell` collects them, whatever its
+ * tile: Explosion and MagicWind keep only actors (below 0x100), so a horse's
+ * or two-part animal's rear and a dragon's parts are not struck.
+ */
 function creatureActorsOn(x: number, y: number, z: number, players: readonly CreatureRoundPlayer[]): SweptActorRuntime[] {
-  const on = (cells: readonly { x: number; y: number }[]) => cells.some((cell) => cell.x === x && cell.y === y);
   return [
-    ...players.filter((p) => p.z === z && !u6IsDeadRuntime((p.character.progress as AvatarProgressRuntime).stats)
-      && on(characterCells(p.character.progress as AvatarProgressRuntime)))
+    ...players.filter((p) => p.z === z && p.x === x && p.y === y && !u6IsDeadRuntime((p.character.progress as AvatarProgressRuntime).stats))
       .map((p) => ({ order: state.characters.indexOf(p.character), foe: playerFoe(p) })),
-    ...creatures.creatures.filter((c) => c.z === z && !(c.type === 0x165 && c.frame === 0) && on(creatureCellsRuntime(c)))
+    ...creatures.creatures.filter((c) => c.z === z && c.x === x && c.y === y && !(c.type === 0x165 && c.frame === 0))
       .map((c) => ({ order: 0x10000 + c.id, foe: { kind: "creature" as const, creature: c } })),
     ...(state.npcStates || []).filter((npc) => npc.z === z && npc.x === x && npc.y === y).map(() => ({ order: -1, foe: null }))
   ];
