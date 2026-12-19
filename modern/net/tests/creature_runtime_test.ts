@@ -21,7 +21,8 @@ const RAT = 0x166;
 
 // EGG_hatches: an embryo below the monsters is an object, put on the map (AddMapObj).
 assert.equal(u6CreatureEggPortedRuntime({ type: NUGGET, qual: 0, quan: 3 }), true);
-assert.equal(u6CreatureEggPortedRuntime({ type: 0x062, qual: 0, quan: 1 }), false, "OBJ_062 is generated, as a creature");
+assert.equal(u6CreatureEggPortedRuntime({ type: 0x062, qual: 0x0e, quan: 1 }), true, "OBJ_062 is generated as a creature, a mimic, which poisons and charms");
+assert.equal(u6CreatureEggPortedRuntime({ type: 0x062, qual: 0x99, quan: 1 }), false, "not in a mode the port has no turns for");
 
 function deps(players: CreaturePlayerRuntime[], eggs: CreatureEggRuntime[], over: Partial<CreatureHatchDepsRuntime> = {}) {
   const placed: CreatureEggObjectRuntime[] = [];

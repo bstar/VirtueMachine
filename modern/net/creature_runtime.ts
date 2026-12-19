@@ -432,8 +432,8 @@ const PLAIN_BEASTS: ReadonlySet<number> = new Set([
   0x178, 0x179, 0x17b, 0x17c, 0x17d, 0x17f, 0x180, 0x181, 0x182, 0x183, 0x184, 0x165, 0x19d, 0x16d
 ]);
 
-/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers, winged gargoyles, mages, dragons and hydras. */
-const CASTING_BEASTS: ReadonlySet<number> = new Set([0x171, 0x159, 0x163, 0x15a, 0x175, 0x169, 0x160, 0x16f, 0x15b, 0x16a, 0x17a, 0x19b, 0x176]);
+/** Beasts plain but for their spells, which hatch once this port casts every one their class knows: drakes, squids, gazers, sea serpents, wisps, giant spiders, ghosts, daemons, reapers, winged gargoyles, mages, dragons, hydras and mimics (chests, OBJ_062, that poison and charm). */
+const CASTING_BEASTS: ReadonlySet<number> = new Set([0x062, 0x171, 0x159, 0x163, 0x15a, 0x175, 0x169, 0x160, 0x16f, 0x15b, 0x16a, 0x17a, 0x19b, 0x176]);
 
 function u6PlainBeastRuntime(type: number): boolean {
   return PLAIN_BEASTS.has(type) || (CASTING_BEASTS.has(type) && u6ClassSpellsRuntime(type).every(u6CreatureSpellPortedRuntime));
