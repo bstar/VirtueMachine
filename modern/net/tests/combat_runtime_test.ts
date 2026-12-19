@@ -320,6 +320,14 @@ const thing = (fields: Partial<U6ObjectTargetRuntime> = {}): U6ObjectTargetRunti
   assert.deepEqual([struck?.objects, struck?.weaponBroke], [[], true]);
 }
 
+// The dead's remains are an object of quantity 0 (QualQuan(objNum, 0)): the blow rolls, and LooseHP leaves them be.
+{
+  const body = setup(creature(SLIME), [3], { at: { x: 11, y: 10 }, target: thing({ key: "remains:7", type: 0x162, amount: 0 }) });
+  const out = u6PlayerBlowRuntime(body.store, body.blow);
+  assert.deepEqual(body.r.asked, [[1, 4]]);
+  assert.deepEqual([out?.objects, out?.exp, out?.karmaLoss], [[], 0, 0]);
+}
+
 // An empty cell: named by its tile, or "nothing!" in the void; nothing is struck and nothing rolled.
 {
   const grass = setup(creature(SLIME), [], { at: { x: 11, y: 10 }, target: { kind: "cell", name: "grass" } });

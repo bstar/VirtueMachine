@@ -106,7 +106,7 @@ const { decodeLookLzdEntriesRuntime }: typeof import("../client-web/assets/legac
 const { legacyLookupTileStringRuntime }: typeof import("../client-web/ui/legacy_text_runtime.ts") = require("../client-web/ui/legacy_text_runtime.ts");
 import type { LegacyLookStringEntryRuntime } from "../client-web/assets/legacy_pixmap_runtime.ts";
 import type { U6EmptyCellTargetRuntime, U6ObjectTargetRuntime } from "./combat_runtime.ts";
-import type { CreatureEggRuntime, CreatureHatchDepsRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
+import type { CreatureEggRuntime, CreatureRemainsRuntime, CreatureHatchDepsRuntime, CreaturePlayerRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import type { MissileCellRuntime } from "./combat_runtime.ts";
 import type { U6CreatureWeaponRuntime, U6CreatureWorldRuntime, U6SeenActorRuntime } from "../common/u6_creature.ts";
 import type { ChainActorRuntime, CreatureFoePlayerRuntime, CreatureFoeRuntime, CreatureMissileCellRuntime, SweptActorRuntime } from "./creature_combat_runtime.ts";
@@ -2540,8 +2540,24 @@ const vinePieceGrowers = new Map<string, number>();
 function struckObjectAt(x: number, y: number, z: number): U6ObjectTargetRuntime | null {
   const objects = findLocObjects(x, y, z);
   const flags2 = state.worldObjects.tileFlags2;
-  const obj = objects.find((o: WorldObject) => ((flags2?.[Number(o.tile_id) & 0x7ff] ?? 0) & 0x10) === 0) ?? objects[0];
-  if (!obj) return null;
+  const seen = (tile: number) => ((flags2?.[tile & 0x7ff] ?? 0) & 0x10) === 0;
+  // The dead's remains and blood (C_1184_1B3A's AddMapObj) head the cell, the
+  // newest first. Their quantity is 0 (QualQuan(objNum, 0)), so LooseHP leaves them be.
+  const remains = creatures.remains.filter((r) => r.x === x && r.y === y && r.z === z).reverse();
+  const remainsTile = (r: CreatureRemainsRuntime) => (worldBaseTiles()[r.type & 0x3ff] ?? 0) + r.frame;
+  const dead = remains.find((r) => seen(remainsTile(r)));
+  const obj = dead ? null : objects.find((o: WorldObject) => seen(Number(o.tile_id)));
+  const body = dead ?? (obj ? null : remains[0]);
+  if (body) {
+    const type = body.type & 0x3ff;
+    return { kind: "object", key: `remains:${body.id}`, type, frame: body.frame, amount: 0, quanType: u6QuanTypeRuntime(type), grower: null };
+  }
+  const first = obj ?? objects[0];
+  return first ? worldObjectTarget(first) : null;
+}
+
+/** A world object as a blow's target. */
+function worldObjectTarget(obj: WorldObject): U6ObjectTargetRuntime {
   const type = Number(obj.type) & 0x3ff;
   const id = type === U6_OBJ_TANGLE_VINE ? vinePieceGrowers.get(String(obj.object_key)) : undefined;
   return {
@@ -2570,11 +2586,11 @@ function explosionOfTrap(trap: ReturnType<typeof springWorldTrap> | null, text: 
   };
 }
 
-/** Whether someone the port does not strike yet is on the cell: another player, a person (NPC) or the dead. */
+/** Whether someone the port does not strike yet is on the cell: another player or a person (NPC). */
 function unstruckActorAt(x: number, y: number, z: number, self: ServerCharacterRuntime): boolean {
   const here = (p: { x?: unknown; y?: unknown; z?: unknown } | null | undefined) => !!p && Number(p.x) === x && Number(p.y) === y && Number(p.z) === z;
   return state.characters.some((c) => c !== self && characterIsPresent(c) && here((c.progress as AvatarProgressRuntime).position))
-    || (state.npcStates || []).some(here) || creatures.remains.some(here);
+    || (state.npcStates || []).some(here);
 }
 
 /** An empty cell Attack names: its map tile's GetTileString, or null ("nothing!") for the void, TIL_0FF and TIL_1BC (D_B6DF). */
@@ -3042,8 +3058,8 @@ function missileEnters(x: number, y: number, z: number, adjacent: boolean): bool
 
 /**
  * C_2337_08F1 for a player's missile: what it strikes on the cell. A
- * creature, the attacker, or nothing; another character, an NPC, remains or
- * an object it could see are not struck by this port yet.
+ * creature, the attacker, an object (the dead's remains among them), or
+ * nothing; another character or an NPC is not struck by this port yet.
  */
 function missileCellAt(x: number, y: number, z: number, self: ServerCharacterRuntime): MissileCellRuntime {
   const creature = creatureAt(x, y, z);
