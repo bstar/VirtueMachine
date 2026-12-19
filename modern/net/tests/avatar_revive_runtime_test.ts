@@ -6,14 +6,14 @@ import {
 
 const PLR = U6_NPC_STATUS.PLRCONTROL;
 const dead = {
-  ...U6_DEFAULT_ACTOR_STATS, level: 3, hp: 0, int: 22, magic: 4, cursed: true, invisible: true,
+  ...U6_DEFAULT_ACTOR_STATS, level: 3, hp: 0, int: 22, magic: 4, cursed: true, charmed: true, invisible: true,
   npc_status: PLR | U6_NPC_STATUS.DEAD | U6_NPC_STATUS.POISONED | U6_NPC_STATUS.ASLEEP | U6_NPC_STATUS.PARALYZED | U6_NPC_STATUS.PROTECTED
 };
 assert.equal(u6IsDeadRuntime(dead), true);
 const revived = u6ReviveStatsRuntime({ ...dead, exp: 1000 }, 75);
 assert.deepEqual(
-  [revived.hp, revived.magic, revived.npc_status, revived.cursed, revived.invisible, u6IsDeadRuntime(revived)],
-  [90, 22, PLR | U6_NPC_STATUS.PROTECTED, false, false, false],
+  [revived.hp, revived.magic, revived.npc_status, revived.cursed, revived.charmed, revived.invisible, u6IsDeadRuntime(revived)],
+  [90, 22, PLR | U6_NPC_STATUS.PROTECTED, false, false, false, false],
   "full hit points, magic from INT, ailments gone; protection is not among them"
 );
 assert.equal(dead.hp, 0, "the input is left alone");

@@ -41,6 +41,7 @@ export function u6ReviveStatsRuntime(stats: U6ActorStatsRuntime, karma: number):
     hp: u6MaxHpRuntime(stats.level),
     exp: u6DeathExperienceRuntime(stats.exp, karma),
     cursed: false,
+    charmed: false,
     invisible: false
   };
 }
