@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { U6_OBJ_AVATAR, U6_OBJ_BLOOD } from "../../common/u6_combat.ts";
+import { U6_NPC_STATUS } from "../../common/u6_actor_stats.ts";
 import { U6_AI, U6_ALIGNMENT, U6_OBJ_GUARD } from "../../common/u6_creature.ts";
 import { createCreatureStoreRuntime, type ServerCreatureRuntime } from "../creature_runtime.ts";
 import { U6_VINE_KILLED_TEXT, u6LooseHpCreatureRuntime, u6PlayerBlowRuntime, type MissileCellRuntime, type PlayerBlowRuntime, type U6ObjectTargetRuntime } from "../combat_runtime.ts";
@@ -33,7 +34,7 @@ function setup(target: ServerCreatureRuntime, rolls: number[], fields: Partial<P
   store.nextId = 0x2000;
   const r = scripted(rolls);
   const blow: PlayerBlowRuntime = {
-    attacker: { key: "p1", type: U6_OBJ_AVATAR, x: 10, y: 10, str: 20, dex: 20, alignment: U6_ALIGNMENT.GOOD },
+    attacker: { key: "p1", type: U6_OBJ_AVATAR, x: 10, y: 10, str: 20, dex: 20, int: 20, alignment: U6_ALIGNMENT.GOOD },
     weapon: null, hasAmmunition: false, at: { x: target.x, y: target.y },
     target: { kind: "creature", creature: target }, rand: r.rand,
     nameOf: (type) => NAMES[type] ?? "thing", canStand: () => true, ...fields
@@ -367,6 +368,42 @@ const TRIPLE = { type: 0x032, name: "triple crossbow" };
   assert.deepEqual(few.r.asked, [[1, 30], [0, 2], [0, 2], [1, 30]], "a miss goes astray about the mark, then the second bolt's empty cell is rolled for");
   assert.equal(two?.missile?.more?.length, 1);
   assert.equal(two?.ammunitionTaken, 3);
+}
+
+// A flask of oil: thrown, even from beside, and taken; it strikes as a thrown dagger would and lays a fire where it came down.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 11 });
+  const { store, blow, r } = setup(guard, [17, 4], { weapon: { type: 0x053, name: "flask of oil" }, missile: missileWorld() });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.deepEqual(r.asked, [[1, 30], [1, 4]]);
+  assert.equal(out?.text, "Attack with flask of oil-guard.\n\n`guard yells for help!\n`guard barely wounded.\n");
+  assert.deepEqual([out?.ammunitionUsed, out?.ammunitionTaken, out?.fireAt, out?.missile?.to], [0x053, 1, { x: 11, y: 10 }, { x: 11, y: 10 }]);
+  assert.equal(guard.hp, 96);
+}
+
+// Zu ylem: what it comes down on sleeps unless COMBAT_TestIntel lets it shrug it off, hit or miss; it does no harm.
+{
+  const guard = creature(U6_OBJ_GUARD, { x: 13 });
+  const zu = { type: 0x05b, name: "zu ylem" };
+  const asleep = (c: ServerCreatureRuntime) => ((c.status ?? 0) & U6_NPC_STATUS.ASLEEP) !== 0;
+  const { store, blow, r } = setup(guard, [17, 30], { weapon: zu, missile: missileWorld() });
+  const out = u6PlayerBlowRuntime(store, blow);
+  assert.deepEqual(r.asked, [[1, 30], [1, 30]]);
+  assert.equal(out?.text, "Attack with zu ylem-guard.\n\n");
+  assert.deepEqual([out?.ammunitionUsed, out?.ammunitionTaken, out?.fireAt, guard.hp], [0x05b, 1, undefined, 100]);
+  assert.ok(asleep(guard), "4 + 15 - 20 does not beat the roll");
+  assert.equal(guard.alignment, U6_ALIGNMENT.NEUTRAL, "nothing struck it");
+  // A miss goes astray, lands on it all the same (C_1944_0AD0 in C_2337_0B99), then the test is made again, to no end.
+  const again = creature(U6_OBJ_GUARD, { x: 13 });
+  const missed = setup(again, [1, 1, 1, 5, 20], { weapon: zu, missile: missileWorld({ "13,10": { kind: "creature", creature: again } }) });
+  u6PlayerBlowRuntime(missed.store, missed.blow);
+  assert.deepEqual(missed.r.asked, [[1, 30], [0, 2], [0, 2], [1, 30], [1, 30]]);
+  assert.deepEqual([asleep(again), again.hp], [true, 100]);
+  // On the thrower: it sleeps, unless it shrugs it off against its own wits.
+  const self = setup(creature(SLIME), [1, 0, 1, 30, 20], {
+    weapon: zu, at: { x: 11, y: 10 }, target: { kind: "creature", creature: creature(U6_OBJ_GUARD) }, missile: missileWorld({ "10,10": { kind: "self" } })
+  });
+  assert.equal(u6PlayerBlowRuntime(self.store, self.blow)?.attackerAsleep, true);
 }
 
 console.log("combat_runtime_test: ok");

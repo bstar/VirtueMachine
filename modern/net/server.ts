@@ -98,7 +98,7 @@ const { u6LooseHpCreatureRuntime, u6PlayerBlowRuntime }: typeof import("./combat
 const { u6CreatureIdleRuntime, u6CreatureMinuteRuntime, u6CreatureStrRuntime }: typeof import("./creature_ailments_runtime.ts") = require("./creature_ailments_runtime.ts");
 const { u6ConsoleLinesRuntime, u6CreatureBlowRuntime }: typeof import("./creature_combat_runtime.ts") = require("./creature_combat_runtime.ts");
 const {
-  U6_MONSTER_FLAG, U6_OBJ_AVATAR, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6CombatRangeRuntime, u6MissileTileRuntime, u6ProtectionRuntime,
+  U6_MONSTER_FLAG, U6_OBJ_AVATAR, U6_OBJ_FIRE_FIELD, u6AddExperienceRuntime, u6AmmunitionForRuntime, u6CombatRangeRuntime, u6MissileTileRuntime, u6ProtectionRuntime,
   u6MonsterFlagsRuntime, u6ReadiedWeaponsRuntime, u6WeaponRangeRuntime
 }: typeof import("../common/u6_combat.ts") = require("../common/u6_combat.ts");
 const { decompressU6LzwRuntime }: typeof import("../client-web/conversation/archive_runtime.ts") = require("../client-web/conversation/archive_runtime.ts");
@@ -2992,6 +2992,23 @@ function creatureChainActors(z: number, players: readonly CreatureRoundPlayer[])
 let fieldObjectSeq = 0;
 
 /**
+ * C_2337_0B99's flask of oil: a fire field AddMapObj'd (LOCAL) where it came
+ * down, unless the map tile there is TERRAIN_FLAG_01; it asks nothing of
+ * what stands there. Whether one was laid.
+ */
+function layOilFire(x: number, y: number, z: number): boolean {
+  if (!state.worldObjects) return false;
+  const tile = (state.mapRuntime?.tileAt(x, y, z) ?? 0) & 0x7ff;
+  if ((state.worldObjects.terrainType?.[tile] ?? 0) & 0x01) return false;
+  fieldObjectSeq += 1;
+  spawnMapObjectRuntime(state, {
+    type: U6_OBJ_FIRE_FIELD, frame: 0, x, y, z, amount: 0, status: OBJ_STATUS_LOCAL,
+    objectKey: `field:${Date.now().toString(36)}:${fieldObjectSeq}`, baseTiles: worldBaseTiles()
+  });
+  return true;
+}
+
+/**
  * A spell's fields (C_1944_27AF's fire field, C_1944_35EC's webs): each is
  * AddObj'd (status 0, so it stays) on its cell, deleted again unless
  * C_1E0F_000F lets it stand there. An actor on the cell, but for the small
@@ -4366,7 +4383,8 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
     const blow = u6PlayerBlowRuntime(creatures, {
       attacker: {
         key: id, type: progress.horse ? U6_OBJ_HORSE_WITH_RIDER : U6_OBJ_AVATAR, x: at.x, y: at.y,
-        str: u6GetStrRuntime(progress.stats), dex: u6GetDexRuntime(progress.stats), alignment: U6_ALIGNMENT.GOOD
+        str: u6GetStrRuntime(progress.stats), dex: u6GetDexRuntime(progress.stats), int: u6GetIntRuntime(progress.stats),
+        alignment: U6_ALIGNMENT.GOOD
       },
       weapon: weapon ? { type: weapon.type, name: objectLookName(weapon.type, Number(weapon.obj.frame)) } : null,
       hasAmmunition: ammunition !== null && held.some((obj) => (Number(obj.type) & 0x3ff) === ammunition),
@@ -4429,7 +4447,9 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       if (loss.kind === "damaged") persistObjectAmountRuntime(state, struckObject, loss.amount);
       if (loss.kind === "broken") glass = breakWorldObject(struckObject, loss.frame) || glass;
     }
-    const objectsChanged = struckObjects || trap !== null;
+    const fire = blow.fireAt ? layOilFire(blow.fireAt.x, blow.fireAt.y, at.z) : false;
+    if (blow.attackerAsleep) progress.stats.npc_status |= U6_NPC_STATUS.ASLEEP;
+    const objectsChanged = struckObjects || trap !== null || fire;
     if (inventoryChanged || objectsChanged) refreshWorldObjectIndexes(state);
     if (blow.missile) {
       noteWorldEffect({ kind: "missile", missile: { ...blow.missile, from: { ...blow.missile.from, z: at.z }, to: { ...blow.missile.to, z: at.z } } }, character);
@@ -4446,7 +4466,7 @@ async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise
       inventory_changed: inventoryChanged, karma: progress.karma, exp: progress.stats.exp,
       missile: blow.missile ? { ...blow.missile, z: at.z } : null, missile_at: blow.missileAt,
       explosion: explosionOfTrap(trap, blow.text),
-      objects_changed: objectsChanged, glass, trap_sprang: trap !== null,
+      objects_changed: objectsChanged, glass, trap_sprang: trap !== null, avatar_changed: trap !== null || blow.attackerAsleep === true,
       creatures: creaturesSeenFrom(progress.position)
     });
     return;

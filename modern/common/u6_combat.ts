@@ -19,6 +19,8 @@ export const U6_OBJ_GLASS_SWORD = 0x030;
 
 /** D_3522_0242's bits. */
 export const U6_MONSTER_FLAG = Object.freeze({
+  /** MONSTER_IS (0001): sleep does not take it. */
+  SLEEPLESS: 0x0001,
   /** MONSTER_0020: hits by strength, not dexterity. */
   STR_ATTACK: 0x0020,
   /** MONSTER_0040: its blows may poison. */
@@ -101,9 +103,15 @@ export function u6AttackIsMissileRuntime(weaponType: number, dx: number, dy: num
 
 /** OBJ_032: the triple crossbow, three bolts at once. */
 export const U6_OBJ_TRIPLE_CROSSBOW = 0x032;
+/** OBJ_053: a flask of oil, thrown, which lays a fire field (OBJ_13D) where it comes down. */
+export const U6_OBJ_FLASK_OF_OIL = 0x053;
+/** OBJ_05B: zu ylem, thrown, which puts the one it comes down on to sleep and does no harm. */
+export const U6_OBJ_ZU_YLEM = 0x05b;
+/** OBJ_13D: a fire field. */
+export const U6_OBJ_FIRE_FIELD = 0x13d;
 
-/** Missiles this port does not fly yet: OBJ_053's fire, OBJ_05B, and spells cast by OBJ_039 and OBJ_150. */
-const UNPORTED_MISSILE_WEAPONS: ReadonlySet<number> = new Set([0x053, 0x05b, 0x039, 0x150]);
+/** Missiles this port does not fly yet: spells cast by OBJ_039 and OBJ_150. */
+const UNPORTED_MISSILE_WEAPONS: ReadonlySet<number> = new Set([0x039, 0x150]);
 
 export function u6MissilePortedRuntime(weaponType: number): boolean {
   return !UNPORTED_MISSILE_WEAPONS.has(weaponType & 0x3ff);
@@ -195,6 +203,11 @@ export function u6AttackTestRuntime(attacker: U6CombatantRuntime, defender: U6Co
     : STR_WEAPONS.has(weaponType & 0x3ff);
   const strDex = byStr ? attacker.str : attacker.dex;
   return rand(1, 30) >= Math.trunc((defender.dex + 30 - strDex) / 2);
+}
+
+/** COMBAT_TestIntel (C_2337_0482): whether the one a spell is laid on shrugs it off, INT/2 + 15 - the caster's INT beating 1d30. */
+export function u6TestIntelRuntime(casterInt: number, targetInt: number, rand: U6CombatRandRuntime): boolean {
+  return Math.trunc(targetInt / 2) + 15 - casterInt > rand(1, 30);
 }
 
 /** __TryHit's halving: undead take half from all but the glass sword, the triple crossbow and the magic bow. */

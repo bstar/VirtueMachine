@@ -29,6 +29,7 @@ import {
   u6KillExperienceRuntime,
   u6MissilePortedRuntime,
   u6MonsterFlagsRuntime,
+  u6TestIntelRuntime,
   u6OutOfAmmunitionLineRuntime,
   u6ProtectionRuntime,
   u6UndeadDamageRuntime,
@@ -37,12 +38,16 @@ import {
   U6_MONSTER_FLAG,
   U6_OBJ_BLOOD,
   U6_OBJ_GLASS_SWORD,
+  U6_OBJ_FLASK_OF_OIL,
   U6_OBJ_TRIPLE_CROSSBOW,
+  U6_OBJ_ZU_YLEM,
   type U6CombatRandRuntime
 } from "../common/u6_combat.ts";
 import { U6_AI, U6_ALIGNMENT, U6_OBJ_TANGLE_VINE, u6MonsterClassRuntime } from "../common/u6_creature.ts";
 import { u6MissileFlightRuntime, u6TripleCrossbowTargetsRuntime } from "../common/u6_missiles.ts";
-import { u6CreatureDexRuntime, u6CreatureProtectionAdjustRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
+import {
+  u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureProtectionAdjustRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime
+} from "./creature_ailments_runtime.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
 import { U6_STOP_THIEF_KARMA } from "./theft_runtime.ts";
@@ -58,9 +63,10 @@ export type CombatPlayerRuntime = {
   type: number;
   x: number;
   y: number;
-  /** GetStr and GetDex. */
+  /** GetStr, GetDex and GetInt. */
   str: number;
   dex: number;
+  int: number;
   /** NPCStatus & 0x60. */
   alignment: number;
 };
@@ -130,13 +136,20 @@ export type PlayerBlowResultRuntime = {
   /** The missile flown, and where in `text` it flies (after the target's name). */
   missile: BlowMissileRuntime | null;
   missileAt: number;
-  /** Arrows or bolts used: `ammunitionTaken` of this type are taken from its first stack, which goes when it has no more than that. */
+  /**
+   * Arrows or bolts used, or the flask of oil or zu ylem thrown (TakeObj): `ammunitionTaken` of this type are taken from its
+   * first stack, which goes when it has no more than that.
+   */
   ammunitionUsed: number | null;
   ammunitionTaken: number;
   /** A thrown weapon: where it lands (D_EBFE), or null when it is lost on an actor. Undefined when nothing was thrown. */
   thrownTo?: { x: number; y: number } | null;
   /** Whether a creature changed or one was added or removed. */
   changed: boolean;
+  /** A flask of oil: where it came down (D_EBFE), for a fire field there unless the map tile is TERRAIN_FLAG_01 (AddMapObj OBJ_13D). */
+  fireAt?: { x: number; y: number };
+  /** Zu ylem come down on the attacker, who falls asleep (SetAsleep). */
+  attackerAsleep?: boolean;
   /** LooseHP on each object struck (not a vine's piece), in turn: its quantity worn down, or it broke (a mirror to frame 2, anything else deleted). */
   objects: { key: string; loss: ReturnType<typeof u6LooseObjectHpRuntime> }[];
 };
@@ -231,6 +244,22 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
       && (Math.abs(x - attacker.x) > 1 || Math.abs(y - attacker.y) > 1)) {
       out.thrownTo = struck.kind === "creature" || struck.kind === "self" ? null : { ...flight.entered[0] };
     }
+    if (weaponType === U6_OBJ_FLASK_OF_OIL || weaponType === U6_OBJ_ZU_YLEM) {
+      out.ammunitionUsed = weaponType;
+      out.ammunitionTaken = 1;
+    }
+    if (weaponType === U6_OBJ_FLASK_OF_OIL) out.fireAt = { ...flight.entered[0] };
+    // C_1944_0AD0 on what it came down on (D_EC9E), hit or miss.
+    if (weaponType === U6_OBJ_ZU_YLEM && struck.kind === "creature") {
+      const c = struck.creature;
+      if (!(u6MonsterFlagsRuntime(c.type) & U6_MONSTER_FLAG.SLEEPLESS) && !u6TestIntelRuntime(attacker.int, u6CreatureIntRuntime(c), rand)) {
+        u6CreatureWakeRuntime(c);
+        u6CreatureFallAsleepRuntime(c);
+      }
+    }
+    if (weaponType === U6_OBJ_ZU_YLEM && struck.kind === "self" && !u6TestIntelRuntime(attacker.int, attacker.int, rand)) {
+      out.attackerAsleep = true;
+    }
     if (weaponType !== null && u6IsWandRuntime(weaponType) && rand(1, 100) === 37) {
       text += "A wand has vanished!\n";
       out.weaponBroke = true;
@@ -243,6 +272,8 @@ export function u6PlayerBlowRuntime(store: CreatureStoreRuntime, blow: PlayerBlo
     }
   }
   out.changed = true;
+  // Zu ylem does no harm (__TryHit leaves out __DoHit for OBJ_05B).
+  if (weaponType === U6_OBJ_ZU_YLEM) hit = false;
   text += strikeRuntime(store, blow, struck, hit, struck.kind === "creature" && struck.creature === selected || struck === aimed ? name : null, selected, damage, out);
   if (hit && (struck.kind === "object" || struck.kind === "creature") && weaponType === U6_OBJ_GLASS_SWORD) {
     text += "Thy sword hath shattered!\n";

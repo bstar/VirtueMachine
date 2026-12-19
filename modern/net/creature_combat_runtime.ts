@@ -26,6 +26,7 @@ import {
   u6HitPointsRollRuntime,
   u6IsThrownWeaponRuntime,
   u6MissilePortedRuntime,
+  u6TestIntelRuntime,
   u6MonsterFlagsRuntime,
   u6UndeadDamageRuntime,
   u6CreatureSeverityRuntime,
@@ -274,7 +275,7 @@ type SpellAilmentRuntime = "sleep" | "poison" | "paralyze" | "charm";
 
 /** COMBAT_TestIntel (C_2337_0482): the opponent shrugs the spell off when INT/2 + 15 - the caster's INT beats 1d30. */
 function testIntel(caster: ServerCreatureRuntime, target: SpellTargetRuntime, rand: U6CombatRandRuntime): boolean {
-  return Math.trunc(target.int / 2) + 15 - u6CreatureIntRuntime(caster) > rand(1, 30);
+  return u6TestIntelRuntime(u6CreatureIntRuntime(caster), target.int, rand);
 }
 
 /** C_1944_1232's points: 1 to 20, twice that to a class fire burns double, null for one it does not harm. */

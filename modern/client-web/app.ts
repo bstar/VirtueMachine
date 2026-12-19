@@ -5719,7 +5719,7 @@ async function netAttackAtCell(tx: number, ty: number): Promise<void> {
     // An object worn down, broken or spilled: the map's objects anew.
     if (out.objects_changed === true) void netSyncAuthoritativeWorldObjectsMeta().catch(() => undefined);
     // A trap's acid, poison, bomb or gas: the attacker's hit points and status anew.
-    if (out.trap_sprang === true) await syncAuthoritativeAvatar();
+    if (out.avatar_changed === true) await syncAuthoritativeAvatar();
     if (state.entityLayer && state.objectLayer?.baseTiles && Array.isArray(out.creatures)) {
       syncCreatureEntitiesRuntime(state.entityLayer.entries, creatureRowsFromJsonRuntime(out.creatures), state.objectLayer.baseTiles);
     }
