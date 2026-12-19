@@ -379,6 +379,29 @@ function setup(attacker: ServerCreatureRuntime, target: CreatureBlowRuntime["tar
   assert.deepEqual([shrugs, daemon, flees, good, far, ghost].map((c) => c.mode), [U6_AI.ASSAULT, U6_AI.ASSAULT, U6_AI.FEAR, U6_AI.ASSAULT, U6_AI.ASSAULT, U6_AI.ASSAULT]);
 }
 
+// SPELL_42 (C_1944_34CF): eight times EGG_generate makes insects at the centre of the screen and
+// tries eight cells within five; on the first they may stand on they assault on the caster's side,
+// else they are deleted.
+{
+  const reaper = creature(0x15b, { alignment: U6_ALIGNMENT.CHAOTIC, possessions: [{ type: 0x150, frame: 0, qual: 0x42, quan: 1, equipped: true, invisible: true as const }] });
+  const SPELL: U6CreatureWeaponRuntime = { index: 0, type: 0x150, range: 5, loaded: true };
+  let tries = 0;
+  const swarm = setup(reaper, avatar(13, 10), [], { weapon: SPELL, canStand: () => { tries += 1; return tries <= 14 && tries % 2 === 0; } });
+  const places: Array<[number, number]> = [];
+  swarm.blow.rand = (lo, hi) => {
+    if (lo === 0 && hi === 10) places.push([lo, hi]);
+    return lo;
+  };
+  const before = swarm.store.nextId;
+  assert.deepEqual(u6CreatureBlowRuntime(swarm.store, swarm.blow), { text: "", missile: null, struckPlayers: [] });
+  assert.deepEqual([tries, places.length, swarm.store.nextId - before], [22, 44, 8]);
+  const insects = swarm.store.creatures.slice(1);
+  assert.equal(insects.length, 7);
+  for (const c of insects) {
+    assert.deepEqual([c.type, c.x, c.y, c.z, c.alignment, c.mode], [0x157, 15, 15, 0, U6_ALIGNMENT.CHAOTIC, U6_AI.ASSAULT]);
+  }
+}
+
 // Not ported: SPELL_81 but for a wisp, and a thrown spear at a distance; nothing is rolled.
 {
   const charmer = creature(U6_OBJ_GUARD, { possessions: [{ type: 0x150, frame: 0, qual: 0x81, quan: 1, equipped: true }] });

@@ -9,7 +9,7 @@
  * bolt used for each), at player characters and creatures; the graze, the
  * wound, death and poison; and the magic arrow, fireball, lightning,
  * sleep, poison, paralyze, charm, fire field, flame wind, web,
- * invisibility and fear a creature casts (OBJ_150), and the wisp's
+ * invisibility, fear and insect swarm a creature casts (OBJ_150), and the wisp's
  * teleport; the slug's acid and the gremlin's theft. Not ported (the blow
  * is not struck, as the caller is told before anything is rolled): the
  * other spells and OBJ_039, thrown weapons, wands, the glass sword, the
@@ -42,6 +42,7 @@ import {
 import { u6CreatureCharmRuntime, u6CreatureDexRuntime, u6CreatureFallAsleepRuntime, u6CreatureIntRuntime, u6CreatureStopCharmRuntime, u6CreatureStrRuntime, u6CreatureWakeRuntime } from "./creature_ailments_runtime.ts";
 import { u6DoHitCreatureRuntime, u6LooseHpCreatureRuntime, u6StruckReactionRuntime, type BlowMissileRuntime } from "./combat_runtime.ts";
 import { U6_OBJ_CREATURE_SPELL } from "../common/u6_creature_possessions.ts";
+import { u6EggGenerateRuntime } from "./creature_generate_runtime.ts";
 import type { CreatureStoreRuntime, ServerCreatureRuntime } from "./creature_runtime.ts";
 import { u6LooseHpRuntime, u6SeverityLineRuntime } from "./trap_runtime.ts";
 
@@ -81,7 +82,7 @@ export type CreatureBlowRuntime = {
   rand: U6CombatRandRuntime;
   /** GetObjectString of a creature: its look name. */
   nameOf: (type: number, frame: number) => string;
-  /** MapX, MapY: the centre of the screen, where a wisp teleports about and fear is cast; in multiplayer, the cell of the player nearest the attacker. */
+  /** MapX, MapY: the centre of the screen, where a wisp teleports about and fear and insect swarm are cast; in multiplayer, the cell of the player nearest the attacker. */
   centre: { x: number; y: number };
   /** C_1E0F_000F for a creature: whether it may stand on the cell (a slime divides, a wisp teleports). */
   canStand: (creature: ServerCreatureRuntime, x: number, y: number) => boolean;
@@ -160,6 +161,7 @@ const SPELL_MAGIC_ARROW = 0x11;
 const SPELL_POISON = 0x12;
 const SPELL_SLEEP = 0x14;
 const SPELL_FIREBALL = 0x22;
+const SPELL_INSECT_SWARM = 0x42;
 const SPELL_FIRE_FIELD = 0x33;
 const SPELL_LIGHTNING = 0x44;
 const SPELL_PARALYZE = 0x45;
@@ -204,6 +206,9 @@ type CreatureSpellRuntime = { tile: number } & ({
 } | {
   /** C_1944_35EC: webs (OBJ_035) about the opponent, once all nine of C_2FC1_131E's missiles reach their cells. */
   kind: "web";
+} | {
+  /** C_1944_34CF: eight swarms of insects (OBJ_157) about the centre of the screen, on the caster's side. */
+  kind: "swarm";
 } | {
   /** C_1944_4260: the caster turns invisible (SetInvisible), unless it is already. */
   kind: "invisibility";
@@ -250,6 +255,7 @@ const CREATURE_SPELLS: ReadonlyMap<number, CreatureSpellRuntime> = new Map<numbe
   [SPELL_TELEPORT, { kind: "teleport", tile: 0 }],
   [SPELL_INVISIBILITY, { kind: "invisibility", tile: 0 }],
   [SPELL_FEAR, { kind: "fear", tile: 0 }],
+  [SPELL_INSECT_SWARM, { kind: "swarm", tile: 0 }],
   // C_1944_27AF: a fire field (OBJ_13D).
   [SPELL_FIRE_FIELD, { kind: "field", tile: 0x17e, field: 0x13d }],
   // C_1944_3DB8: C_1944_1232 on each actor the wind sweeps over.
@@ -429,6 +435,7 @@ function castSpell(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, spell
     return out;
   }
   if (spell.kind === "fear") return castFear(store, blow, out);
+  if (spell.kind === "swarm") return castSwarm(store, blow, out);
   // Not a wisp, SPELL_81 goes to C_1944_43D5, which this port does not cast.
   if (spell.kind === "teleport") return attacker.type === OBJ_WISP ? teleport(blow, out) : null;
   const at = foeAt(blow.target);
@@ -472,6 +479,36 @@ function castFear(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, out: C
       if (!creature || creature.alignment === U6_ALIGNMENT.GOOD) continue;
       if (testIntel(attacker, spellTargetOf({ kind: "creature", creature }), rand)) continue;
       if (!(u6MonsterFlagsRuntime(creature.type) & MONSTER_ID)) creature.mode = U6_AI.FEAR;
+    }
+  }
+  return out;
+}
+
+/** OBJ_157, the insects C_1944_34CF sends. */
+const OBJ_INSECTS = 0x157;
+
+/**
+ * C_1944_34CF's insect swarm, about the centre of the screen: eight times,
+ * EGG_generate makes insects (OBJ_157) there and up to eight cells within
+ * five each way (OSI_rand(0, 10) - 5, x then y) are tried; on the first
+ * C_1E0F_000F lets them stand on, they go there on the caster's side
+ * (its alignment) and assault, else they are deleted. The spell's circle,
+ * halo, console line and sound are not played by this port.
+ */
+function castSwarm(store: CreatureStoreRuntime, blow: CreatureBlowRuntime, out: CreatureBlowResultRuntime): CreatureBlowResultRuntime {
+  const { attacker, rand, centre } = blow;
+  for (let swarm = 0; swarm < 8; swarm++) {
+    const insects = u6EggGenerateRuntime(store, OBJ_INSECTS, { x: centre.x, y: centre.y, z: attacker.z }, attacker.egg_key, rand);
+    for (let i = 0; i < 8; i++) {
+      const x = centre.x + rand(0, 10) - 5;
+      const y = centre.y + rand(0, 10) - 5;
+      if (!blow.canStand(insects, x, y)) continue;
+      insects.x = x;
+      insects.y = y;
+      insects.alignment = attacker.alignment;
+      insects.mode = U6_AI.ASSAULT;
+      store.creatures.push(insects);
+      break;
     }
   }
   return out;
